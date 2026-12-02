@@ -9,7 +9,7 @@ Esquema admitido:
 
     {
       "head": "<sha40>",
-      "fecha": "<ISO 8601>",
+      "fecha": "<marca de tiempo ISO 8601>",
       "item": "<opcional>",
       "entregable": "<opcional>",
       "checks": [
@@ -17,10 +17,30 @@ Esquema admitido:
           "nombre": "<texto obligatorio>",
           "estado": "pasado" | "fallido" | "no_aplicable" | "pendiente",
           "motivo": "<obligatorio si estado != 'pasado'>",
-          "salida": "<resumen corto opcional, sin secretos>"
+          "salida": "<evidencia del check: obligatoria si estado == 'pasado'>"
         }
       ]
     }
+
+Criterios de validacion (validacion estricta, sin tolerancias):
+
+  * `head`: exactamente 40 caracteres hexadecimales minusculos. Se rechaza
+    cualquier otro contenido (espacios, salto de linea final, caracteres
+    extra, mayusculas o longitud distinta).
+  * `fecha`: marca de tiempo ISO 8601 completa con offset real, es decir
+    `AAAA-MM-DDTHH:MM[:SS[.ffffff]]` seguida de `Z` o de `±HH:MM`. La fecha y
+    la hora deben existir en el calendario y el offset debe caer en el rango
+    UTC real admisible (entre `-12:00` y `+14:00`). Se rechazan las fechas
+    imposibles (por ejemplo `2026-02-30`), los offsets invalidos (por ejemplo
+    `+99:99`) y las marcas sin hora ni offset.
+  * `checks`: lista no vacia; cada check exige `nombre` no vacio, `estado`
+    dentro del conjunto admitido y `motivo` no vacio cuando el estado no es
+    `pasado`.
+  * `salida`: **obligatoria** cuando el estado es `pasado` (un check que pasa
+    sin evidencia seria una evidencia declarada, no probada) y debe tener al
+    menos `MIN_LONGITUD_SALIDA` caracteres utiles; en los demas estados es
+    opcional. En todos los casos se rechaza si contiene marcadores de
+    secreto.
 
 Reglas de portability: Python 3.8+, solo biblioteca estandar, sin red, sin
 dependencias externas y sin APIs exclusivas de POSIX (`fcntl`, `os.O_EXCL`,
@@ -49,11 +69,19 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 ESTADOS_VALIDOS = ("pasado", "fallido", "no_aplicable", "pendiente")
-SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
+MIN_LONGITUD_SALIDA = 4
+# Rango real de offset UTC (de -12:00 a +14:00) en minutos.
+OFFSET_MINIMO_MINUTOS = -12 * 60
+OFFSET_MAXIMO_MINUTOS = 14 * 60
+# `head` debe ser EXACTAMENTE 40 hexadecimales: `fullmatch` rechaza espacios,
+# saltos de linea y cualquier caracter extra (a diferencia de `^...$`, que
+# toleraria un salto de linea final).
+SHA40_RE = re.compile(r"[0-9a-f]{40}")
+# Marca de tiempo ISO 8601 completa: fecha + hora + offset real (Z o ±HH:MM).
 FECHA_RE = re.compile(
-    r"^(\d{4})-(\d{2})-(\d{2})"
-    r"(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,6})?)?"
-    r"(?:[Zz]|[+-]\d{2}:\d{2})?)?$"
+    r"\A(\d{4})-(\d{2})-(\d{2})"
+    r"T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,6})?)?"
+    r"(?:(?P<utc>[Zz])|(?P<signo>[+-])(?P<off_horas>\d{2}):(?P<off_minutos>\d{2}))\Z"
 )
 
 # Marcadores de secreto construidos por fragmentos para que este propio
@@ -70,7 +98,11 @@ CAMPOS_OPCIONALES = ("item", "entregable")
 
 
 def fecha_iso_valida(valor: str) -> bool:
-    """Indica si `valor` es una marca de tiempo ISO 8601 calendaricamente real."""
+    """Indica si `valor` es una marca de tiempo ISO 8601 valida con offset real.
+
+    Exige fecha y hora existentes en el calendario y un offset UTC dentro del
+    rango real admisible (entre `-12:00` y `+14:00`).
+    """
     coincidencia = FECHA_RE.match(valor)
     if not coincidencia:
         return False
@@ -81,11 +113,20 @@ def fecha_iso_valida(valor: str) -> bool:
         datetime.date(anio, mes, dia)
     except ValueError:
         return False
-    if coincidencia.group(4) is not None:
-        hora = int(coincidencia.group(4))
-        minuto = int(coincidencia.group(5))
-        segundo = int(coincidencia.group(6)) if coincidencia.group(6) else 0
-        if hora > 23 or minuto > 59 or segundo > 59:
+    hora = int(coincidencia.group(4))
+    minuto = int(coincidencia.group(5))
+    segundo = int(coincidencia.group(6)) if coincidencia.group(6) else 0
+    if hora > 23 or minuto > 59 or segundo > 59:
+        return False
+    if coincidencia.group("utc") is None:
+        off_horas = int(coincidencia.group("off_horas"))
+        off_minutos = int(coincidencia.group("off_minutos"))
+        if off_minutos > 59:
+            return False
+        offset = off_horas * 60 + off_minutos
+        if coincidencia.group("signo") == "-":
+            offset = -offset
+        if offset < OFFSET_MINIMO_MINUTOS or offset > OFFSET_MAXIMO_MINUTOS:
             return False
     return True
 
@@ -109,17 +150,19 @@ def validar_documento(documento: Any, origen: str) -> List[str]:
         ]
 
     head = documento.get("head")
-    if not isinstance(head, str) or not SHA40_RE.match(head):
+    if not isinstance(head, str) or not SHA40_RE.fullmatch(head):
         violaciones.append(
-            "[evidencia:head] {0}: 'head' debe ser un sha40 hexadecimal de 40 "
-            "caracteres".format(origen)
+            "[evidencia:head] {0}: 'head' debe ser EXACTAMENTE 40 caracteres "
+            "hexadecimales minusculos, sin espacios, sin salto de linea ni "
+            "caracteres extra".format(origen)
         )
 
     fecha = documento.get("fecha")
     if not isinstance(fecha, str) or not fecha_iso_valida(fecha):
         violaciones.append(
-            "[evidencia:fecha] {0}: 'fecha' debe ser una marca ISO 8601 valida "
-            "(AAAA-MM-DD o AAAA-MM-DDTHH:MM:SS)".format(origen)
+            "[evidencia:fecha] {0}: 'fecha' debe ser una marca de tiempo ISO 8601 "
+            "valida con offset real (AAAA-MM-DDTHH:MM[:SS]Z o ±HH:MM, offset entre "
+            "-12:00 y +14:00, fecha y hora existentes)".format(origen)
         )
 
     for campo in CAMPOS_OPCIONALES:
@@ -178,18 +221,32 @@ def validar_documento(documento: Any, origen: str) -> List[str]:
                 )
 
         salida = check.get("salida")
-        if salida is not None:
-            if not isinstance(salida, str):
+        if salida is not None and not isinstance(salida, str):
+            violaciones.append(
+                "[evidencia:salida] {0}: 'salida' debe ser texto cuando esta "
+                "presente".format(etiqueta)
+            )
+            salida = None
+        if estado == "pasado":
+            if salida is None:
                 violaciones.append(
-                    "[evidencia:salida] {0}: 'salida' debe ser texto cuando esta "
-                    "presente".format(etiqueta)
+                    "[evidencia:salida] {0}: un check con estado 'pasado' exige "
+                    "evidencia en 'salida' (resumen de al menos {1} caracteres); "
+                    "falta".format(etiqueta, MIN_LONGITUD_SALIDA)
                 )
-            else:
-                for marcador in escaneo_secreto(salida):
-                    violaciones.append(
-                        "[evidencia:secreto] {0}: 'salida' contiene un marcador de "
-                        "secreto ({1})".format(etiqueta, len(marcador))
+            elif len(salida.strip()) < MIN_LONGITUD_SALIDA:
+                violaciones.append(
+                    "[evidencia:salida] {0}: un check con estado 'pasado' exige "
+                    "evidencia en 'salida' de al menos {1} caracteres; hay {2}".format(
+                        etiqueta, MIN_LONGITUD_SALIDA, len(salida.strip())
                     )
+                )
+        if isinstance(salida, str):
+            for marcador in escaneo_secreto(salida):
+                violaciones.append(
+                    "[evidencia:secreto] {0}: 'salida' contiene un marcador de "
+                    "secreto ({1})".format(etiqueta, len(marcador))
+                )
 
     return violaciones
 
@@ -270,7 +327,7 @@ def ejecutar_pruebas() -> int:
     sha_ejemplo = "0123456789abcdef0123456789abcdef01234567"
     caso_valido = {
         "head": sha_ejemplo,
-        "fecha": "2026-12-02",
+        "fecha": "2026-12-02T09:30:00Z",
         "item": "17",
         "checks": [
             {"nombre": "check_kaizen", "estado": "pasado", "salida": "PASS"},
@@ -289,6 +346,8 @@ def ejecutar_pruebas() -> int:
     }
     caso_head_invalido = dict(caso_valido)
     caso_head_invalido["head"] = "no-es-un-sha40"
+    caso_head_con_salto = dict(caso_valido)
+    caso_head_con_salto["head"] = sha_ejemplo + "\n"
     caso_estado_desconocido = dict(caso_valido)
     caso_estado_desconocido["checks"] = [
         {"nombre": "check_kaizen", "estado": "ok", "salida": "PASS"}
@@ -297,6 +356,20 @@ def ejecutar_pruebas() -> int:
     caso_checks_vacio["checks"] = []
     caso_motivo_ausente = dict(caso_valido)
     caso_motivo_ausente["checks"] = [{"nombre": "check_kaizen", "estado": "fallido"}]
+    caso_pasado_sin_evidencia = dict(caso_valido)
+    caso_pasado_sin_evidencia["checks"] = [
+        {"nombre": "check_kaizen", "estado": "pasado"}
+    ]
+    caso_pasado_con_evidencia_corta = dict(caso_valido)
+    caso_pasado_con_evidencia_corta["checks"] = [
+        {"nombre": "check_kaizen", "estado": "pasado", "salida": "x"}
+    ]
+    caso_fecha_offset_invalido = dict(caso_valido)
+    caso_fecha_offset_invalido["fecha"] = "2026-12-02T09:30:00+99:99"
+    caso_fecha_sin_offset = dict(caso_valido)
+    caso_fecha_sin_offset["fecha"] = "2026-12-02"
+    caso_fecha_imposible = dict(caso_valido)
+    caso_fecha_imposible["fecha"] = "2026-02-30T09:30:00Z"
     caso_secreto = dict(caso_valido)
     caso_secreto["checks"] = [
         {
@@ -309,9 +382,15 @@ def ejecutar_pruebas() -> int:
     casos = (
         ("evidencia valida", caso_valido, 0),
         ("head invalido", caso_head_invalido, 1),
+        ("head con salto de linea", caso_head_con_salto, 1),
         ("estado desconocido", caso_estado_desconocido, 1),
         ("checks vacio", caso_checks_vacio, 1),
         ("motivo ausente", caso_motivo_ausente, 1),
+        ("pasado sin evidencia", caso_pasado_sin_evidencia, 1),
+        ("pasado con evidencia corta", caso_pasado_con_evidencia_corta, 1),
+        ("fecha con offset invalido", caso_fecha_offset_invalido, 1),
+        ("fecha sin offset", caso_fecha_sin_offset, 1),
+        ("fecha imposible", caso_fecha_imposible, 1),
         ("secreto en salida", caso_secreto, 1),
     )
 
@@ -350,8 +429,12 @@ def ejecutar_pruebas() -> int:
             print("  - {0}".format(fallo))
         return 1
     print(
-        "PASS: check_evidencia verifico {0} casos sinteticos (1 valido con exit 0 "
-        "y 7 invalidos con exit 1) en un directorio temporal.".format(len(casos) + 2)
+        "PASS: check_evidencia verifico {0} casos sinteticos ({1} valido con exit 0 "
+        "y {2} invalidos con exit 1) en un directorio temporal.".format(
+            len(casos) + 2,
+            sum(1 for caso in casos if caso[2] == 0),
+            sum(1 for caso in casos if caso[2] == 1) + 2,
+        )
     )
     return 0
 

@@ -39,6 +39,8 @@ Capa 1 · C-Level (Dirección)
 
 ### Subdirectores de Área (inicio: `bot:Subdirector 1` como COO operativo)
 - Desglosan encargos de Dirección en Items tácticos accionables y seleccionan carril (*Vía Ligera* o *Vía Completa*).
+- **Coordinación directa del carril `MEDIO`:** en un encargo `MEDIO` acotado (1 repo, sin cambios destructivos) el Subdirector responsable **crea el Item y redacta el `brief` con las decisiones ya resueltas directamente**, sin el tramo rutinario Owner → DG → clasificación → handoff → Subdirección (secuencia de 4 pasos del §2 de [FLUJO-Y-COMPUERTAS.md](FLUJO-Y-COMPUERTAS.md)). El brief no vuelve a preguntar lo ya decidido.
+- **Lo que sigue exigiendo Owner y Dirección:** los encargos `MUY ALTO`, los cambios en `SOUL.md` reales, la creación o retiro de bots permanentes, los repositorios remotos o su visibilidad, las credenciales y la gobernanza siguen pasando por `bot:Director General` y, cuando procede, por aprobación explícita del Owner ([MATRIZ-AUTONOMIA.md](MATRIZ-AUTONOMIA.md)). La simplificación del carril `MEDIO` **no amplía ninguna autoridad**.
 - Redactan contratos de entrada claros ([plantillas/brief.md](plantillas/brief.md)) y despachan workers efímeros o especialistas transversales.
 - Garantizan la compuerta *"quien produce no valida"*, orquestan validación ciega independiente sobre el `head` exacto y resuelven bloqueos técnicos o relevos por cuota.
 - Integran cambios autorizados (merge seguro sin roles artificiales), cierran Items con micro-retrospectiva Kaizen y reportan resultados consolidados a `bot:Director General`.
@@ -77,6 +79,14 @@ Carpetas efímeras no versionadas generadas por herramientas de sesión (`.atl/`
 - Nacen con contexto limpio a partir del `brief`, ejecutan con autonomía dentro de su worktree aislado y verifican su propio trabajo mediante checks deterministas antes de entregar.
 - Al concluir emiten `worker_done` acompañado de su [plantillas/acta-entrega.md](plantillas/acta-entrega.md) (o [plantillas/veredicto.md](plantillas/veredicto.md) si actúan como jueces ciegos) y se liberan automáticamente.
 - No coordinan otros frentes ni inician sub-workers salvo indicación explícita del brief.
+
+### Regla de responsable único por conjunto de archivos (carril `MEDIO`)
+
+- **Un único responsable por conjunto de archivos:** en un encargo `MEDIO` cada conjunto de archivos tiene **un solo responsable** durante todo el ciclo. No hay co-autores sobre el mismo conjunto ni cambios de propiedad silenciosos.
+- **Corrección directa de hallazgos menores:** los hallazgos menores que detecte el juez los corrige **directamente** ese mismo responsable, sin rebote al autor: el trabajo ya validado no se reabre por preferencias de estilo ni por observaciones no materiales.
+- **Autor ≠ juez, siempre:** quien corrige no valida su propia corrección. El juez sigue siendo un agente **distinto e independiente**, y el `GO` se emite sobre el `head` exacto resultante.
+- **Caducidad:** si la corrección de un hallazgo cambia el `head`, el `GO` previo queda **caducado** y se revalida de forma independiente sobre el nuevo `head` (§3 de [FLUJO-Y-COMPUERTAS.md](FLUJO-Y-COMPUERTAS.md)).
+- **Escalada:** si el hallazgo resulta material, o exige tocar `SOUL.md` reales, `CONSTITUCION.md` o la gobernanza, se escala por la cadena obligatoria en lugar de resolverse dentro del carril.
 
 ---
 

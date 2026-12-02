@@ -19,12 +19,15 @@ Todo encargo recibe un nivel de riesgo explícito antes de despacharse. Si un ca
 
 ### Carril A · Vía Ligera
 - **Cuándo aplica:** riesgo `BAJO` o `MEDIO`, **1 solo repositorio**, sin cambios destructivos y sin ruptura de contratos externos.
-- **Secuencia:**
-  1. `Brief` directo ([plantillas/brief.md](plantillas/brief.md)) vinculado al Item con `done-means` verificable.
-  2. Worker Autor en worktree hijo aislado (`orca orchestration worker-start --worktree new-child`).
-  3. Checks deterministas locales (tests, lint, frontera de seguridad, `LF`) + commit limpio + [plantillas/acta-entrega.md](plantillas/acta-entrega.md).
-  4. **1 Validación Ciega independiente** sobre el `head` exacto ([plantillas/veredicto.md](plantillas/veredicto.md)).
-  5. Integración segura + cierre de Item con micro-retrospectiva Kaizen.
+- **Secuencia del tramo `MEDIO` (4 pasos directos):**
+  1. **`brief` con decisiones ya resueltas.** El Item lo crea **directamente quien coordina** (el Subdirector responsable): en este carril no hay rutina Owner → DG → clasificación → handoff → Subdirección. El brief llega con las decisiones materiales ya tomadas y las preguntas agrupadas ([plantillas/brief.md](plantillas/brief.md)).
+  2. **Autor en worktree hijo** (`orca orchestration worker-start --worktree new-child`), con criterios verificables y referencias `ruta:línea@sha`.
+  3. **Checks deterministas + juez ciego.** Checks locales sobre el `head` exacto (tests, lint, frontera de seguridad, `LF`, [scripts/check_kaizen.py](scripts/check_kaizen.py), [scripts/check_evidencia.py](scripts/check_evidencia.py)) y después **1 Validación Ciega independiente** con la Línea Canónica `veredicto: GO|NO-GO · juez: <familia> · head: <sha40>` en la **línea 1** ([plantillas/veredicto.md](plantillas/veredicto.md)).
+  4. **Integración segura + cierre del Item.** `git merge --ff-only <sha40>` en integración local o `gh pr merge --match-head-commit <sha40>` en PR remoto, y cierre del Item con micro-retrospectiva Kaizen ([plantillas/kaizen-friccion.md](plantillas/kaizen-friccion.md)).
+- **Tramo `BAJO`:** mantiene esta misma secuencia de 4 pasos; lo único que cambia es la carga de validación exigida por la tabla de riesgo del §1 (checks deterministas + 1 validación ciega), sin alterar ninguna compuerta.
+- **Regla de responsable único:** en un encargo `MEDIO` hay **un único responsable por conjunto de archivos**. Los hallazgos menores los corrige **directamente** ese responsable, sin rebote al autor, **manteniendo autor ≠ juez**: el juez sigue siendo un agente distinto e independiente.
+- **Tope de 3 rondas de validación por entregable:** al agotar la tercera ronda sin `GO`, el entregable queda en `NO-GO` por agotamiento y pasa a **arbitraje acotado** (§5); no se reemite indefinidamente. Si la familia que emitió el `NO-GO` **se queda sin cuota**, se activa el **relevo** ya documentado en §5.
+- **Lo que no se debilita:** Línea Canónica, caducidad automática del `GO` ante cualquier commit nuevo, independencia del juez, frontera de seguridad, Items con `done-means` y Bloques A/B/C de [MATRIZ-AUTONOMIA.md](MATRIZ-AUTONOMIA.md) siguen siendo igual de obligatorios.
 
 ### Carril B · Vía Completa
 - **Cuándo aplica:** iniciativas multi-repo, funcionalidades nuevas con superficie de usuario o API, cambios de arquitectura o riesgo `ALTO` / `MUY ALTO`.
@@ -93,7 +96,7 @@ Si un worker o validador se queda sin cuota o es interrumpido:
 
 ### Arbitraje acotado (cero deadlocks)
 Ningún frente puede quedar congelado por un empate técnico o por indisponibilidad de una familia de modelos:
-1. **Desacuerdo técnico (>2 rondas autor ↔ validador):** tras 2 rondas de `NO-GO` sin convergencia, se detiene el ping-pong y se abre arbitraje acotado con evidencias concretas de ambas partes.
+1. **Desacuerdo técnico (>2 rondas autor ↔ validador):** tras 2 rondas de `NO-GO` sin convergencia, se detiene el ping-pong y se abre arbitraje acotado con evidencias concretas de ambas partes. En el carril `MEDIO` el tope operativo es el de **3 rondas por entregable** del §2: la tercera ronda sin `GO` deja el entregable en `NO-GO` por agotamiento y activa este arbitraje acotado.
 2. **Caída de cuota de la familia que emitió `NO-GO`:** una vez subsanados los hallazgos en un nuevo `head`, otro validador independiente disponible puede auditar y cerrar el `NO-GO` previo (`cierra: <referencia-veredicto-previo>`), sin esperar indefinidamente el retorno de la familia original.
 3. **Resolución vinculante:**
    - En riesgo `BAJO`, `MEDIO` y `ALTO`: decide el Subdirector responsable o un tercer validador independiente designado por Subdirección, dejando justificación verificable en el Item.

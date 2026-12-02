@@ -1,35 +1,34 @@
 veredicto: GO|NO-GO · juez: <identidad/familia> · head: <sha40|sha256:64hex>
 
-# Informe de Validación Ciega
+- **Item:** `<referencia-del-item>` · **Riesgo:** `BAJO` | `MEDIO` | `ALTO` | `MUY ALTO`
+- **Rama evaluada:** `<rama>` · **Head evaluado:** `<sha40>`
+- **Línea 2:** en blanco por defecto; insertar `cierra: <referencia-veredicto-previo>` solo al levantar o cerrar un `NO-GO` anterior (§3 de [FLUJO-Y-COMPUERTAS.md](../FLUJO-Y-COMPUERTAS.md)).
+- **Entradas auditadas:** diff/`head` exacto + criterios del brief + checks deterministas reproducidos por el juez (cero conversación del autor).
 
-> **Nota sobre la línea 2 (`cierra:`):** dejar la línea 2 en blanco por defecto en primeras rondas para evitar placeholders residuales. Insertar `cierra: <referencia-veredicto-previo>` en la línea 2 **únicamente** cuando este veredicto levante o cierre un `NO-GO` anterior.
+## 1. Criterio → evidencia
 
-- **Item:** `<referencia-del-item>`
-- **Nivel de riesgo:** `BAJO` | `MEDIO` | `ALTO` | `MUY ALTO`
-- **Rama evaluada:** `<nombre-rama>`
-- **Entradas auditadas:** únicamente diff/`head` exacto + criterios del brief + checks deterministas reproducidos por el juez (cero conversación del autor).
-
-## 1. Matriz de criterios del brief vs. evidencia comprobada
-
-| # | Criterio del brief | Estado | Evidencia comprobada (`ruta:línea@sha` o comando) |
+| # | Criterio | Estado | Evidencia (`ruta:línea@sha` o comando) |
 | :-: | :--- | :---: | :--- |
-| 1 | `<criterio verificable 1>` | `CUMPLE` / `FALLA` | `<evidencia concreta>` |
-| 2 | `<criterio verificable 2>` | `CUMPLE` / `FALLA` | `<evidencia concreta>` |
-| 3 | Frontera de seguridad y formato `LF` | `CUMPLE` / `FALLA` | `<resultado del check ejecutado por el juez>` |
+| 1 | `<criterio 1>` | `CUMPLE` / `FALLA` | `<ruta:línea@sha>` |
+| 2 | `<criterio 2>` | `CUMPLE` / `FALLA` | `<comando>` → exit `0` |
 
-## 2. Hallazgos bloqueantes (obligatorio si `NO-GO`)
+## 2. Hallazgos materiales
 
-> Si el veredicto es `GO`, indicar `Ninguno.`
+> `Ninguno.` si el veredicto es `GO`.
 
-1. **[BLOQUEANTE-1]** `<descripción objetiva del incumplimiento>`
+1. **[BLOQUEANTE]** `<incumplimiento objetivo>`
    - **Ubicación:** `<ruta:línea@sha>`
-   - **Impacto:** `<riesgo o desviación respecto al brief/constitución>`
-   - **Condición para cerrar:** `<qué cambio verificable se requiere para emitir GO>`
+   - **Impacto:** `<desviación frente al brief o la constitución>`
+   - **Condición para cerrar:** `<cambio verificable que permite emitir GO>`
 
-## 3. Observaciones menores (no bloqueantes)
+## 3. Recomendaciones (máximo 3, accionables)
 
-- `<Observación opcional de claridad o mantenibilidad; nunca bloquea un GO por preferencia estilística.>`
+1. `<acción concreta sobre el entregable>`
 
-## 4. Nota de caducidad
+## 4. Riesgo residual
 
-Este veredicto aplica **exclusivamente** al `head` declarado en la línea 1. Cualquier nuevo commit, amend o rebase invalida automáticamente un `GO` y exige re-validación independiente sobre el nuevo `head`.
+`<riesgo que permanece tras el veredicto, o \`sin_hallazgos\`>`
+
+## 5. Caducidad del `GO`
+
+Este veredicto aplica **exclusivamente** al `head` de la línea 1. Cualquier commit, amend o rebase nuevo lo invalida y exige re-validación independiente sobre el `head` nuevo.

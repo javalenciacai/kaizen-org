@@ -12,6 +12,18 @@ Sistema organizativo multi-agente nativo sobre **Orca**, diseñado para operar c
 
 El sistema opera de forma homogénea en los entornos lógicos de referencia **`local`** (nodo Linux) y **`windows-local`** (nodo Windows), con higiene multiplataforma estricta (`UTF-8` + `LF`) y frontera de seguridad inviolable.
 
+**Versión del manual:** `v0.4.0` · 2026-12-02 · [ADR 0004](decisiones/0004-simplificacion-hibrida-v04.md) — simplificación híbrida (Opción B) del carril `MEDIO`.
+
+## Novedades de `v0.4.0`
+
+- **Vía Ligera `MEDIO` en 4 pasos directos:** el Subdirector responsable crea el Item y el `brief` **con las decisiones ya resueltas** (sin la rutina Owner → DG → clasificación → handoff → Subdirección), el autor trabaja en worktree hijo, se ejecutan checks deterministas + juez ciego con `GO`/`NO-GO` en la línea 1, y se cierra con integración segura (`git merge --ff-only <sha40>` local o `--match-head-commit` en PR remoto) + micro-retrospectiva Kaizen.
+- **Responsable único por conjunto de archivos:** los hallazgos menores los corrige directamente ese responsable, sin rebote al autor, **manteniendo autor ≠ juez**.
+- **Tope de 3 rondas de validación por entregable:** la tercera ronda sin `GO` deja el entregable en `NO-GO` por agotamiento y activa el arbitraje acotado; si la familia del juez se queda sin cuota, se activa el relevo formal.
+- **Plantillas operativa:** `plantillas/brief.md` (≤ 45 líneas, con decisiones resueltas y preguntas agrupadas) y `plantillas/veredicto.md` (informe de mínimos: tabla criterio → evidencia, hallazgos materiales y hasta 3 recomendaciones).
+- **Evidencia verificada, no declarada:** nuevo [scripts/check_evidencia.py](scripts/check_evidencia.py) que valida el JSON de evidencia de entrega (`head`, `fecha`, `checks[]`) y [scripts/check_kaizen.py](scripts/check_kaizen.py) ahora **rechaza el BOM UTF-8** en cualquier archivo rastreado.
+- **Métricas base por entrega `MEDIO`** en [KAIZEN.md](KAIZEN.md) (Paso 2.b): dispatches, rondas por evidencia incompleta, workers perdidos, escalaciones al Owner y tiempo hasta el criterio real de cierre.
+- **Lo que no cambia:** `CONSTITUCION.md`, los `SOUL.md` reales, `MATRIZ-AUTONOMIA.md`, la Vía Completa, la tabla de riesgo, la Línea Canónica y la caducidad del `GO`.
+
 ## Resumen arquitectónico
 
 ### 1. Organización en 3 capas escalables
@@ -55,13 +67,14 @@ Cada entrega cerrada alimenta el bucle **Kaizen por excepción**: micro-retrospe
 
 ### Verificación determinista (`scripts/`)
 
-- [scripts/check_kaizen.py](scripts/check_kaizen.py) — Verificador determinista multiplataforma (`python3 scripts/check_kaizen.py`) que opera exclusivamente sobre `git ls-files` y parches completos en `git log -p --full-history`: valida `UTF-8`/`LF`, límite de [CONSTITUCION.md](CONSTITUCION.md), Línea Canónica de [plantillas/veredicto.md](plantillas/veredicto.md), frontera estricta de repositorio público y 100% de enlaces Markdown relativos.
+- [scripts/check_kaizen.py](scripts/check_kaizen.py) — Verificador determinista multiplataforma (`python3 scripts/check_kaizen.py`) que opera exclusivamente sobre `git ls-files` y parches completos en `git log -p --full-history`: valida `UTF-8`/`LF`, **rechaza el BOM UTF-8** en cualquier archivo rastreado, limita [CONSTITUCION.md](CONSTITUCION.md), verifica la Línea Canónica de [plantillas/veredicto.md](plantillas/veredicto.md), aplica la frontera estricta de repositorio público y valida el 100% de enlaces Markdown relativos. Opcionalmente valida una evidencia de entrega con `--evidencia <ruta>` (sin ese flag, su semántica por defecto no cambia).
+- [scripts/check_evidencia.py](scripts/check_evidencia.py) — Verificador complementario de la **evidencia realmente probada** (`python3 scripts/check_evidencia.py [--json] <ruta-evidencia.json>`): valida el JSON de evidencia de entrega contra un esquema cerrado (`head` `sha40`, `fecha` ISO 8601 y `checks[]` con `nombre`, `estado` ∈ {`pasado`, `fallido`, `no_aplicable`, `pendiente`} y `motivo` obligatorio cuando el estado no es `pasado`). Solo biblioteca estándar de Python 3.8, sin red, sin dependencias externas y sin APIs exclusivas de POSIX: corre igual en `local` y en `windows-local`. `python3 scripts/check_evidencia.py --test` ejecuta casos sintéticos (1 válido con exit `0` y 7 inválidos con exit `1`).
 
 ### Plantillas operativas (`plantillas/`)
 
-- [plantillas/brief.md](plantillas/brief.md) — Contrato de encargo estructurado con riesgo, carril y `done-means`.
+- [plantillas/brief.md](plantillas/brief.md) — Contrato de encargo corto y operativo (≤ 45 líneas) con decisiones ya resueltas, preguntas agrupadas, alcance, `ruta:línea@sha` y `done-means`.
 - [plantillas/acta-entrega.md](plantillas/acta-entrega.md) — Reporte de cierre con `head`, evidencias deterministas y micro-retrospectiva Kaizen.
-- [plantillas/veredicto.md](plantillas/veredicto.md) — Informe de validación ciega encabezado por la Línea Canónica de Veredicto.
+- [plantillas/veredicto.md](plantillas/veredicto.md) — Informe de mínimos de validación ciega encabezado por la Línea Canónica de Veredicto (tabla criterio → evidencia, hallazgos materiales y hasta 3 recomendaciones).
 - [plantillas/relevo.md](plantillas/relevo.md) — Traspaso limpio ante corte de cuota o interrupción sin pérdida de estado.
 - [plantillas/kaizen-friccion.md](plantillas/kaizen-friccion.md) — Registro conciso de `sin_hallazgos` o hasta 2 fricciones verificables.
 
@@ -71,6 +84,7 @@ Cada entrega cerrada alimenta el bucle **Kaizen por excepción**: micro-retrospe
 - [decisiones/0001-fundacion-kaizen-org.md](decisiones/0001-fundacion-kaizen-org.md) — ADR 0001: Fundación de `kaizen-org`, herencia metodológica y descartes de raíz.
 - [decisiones/0002-activacion-perfiles-bloque-b-y-fase2.md](decisiones/0002-activacion-perfiles-bloque-b-y-fase2.md) — ADR 0002: Ratificación de perfiles directivos, Bloque B activo, publicación pública, `scripts/check_kaizen.py` e inicio de Fase 2.
 - [decisiones/0003-ejecucion-fase2-especialistas-y-reglas-orca.md](decisiones/0003-ejecucion-fase2-especialistas-y-reglas-orca.md) — ADR 0003: Ejecución de Fase 2, activación de especialistas bajo Bloque C, reglas de Orca (salas grupales, workers remotos), política `.atl/` y endurecimiento de `check_kaizen.py`.
+- [decisiones/0004-simplificacion-hibrida-v04.md](decisiones/0004-simplificacion-hibrida-v04.md) — ADR 0004: Simplificación híbrida (Opción B) del carril `MEDIO`, responsable único por conjunto de archivos, tope de 3 rondas y verificación de la evidencia realmente probada.
 
 ### Perfiles `SOUL.md` (`perfiles-propuestos/`)
 
@@ -92,13 +106,16 @@ Cada entrega cerrada alimenta el bucle **Kaizen por excepción**: micro-retrospe
 
 - **Bootstrap compatible (Git <2.28):** inicializar repositorios nuevos con `git init && git symbolic-ref HEAD refs/heads/main`.
 - **Fin de línea en Windows:** configurar `git config --global core.autocrlf input` en `windows-local` para garantizar normalización estricta a `LF` puro.
-- **Verificación determinista obligatoria:** ejecutar `python3 scripts/check_kaizen.py` antes y después de cada commit; audita exclusivamente `git ls-files` y parches completos en `git log -p --full-history` sin dependencias POSIX.
+- **Verificación determinista obligatoria:** ejecutar `python3 scripts/check_kaizen.py` antes y después de cada commit; audita exclusivamente `git ls-files` y parches completos en `git log -p --full-history` sin dependencias POSIX, y rechaza el BOM UTF-8 en cualquier archivo rastreado.
+- **Evidencia de entrega verificada:** la evidencia real de cada entrega se declara en un JSON con esquema cerrado y se valida con `python3 scripts/check_evidencia.py [--json] <ruta-evidencia.json>` (o como opción `python3 scripts/check_kaizen.py --evidencia <ruta>`). Sin ese fichero la evidencia queda *declarada*; con él, *verificada*.
 
 ## Guía rápida: ciclo de vida de un encargo
 
-1. **Arranque:** el Owner plantea un objetivo a `bot:Director General`, quien evalúa impacto y riesgo (`BAJO`, `MEDIO`, `ALTO`, `MUY ALTO`) y crea o actualiza el Item en Orca con `done-means` verificable.
-2. **Delegación asíncrona:** Dirección delega a Subdirección (`bot:Subdirector 1`) mediante `--type handoff` vinculado al Item. Subdirección selecciona carril (*Vía Ligera* o *Vía Completa*), redacta el encargo usando [plantillas/brief.md](plantillas/brief.md) y lanza un worker autor aislado con `orca orchestration worker-start --worktree new-child`.
-3. **Ejecución y verificación determinista:** el worker ejecuta dentro de su worktree, corre checks deterministas (`python3 scripts/check_kaizen.py`, tests, linters, frontera de seguridad, formato `LF`), deja un commit limpio, documenta su cierre con [plantillas/acta-entrega.md](plantillas/acta-entrega.md) y emite `worker_done`.
+1. **Arranque:** el Owner plantea un objetivo a `bot:Director General`, quien evalúa impacto y riesgo (`BAJO`, `MEDIO`, `ALTO`, `MUY ALTO`) y crea o actualiza el Item en Orca con `done-means` verificable. En un encargo `MEDIO` acotado (1 repo, sin cambios destructivos) el Subdirector responsable abre el Item directamente, sin el tramo rutinario de handoffs (§2 de [FLUJO-Y-COMPUERTAS.md](FLUJO-Y-COMPUERTAS.md)).
+2. **Brief con decisiones ya resueltas y despacho del autor:** quien coordina redacta el encargo con [plantillas/brief.md](plantillas/brief.md) —decisiones materiales ya tomadas, preguntas agrupadas, alcance dentro/fuera y `done-means`— y lanza el worker autor en worktree hijo aislado con `orca orchestration worker-start --worktree new-child`. En `ALTO`, `MUY ALTO` o multi-repo se mantiene el tramo previo de handoff de Dirección a Subdirección.
+3. **Ejecución y verificación determinista:** el worker ejecuta dentro de su worktree, corre checks deterministas (`python3 scripts/check_kaizen.py`, `python3 scripts/check_evidencia.py`, tests, linters, frontera de seguridad, formato `LF`), deja un commit limpio, documenta su cierre con [plantillas/acta-entrega.md](plantillas/acta-entrega.md) y emite `worker_done`.
 4. **Validación ciega independiente:** Subdirección despacha un validador distinto al autor (o a `Pull request review`) con únicamente el diff/`head` exacto y los criterios del brief. El juez emite [plantillas/veredicto.md](plantillas/veredicto.md) iniciando en línea 1 con:
    `veredicto: GO|NO-GO · juez: <identidad/familia> · head: <sha40|sha256:64hex>`
-5. **Integración y cierre Kaizen:** con checks en verde, `GO` canónico vigente sobre el `head` exacto y autorización conforme a [MATRIZ-AUTONOMIA.md](MATRIZ-AUTONOMIA.md), el coordinador o especialista habilitado integra el commit exacto, cierra el Item, registra la micro-retrospectiva en [plantillas/kaizen-friccion.md](plantillas/kaizen-friccion.md) y destila aprendizajes duraderos en `MEMORY.md` si aplica.
+
+   En el carril `MEDIO` el tope es de **3 rondas**: la tercera sin `GO` deja el entregable en `NO-GO` por agotamiento y activa el arbitraje acotado; los hallazgos menores los corrige el responsable único de los archivos, sin rebote al autor y **manteniendo autor ≠ juez**.
+5. **Integración y cierre Kaizen:** con checks en verde, `GO` canónico vigente sobre el `head` exacto y autorización conforme a [MATRIZ-AUTONOMIA.md](MATRIZ-AUTONOMIA.md), el coordinador o especialista habilitado integra el commit exacto (`git merge --ff-only <sha40>` local o `gh pr merge --match-head-commit <sha40>` en PR remoto), cierra el Item, registra la micro-retrospectiva en [plantillas/kaizen-friccion.md](plantillas/kaizen-friccion.md) y destila aprendizajes duraderos en `MEMORY.md` si aplica.

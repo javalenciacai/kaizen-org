@@ -1,50 +1,45 @@
-# Brief: <Título corto y accionable del encargo>
+# Brief: <Título corto y accionable>
 
 - **Item:** `<referencia-del-item-en-orca>`
 - **Repositorio / Rama base:** `<nombre-repo>` · `<rama-base>` (`<sha40-base>`)
-- **Nivel de riesgo:** `BAJO` | `MEDIO` | `ALTO` | `MUY ALTO`
-- **Carril:** `Vía Ligera` | `Vía Completa`
-- **Responsable de coordinación:** `bot:Subdirector 1` (u otro Subdirector de Área)
-- **Rol asignado:** `Worker Autor` | `Worker Investigación` | `Worker Validador Ciego` | `<Especialista>`
+- **Riesgo:** `BAJO` | `MEDIO` · **Carril:** `Vía Ligera` · **Rol:** `Worker Autor` | `Worker Validador Ciego` | `<Especialista>`
+- **Coordinación:** `<quien coordina>` (carril `MEDIO`: el Subdirector responsable, sin tramo rutinario de handoffs)
 
-## 1. Contexto mínimo
+## 1. Contexto (2–5 líneas)
+<Problema o necesidad real y objetivo del encargo. Sin transcripciones de chat.>
 
-<2 a 5 líneas con el problema o necesidad real y el objetivo del encargo. Sin transcripciones de chat ni contexto irrelevante.>
+## 2. Decisiones ya resueltas (no se vuelven a preguntar)
+- <Decisión material ya tomada>
+- <Otra decisión ya resuelta>
 
-## 2. Alcance
+## 3. Preguntas agrupadas (máximo 3 grupos)
+1. **Alcance:** <pregunta puntual>
+2. **Evidencia:** <pregunta puntual>
+3. **<Tema>:** <pregunta puntual>
 
-### Dentro de alcance
-- <Entregable o cambio verificable 1>
-- <Entregable o cambio verificable 2>
+## 4. Alcance
+- **Dentro:** <entregable verificable>
+- **Fuera:** <qué no se toca>
 
-### Fuera de alcance
-- <Qué NO debe modificarse ni investigarse en este encargo>
+## 5. Referencias verificables (`ruta:línea@sha`)
+- `<ruta/relativa.ext>:L10-L45@<sha40>` — <motivo de la referencia>
 
-## 3. Referencias verificables (`ruta:línea@sha`)
+## 6. Restricciones inviolables
+- Solo el worktree hijo asignado; nunca en el checkout canónico ni en `main`.
+- Nada de `SOUL.md` reales ni de `CONSTITUCION.md`: si el encargo lo exigiera, detenerse y reportar el bloqueo.
+- Frontera de seguridad: 0 secretos, 0 tokens, 0 UUIDs internos, 0 identificadores privados de sesión o despacho, 0 rutas absolutas privadas (usar rutas relativas o `<ORCA_HOME>` / `<PROJECTS_ROOT>`).
+- Higiene: `UTF-8` sin BOM, saltos `LF`; código compatible con Python 3.8 en Windows y Linux.
+- <Restricción específica del encargo>
 
-- `<ruta/relativa/al/archivo.ext>:L10-L45@<sha40>` — <motivo de la referencia>
-- `<ruta/relativa/al/contrato.md>:L1-L60@<sha40>` — <criterio o especificación aplicable>
+## 7. Evidencias deterministas exigidas
+- [ ] `<comando>` → exit `0`
+- [ ] `<comando>` → exit `0`
+- [ ] `git status --porcelain` vacío y `git rev-parse HEAD` = `<sha40>`
 
-## 4. Restricciones inviolables
-
-- Operar exclusivamente dentro del worktree hijo asignado (`--worktree new-child`).
-- Sin operaciones remotas destructivas ni cambios en `SOUL.md` reales del sistema.
-- Frontera estricta de seguridad: cero secretos, credenciales, tokens, UUIDs internos, identificadores privados de sesión/despacho ni rutas absolutas privadas de máquina (usar rutas relativas o marcadores como `<ORCA_HOME>` y `<PROJECTS_ROOT>`).
-- Higiene multiplataforma: UTF-8 con saltos de línea `LF` y compatibilidad con `local` y `windows-local`.
-- <Restricciones adicionales específicas del encargo>
-
-## 5. Evidencias deterministas exigidas
-
-- [ ] Suite de pruebas / verificación determinista: `<comando exacto>` (exit code `0`)
-- [ ] Linter / validación estática / formato `LF`: `<comando exacto>` (exit code `0`)
-- [ ] Chequeo de frontera de seguridad y enlaces relativos: `<comando exacto>` (exit code `0`)
-- [ ] Árbol limpio tras commit: `git status --porcelain` vacío y `git rev-parse HEAD` (`sha40`)
-
-## 6. Criterio de cierre (`done-means`)
-
-El encargo se considera completo únicamente cuando:
-1. Todos los entregables dentro de alcance están comprometidos en un commit limpio en la rama del worktree.
-2. Todas las evidencias deterministas pasan sin errores.
-3. Se entrega el cierre estructurado usando [plantillas/acta-entrega.md](acta-entrega.md) con micro-retrospectiva Kaizen y se notifica `worker_done` (o se emite [plantillas/veredicto.md](veredicto.md) si es validación ciega).
+## 8. Criterio de cierre (`done-means`)
+1. Entregables comprometidos en un commit limpio en la rama del worktree (nunca en `main`).
+2. Todas las evidencias en verde, con la salida real pegada.
+3. Cierre con [plantillas/acta-entrega.md](acta-entrega.md) (o [plantillas/veredicto.md](veredicto.md) si actúas como juez) y micro-retrospectiva Kaizen (`sin_hallazgos` o 1–2 fricciones).
+4. `worker_done` con `sha40`, rama, lista de archivos y salida de los checks.
 
 Placement: local | windows-local — <motivo del entorno asignado>

@@ -3,6 +3,13 @@
 
 Operates exclusively on `git ls-files` and `git log` (never walks `.git`,
 never relies on OS-specific kernel filesystems or Unix-only stdlib modules).
+
+Checks: UTF-8 validity, zero CR bytes, zero UTF-8 BOM, CONSTITUCION.md
+length, canonical verdict line, public repository boundary (files + full git
+log patches) and relative Markdown links. The optional `--evidencia <ruta>`
+flag also validates a delivery evidence file with the complementary
+`scripts/check_evidencia.py`; without that flag the default semantics do not
+change.
 """
 
 from __future__ import annotations
@@ -11,7 +18,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from typing import Dict, List, Pattern, Tuple
+from typing import Dict, List, Optional, Pattern, Tuple
 from urllib.parse import unquote
 
 CANONICAL_VERDICT_LINE = (
@@ -19,6 +26,7 @@ CANONICAL_VERDICT_LINE = (
 )
 MAX_CONSTITUTION_LINES = 100
 ALLOWED_EMAILS = {"noreply" + "@kaizen-org.local"}
+UTF8_BOM = b"\xef\xbb\xbf"
 
 # Boundary patterns are built from fragments so this script itself never embeds
 # literal sensitive markers and passes both its own scan and external audits.
@@ -138,6 +146,15 @@ def list_tracked_files(repo_root: Path) -> List[str]:
     return [entry.decode("utf-8") for entry in raw.split(b"\x00") if entry]
 
 
+def scan_bom(source_label: str, raw_bytes: bytes) -> List[str]:
+    """Rechaza cualquier archivo rastreado que empiece por BOM UTF-8."""
+    if raw_bytes.startswith(UTF8_BOM):
+        return [
+            f"[hygiene:bom] {source_label} starts with a UTF-8 BOM (\\xef\\xbb\\xbf)"
+        ]
+    return []
+
+
 def scan_boundary_text(source_label: str, text: str) -> List[str]:
     violations: List[str] = []
     for line_no, line in enumerate(text.splitlines(), start=1):
@@ -254,8 +271,45 @@ def run_in_memory_tests() -> None:
                 f"In-memory test failed: {expected_rule} not detected in patch text for {sample!r}"
             )
 
+    # UTF-8 BOM: cualquier archivo rastreado que empiece por BOM es violacion.
+    bom_violations = scan_bom("synthetic-file", UTF8_BOM + b"contenido\n")
+    if not any("[hygiene:bom]" in v for v in bom_violations):
+        raise AssertionError(
+            "In-memory test failed: utf8_bom not detected in synthetic file bytes"
+        )
+    if scan_bom("synthetic-file", b"contenido sin bom\n"):
+        raise AssertionError(
+            "In-memory test failed: utf8_bom reported on a file without BOM"
+        )
+
+
+def cargar_modulo_evidencia():
+    """Carga el verificador complementario de evidencia de entrega."""
+    dir_scripts = str(Path(__file__).resolve().parent)
+    if dir_scripts not in sys.path:
+        sys.path.insert(0, dir_scripts)
+    import check_evidencia  # noqa: E402  (import local por diseno)
+
+    return check_evidencia
+
+
+def ruta_evidencia_desde_argv(argv: List[str]) -> Optional[str]:
+    """Extrae la ruta de `--evidencia <ruta>` si el flag esta presente."""
+    for indice, arg in enumerate(argv):
+        if arg == "--evidencia":
+            if indice + 1 >= len(argv):
+                raise ValueError("--evidencia requiere una ruta de fichero")
+            return argv[indice + 1]
+    return None
+
 
 def main() -> int:
+    try:
+        ruta_evidencia = ruta_evidencia_desde_argv(sys.argv)
+    except ValueError as exc:
+        print(f"FAIL: {exc}", file=sys.stderr)
+        return 1
+
     try:
         run_in_memory_tests()
         if "--test" in sys.argv:
@@ -280,6 +334,7 @@ def main() -> int:
         raw_bytes = full_path.read_bytes()
         if b"\r" in raw_bytes:
             violations.append(f"[hygiene:crlf] {rel_path} contains CR (\\r) bytes")
+        violations.extend(scan_bom(rel_path, raw_bytes))
         try:
             decoded_files[rel_path] = raw_bytes.decode("utf-8")
         except UnicodeDecodeError as exc:
@@ -345,6 +400,33 @@ def main() -> int:
             total_links += count
             violations.extend(link_violations)
 
+    # (f) Evidencia de entrega (opcional): la semántica por defecto no cambia.
+    evidencia_validada = False
+    if ruta_evidencia is not None:
+        try:
+            modulo_evidencia = cargar_modulo_evidencia()
+        except Exception as exc:
+            violations.append(
+                f"[evidencia:modulo] no se pudo cargar scripts/check_evidencia.py: {exc}"
+            )
+        else:
+            try:
+                evidencia_violations, evidencia_doc = modulo_evidencia.validar_archivo(
+                    Path(ruta_evidencia)
+                )
+            except Exception as exc:
+                violations.append(
+                    f"[evidencia:error] no se pudo validar {ruta_evidencia}: {exc}"
+                )
+            else:
+                violations.extend(evidencia_violations)
+                evidencia_validada = not evidencia_violations
+                if evidencia_validada and isinstance(evidencia_doc, dict):
+                    print(
+                        "PASS: check_evidencia verifico la evidencia de entrega "
+                        f"{ruta_evidencia} (head={evidencia_doc.get('head')})."
+                    )
+
     if violations:
         print(f"FAIL: check_kaizen found {len(violations)} violation(s):")
         for item in violations:
@@ -353,11 +435,12 @@ def main() -> int:
 
     print(
         "PASS: check_kaizen verified "
-        f"{len(tracked_files)} tracked files (UTF-8/LF), "
+        f"{len(tracked_files)} tracked files (UTF-8/LF/no BOM), "
         f"CONSTITUCION.md ({const_lines}/{MAX_CONSTITUTION_LINES} lines), "
         f"{verdict_path} (canonical line 1 + blank line 2), "
         f"public boundary (files + git log: 0 violations), "
         f"and {total_links} relative Markdown links across {md_files} .md files."
+        + (" Evidencia de entrega verificada." if evidencia_validada else "")
     )
     return 0
 

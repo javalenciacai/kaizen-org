@@ -37,6 +37,38 @@ La observación de salud del sistema se obtiene con consultas estructuradas bara
 | **Salud multiplataforma (`local` / `windows-local`)** | Checks de `LF`, ausencia de dependencias `/proc`, estado de especialistas de infra | Regresiones de portabilidad antes de que bloqueen entregas reales. |
 | **Higiene de worktrees y ramas** | Reportes por evento de `Workspace cleanup` | Acumulación de ramas huérfanas o fallos en las 4 salvaguardas de limpieza. |
 
+### Captura y verificación de la evidencia de entrega
+
+La telemetría solo vale si los hechos que registra están **probados**. Toda entrega con `done-means` verificable deja un **fichero de evidencia en JSON** con el esquema cerrado de [scripts/check_evidencia.py](scripts/check_evidencia.py):
+
+| Campo | Regla |
+| :--- | :--- |
+| `head` | `sha40` del entregable auditado. |
+| `fecha` | Marca de tiempo ISO 8601. |
+| `checks[]` | Un objeto por check ejecutado: `nombre`, `estado` ∈ {`pasado`, `fallido`, `no_aplicable`, `pendiente`}, `motivo` **obligatorio** cuando el estado no es `pasado` y `salida` opcional (resumen corto, sin secretos). |
+
+La evidencia se **verifica**, no se declara:
+
+    python3 scripts/check_evidencia.py [--json] <ruta-evidencia.json>
+
+`exit 0` = evidencia existente y consistente con el esquema; `exit 1` = falta, no parsea o incumple el esquema. El verificador es Python 3.8 con solo biblioteca estándar, sin red y sin APIs exclusivas de POSIX, por lo que corre igual en `local` y en `windows-local`. Como complemento, [scripts/check_kaizen.py](scripts/check_kaizen.py) puede invocarlo con `--evidencia <ruta>` (sin ese flag su semántica por defecto no cambia) y además **rechaza el BOM UTF-8** en cualquier archivo rastreado, de modo que la higiene `UTF-8`/`LF` queda verificada y no declarada.
+
+### Paso 2.b · Métricas base por entrega `MEDIO`
+
+A partir de `v0.4.0` (ADR [0004](decisiones/0004-simplificacion-hibrida-v04.md)) cada entrega `MEDIO` cerrada registra **5 métricas base**, siempre con fuente determinista (**JSON nativo de Orca + Git**), sin lectura de pantallas ni *screen-scraping*:
+
+| Métrica | Fuente determinista | Qué mide |
+| :--- | :--- | :--- |
+| **Dispatches** | Conteo de despachos vinculados al Item (JSON de Orca) | Volumen real de trabajo que una entrega exige de verdad. |
+| **Rondas por evidencia incompleta** | Rondas de validación abiertas por Item (JSON de Orca + veredictos canónicos en Git) | Cuántas vueltas hacen falta para que la evidencia quede completa. |
+| **Workers perdidos** | Despachos sin cierre frente a despachos totales (JSON de Orca) | Entregas que hubo que retomar o relevar. |
+| **Escalaciones al Owner** | Transiciones de Item a `needs-you` (JSON de Orca) | Vacíos de autoridad que llegan al Owner. |
+| **Tiempo hasta el criterio real de cierre** | Marca de tiempo del último `head` comiteado frente al cierre del Item (Git + JSON de Orca) | Cuánto se tarda desde el primer commit hasta cumplir el `done-means` real. |
+
+**Criterio de verificación:** en las **próximas 3 entregas** `MEDIO`, estas 5 métricas se registran y se comparan entre sí; el ciclo produce la primera línea base comparable y, a partir de ahí, cualquier retroceso se detecta.
+
+> **Línea base inexistente:** el **Piloto A (Item 10)** no dejó línea base de tiempos por fase, por lo que **no existe un baseline histórico** con el que comparar: el primer ciclo de métricas **establece** la línea base desde cero.
+
 ---
 
 ## Paso 3 · Ciclo de Gobierno Kaizen por Señal Acumulada

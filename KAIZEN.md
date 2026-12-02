@@ -45,7 +45,7 @@ La telemetría solo vale si los hechos que registra están **probados**. Toda en
 | :--- | :--- |
 | `head` | `sha40` del entregable auditado. |
 | `fecha` | Marca de tiempo ISO 8601. |
-| `checks[]` | Un objeto por check ejecutado: `nombre`, `estado` ∈ {`pasado`, `fallido`, `no_aplicable`, `pendiente`}, `motivo` **obligatorio** cuando el estado no es `pasado` y `salida` opcional (resumen corto, sin secretos). |
+| `checks[]` | Un objeto por check ejecutado: `nombre`, `estado` ∈ {`pasado`, `fallido`, `no_aplicable`, `pendiente`}, `motivo` **obligatorio** cuando el estado no es `pasado` y `salida` **obligatoria** cuando el estado es `pasado` (resultado real del check: no puede faltar, no puede ser solo espacios ni un placeholder como el propio estado, `ok`, `pass` o `error`; en los demás estados es opcional). |
 
 La evidencia se **verifica**, no se declara:
 
@@ -57,15 +57,17 @@ La evidencia se **verifica**, no se declara:
 
 A partir de `v0.4.0` (ADR [0004](decisiones/0004-simplificacion-hibrida-v04.md)) cada entrega `MEDIO` cerrada registra **5 métricas base**, siempre con fuente determinista (**JSON nativo de Orca + Git**), sin lectura de pantallas ni *screen-scraping*:
 
-**Ventana de medición (convención única para las 5 métricas):** la ventana de cada entrega es **la vida del Item**. Abre en el evento de **apertura del Item** (momento en que se crea el Item en Orca y se emite el primer despacho asociado) y cierra en el evento de **cierre del Item** (transición a `done`, una vez cumplido el `done-means`). Las 5 métricas se cuentan **dentro de esa misma ventana**, sin intervalos distintos por métrica.
+**Ventana de medición (convención única para las 5 métricas):** la ventana de cada entrega va del evento de **creación del Item** (apertura) al evento de **cierre del Item** (transición a `done`, una vez cumplido el `done-means`). Las 5 métricas se cuentan **dentro de esa misma ventana**, sin intervalos distintos por métrica.
+
+**Eventos distinguidos dentro de la ventana:** el **primer despacho** es un evento **distinto** de la creación del Item —ocurre después— y por tanto **no abre la ventana**: se cuenta dentro de ella y se identifica con su **propia marca de tiempo** (JSON de Orca), sin atribuirle al Item un instante que no le corresponde.
 
 | Métrica | Fuente determinista | Qué mide |
 | :--- | :--- | :--- |
-| **Dispatches** | Conteo de despachos del Item dentro de la ventana (JSON de Orca) | Volumen real de trabajo que una entrega exige de verdad. |
+| **Dispatches** | Conteo de despachos del Item emitidos dentro de la ventana (JSON de Orca; el primer despacho se identifica con su propia marca de tiempo, sin abrir la ventana) | Volumen real de trabajo que una entrega exige de verdad. |
 | **Rondas por evidencia incompleta** | Rondas de validación abiertas dentro de la ventana (JSON de Orca + veredictos canónicos en Git) | Cuántas vueltas hacen falta para que la evidencia quede completa. |
 | **Workers perdidos** | Despachos sin cierre frente a despachos totales dentro de la ventana (JSON de Orca) | Entregas que hubo que retomar o relevar. |
 | **Escalaciones al Owner** | Transiciones de Item a `needs-you` dentro de la ventana (JSON de Orca) | Vacíos de autoridad que llegan al Owner. |
-| **Tiempo hasta el criterio real de cierre** | Marca de tiempo del cierre del Item menos la marca de apertura del Item (JSON de Orca) | Cuánto se tarda, **desde la apertura del Item**, hasta cumplir el `done-means` real. |
+| **Tiempo hasta el criterio real de cierre** | Marca de tiempo del cierre del Item menos la marca de tiempo de la **creación** del Item (JSON de Orca) | Cuánto se tarda, **desde la creación del Item**, hasta cumplir el `done-means` real. |
 
 **Criterio de verificación:** en las **próximas 3 entregas** `MEDIO`, estas 5 métricas se registran y se comparan entre sí; el ciclo produce la primera línea base comparable y, a partir de ahí, cualquier retroceso se detecta.
 

@@ -37,10 +37,15 @@ Criterios de validacion (validacion estricta, sin tolerancias):
     dentro del conjunto admitido y `motivo` no vacio cuando el estado no es
     `pasado`.
   * `salida`: **obligatoria** cuando el estado es `pasado` (un check que pasa
-    sin evidencia seria una evidencia declarada, no probada) y debe tener al
-    menos `MIN_LONGITUD_SALIDA` caracteres utiles; en los demas estados es
-    opcional. En todos los casos se rechaza si contiene marcadores de
-    secreto.
+    sin evidencia seria una evidencia declarada, no probada). No puede estar
+    vacia, no puede contener solo espacios, no puede ser un **placeholder**
+    (el propio estado, `ok`, `pass`, `passed`, `correcto`, `ninguno`, `n/a`,
+    `pendiente`, `fail`, `failed`, `error`) y debe tener al menos
+    `MIN_LONGITUD_SALIDA` caracteres utiles. En los demas estados es opcional.
+    En todos los casos se rechaza si contiene marcadores de secreto.
+  * La fecha se valida con **cifras ASCII explicitas** (`[0-9]`, nunca `\d` ni
+    `isdigit()`): en Python 3 `\d` y `isdigit()` aceptan tambien cifras de
+    ancho completo Unicode, que no son validas en una fecha ISO.
 
 Reglas de portability: Python 3.8+, solo biblioteca estandar, sin red, sin
 dependencias externas y sin APIs exclusivas de POSIX (`fcntl`, `os.O_EXCL`,
@@ -70,6 +75,20 @@ from typing import Any, Dict, List, Optional, Tuple
 
 ESTADOS_VALIDOS = ("pasado", "fallido", "no_aplicable", "pendiente")
 MIN_LONGITUD_SALIDA = 4
+# Valores que NO acreditan nada: un check en estado 'pasado' no puede aportar
+# como evidencia el propio estado ni un placeholder de manual.
+PLACEHOLDERS_SALIDA = (
+    "ok",
+    "pass",
+    "passed",
+    "correcto",
+    "ninguno",
+    "n/a",
+    "pendiente",
+    "fail",
+    "failed",
+    "error",
+)
 # Rango real de offset UTC (de -12:00 a +14:00) en minutos.
 OFFSET_MINIMO_MINUTOS = -12 * 60
 OFFSET_MAXIMO_MINUTOS = 14 * 60
@@ -78,10 +97,13 @@ OFFSET_MAXIMO_MINUTOS = 14 * 60
 # toleraria un salto de linea final).
 SHA40_RE = re.compile(r"[0-9a-f]{40}")
 # Marca de tiempo ISO 8601 completa: fecha + hora + offset real (Z o ±HH:MM).
+# Se usan clases `[0-9]` explicitas y NUNCA `\d`: en Python 3 `\d` coincide
+# tambien con cifras de ancho completo Unicode (p. ej. U+FF12), que no son
+# ASCII y por tanto no son validas en una fecha ISO.
 FECHA_RE = re.compile(
-    r"\A(\d{4})-(\d{2})-(\d{2})"
-    r"T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,6})?)?"
-    r"(?:(?P<utc>[Zz])|(?P<signo>[+-])(?P<off_horas>\d{2}):(?P<off_minutos>\d{2}))\Z"
+    r"\A([0-9]{4})-([0-9]{2})-([0-9]{2})"
+    r"T([0-9]{2}):([0-9]{2})(?::([0-9]{2})(?:\.[0-9]{1,6})?)?"
+    r"(?:(?P<utc>[Zz])|(?P<signo>[+-])(?P<off_horas>[0-9]{2}):(?P<off_minutos>[0-9]{2}))\Z"
 )
 
 # Marcadores de secreto construidos por fragmentos para que este propio
@@ -139,6 +161,21 @@ def escaneo_secreto(texto: str) -> List[str]:
         if encontrado:
             encontrados.append(encontrado.group(0))
     return encontrados
+
+
+def salida_es_placeholder(valor: str, estado: str) -> bool:
+    """Indica si `valor` es un placeholder en lugar de evidencia real.
+
+    Un check en estado `pasado` no puede "aportar" como evidencia el propio
+    estado (`pasado`) ni un placeholder de manual (`ok`, `pass`, `correcto`,
+    `n/a`, `error`...) y tampoco una cadena de solo espacios.
+    """
+    normalizado = valor.strip().lower()
+    if not normalizado:
+        return True
+    if normalizado == estado.strip().lower():
+        return True
+    return normalizado in PLACEHOLDERS_SALIDA
 
 
 def validar_documento(documento: Any, origen: str) -> List[str]:
@@ -220,27 +257,41 @@ def validar_documento(documento: Any, origen: str) -> List[str]:
                     "estado es {1!r}".format(etiqueta, estado)
                 )
 
+        salida_presente = "salida" in check
         salida = check.get("salida")
-        if salida is not None and not isinstance(salida, str):
+        if salida_presente and not isinstance(salida, str):
             violaciones.append(
-                "[evidencia:salida] {0}: 'salida' debe ser texto cuando esta "
-                "presente".format(etiqueta)
+                "[evidencia:salida] {0}: 'salida' debe ser texto con la evidencia "
+                "del check".format(etiqueta)
             )
             salida = None
         if estado == "pasado":
-            if salida is None:
+            if not salida_presente:
                 violaciones.append(
                     "[evidencia:salida] {0}: un check con estado 'pasado' exige "
-                    "evidencia en 'salida' (resumen de al menos {1} caracteres); "
-                    "falta".format(etiqueta, MIN_LONGITUD_SALIDA)
+                    "evidencia real en 'salida' (resultado del check, al menos {1} "
+                    "caracteres utiles); falta".format(etiqueta, MIN_LONGITUD_SALIDA)
                 )
-            elif len(salida.strip()) < MIN_LONGITUD_SALIDA:
-                violaciones.append(
-                    "[evidencia:salida] {0}: un check con estado 'pasado' exige "
-                    "evidencia en 'salida' de al menos {1} caracteres; hay {2}".format(
-                        etiqueta, MIN_LONGITUD_SALIDA, len(salida.strip())
+            elif isinstance(salida, str):
+                if not salida.strip():
+                    violaciones.append(
+                        "[evidencia:salida] {0}: un check con estado 'pasado' exige "
+                        "evidencia real en 'salida'; la salida solo contiene "
+                        "espacios".format(etiqueta)
                     )
-                )
+                elif salida_es_placeholder(salida, estado):
+                    violaciones.append(
+                        "[evidencia:salida] {0}: un check con estado 'pasado' exige "
+                        "evidencia real en 'salida'; '{1}' es un placeholder, no un "
+                        "resultado del check".format(etiqueta, salida.strip())
+                    )
+                elif len(salida.strip()) < MIN_LONGITUD_SALIDA:
+                    violaciones.append(
+                        "[evidencia:salida] {0}: un check con estado 'pasado' exige "
+                        "evidencia en 'salida' de al menos {1} caracteres; hay {2}".format(
+                            etiqueta, MIN_LONGITUD_SALIDA, len(salida.strip())
+                        )
+                    )
         if isinstance(salida, str):
             for marcador in escaneo_secreto(salida):
                 violaciones.append(
@@ -330,8 +381,16 @@ def ejecutar_pruebas() -> int:
         "fecha": "2026-12-02T09:30:00Z",
         "item": "17",
         "checks": [
-            {"nombre": "check_kaizen", "estado": "pasado", "salida": "PASS"},
-            {"nombre": "check_evidencia", "estado": "pasado", "salida": "PASS"},
+            {
+                "nombre": "check_kaizen",
+                "estado": "pasado",
+                "salida": "exit 0: 27 archivos rastreados, 0 violaciones",
+            },
+            {
+                "nombre": "check_evidencia",
+                "estado": "pasado",
+                "salida": "exit 0: 14 casos sinteticos, 13 invalidos rechazados",
+            },
             {
                 "nombre": "check_owasp",
                 "estado": "no_aplicable",
@@ -360,6 +419,18 @@ def ejecutar_pruebas() -> int:
     caso_pasado_sin_evidencia["checks"] = [
         {"nombre": "check_kaizen", "estado": "pasado"}
     ]
+    caso_pasado_con_placeholder = dict(caso_valido)
+    caso_pasado_con_placeholder["checks"] = [
+        {"nombre": "check_kaizen", "estado": "pasado", "salida": "pasado"}
+    ]
+    caso_pasado_con_placeholder_ok = dict(caso_valido)
+    caso_pasado_con_placeholder_ok["checks"] = [
+        {"nombre": "check_kaizen", "estado": "pasado", "salida": "OK"}
+    ]
+    caso_pasado_con_espacios = dict(caso_valido)
+    caso_pasado_con_espacios["checks"] = [
+        {"nombre": "check_kaizen", "estado": "pasado", "salida": "   "}
+    ]
     caso_pasado_con_evidencia_corta = dict(caso_valido)
     caso_pasado_con_evidencia_corta["checks"] = [
         {"nombre": "check_kaizen", "estado": "pasado", "salida": "x"}
@@ -370,6 +441,12 @@ def ejecutar_pruebas() -> int:
     caso_fecha_sin_offset["fecha"] = "2026-12-02"
     caso_fecha_imposible = dict(caso_valido)
     caso_fecha_imposible["fecha"] = "2026-02-30T09:30:00Z"
+    # Cifras de ancho completo Unicode (U+FF10..U+FF19): `\d` e `isdigit()`
+    # las aceptarian, pero no son ASCII y no son validas en una fecha ISO.
+    caso_fecha_ancho_completo = dict(caso_valido)
+    caso_fecha_ancho_completo["fecha"] = (
+        "\uff12\uff10\uff12\uff16-12-02T09:30:00Z"
+    )
     caso_secreto = dict(caso_valido)
     caso_secreto["checks"] = [
         {
@@ -387,10 +464,14 @@ def ejecutar_pruebas() -> int:
         ("checks vacio", caso_checks_vacio, 1),
         ("motivo ausente", caso_motivo_ausente, 1),
         ("pasado sin evidencia", caso_pasado_sin_evidencia, 1),
+        ("pasado con placeholder del estado", caso_pasado_con_placeholder, 1),
+        ("pasado con placeholder ok", caso_pasado_con_placeholder_ok, 1),
+        ("pasado con salida de espacios", caso_pasado_con_espacios, 1),
         ("pasado con evidencia corta", caso_pasado_con_evidencia_corta, 1),
         ("fecha con offset invalido", caso_fecha_offset_invalido, 1),
         ("fecha sin offset", caso_fecha_sin_offset, 1),
         ("fecha imposible", caso_fecha_imposible, 1),
+        ("fecha con ancho completo", caso_fecha_ancho_completo, 1),
         ("secreto en salida", caso_secreto, 1),
     )
 

@@ -8,7 +8,8 @@
 Capa 1 · C-Level (Dirección)
 ├── Owner (Humano · Dirección estratégica y decisiones MUY ALTO)
 ├── bot:Director General (Frente ejecutivo único ante el Owner)
-└── Subdirectores de Área (Inicio: bot:Subdirector 1 · COO operativo)
+└── Subdirectores de Área (Inicio: bot:Subdirector 1 · COO operativo; bot:Subdirector 2)
+        │   (solo iniciativas largas, multi-repo o multi-fase · `ALTO`/`MUY ALTO`)
         │
         ├── Capa 2 · Especialistas Transversales Permanentes
         │   ├── Infra VM-Oracle            (entorno lógico: local)
@@ -18,7 +19,8 @@ Capa 1 · C-Level (Dirección)
         │
         └── Capa 3 · Fuerza Operativa Efímera (Workers)
             └── Workers bajo demanda (`orca orchestration worker-start --worktree new-child`)
-                (investigación, desarrollo TDD, validación ciega, documentación)
+                lanzados directamente por Dirección o Subdirección (Vía Directa `BAJO`/`MEDIO`)
+                (investigación, desarrollo TDD, revisión cruzada, validación ciega, documentación)
 ```
 
 ---
@@ -33,20 +35,22 @@ Capa 1 · C-Level (Dirección)
 ### Director General (`bot:Director General`)
 - **Frente ejecutivo único ante el Owner:** absorbe complejidad operativa y comunica avances, decisiones y cierres sin ruido táctico.
 - Traduce objetivos del Owner en encargos claros con nivel de riesgo (`BAJO`, `MEDIO`, `ALTO`, `MUY ALTO`), alcance y `done-means` verificable.
-- Delega ejecución multi-paso a Subdirección mediante `--type handoff` vinculado a Items de Orca.
+- **Vía Directa (`BAJO`/`MEDIO`, 1 repo):** como bot receptor del encargo, **lanza directamente un worker de código** (`claude` o `codex`) en un worktree `new-child` con `--item`, sin traspaso a Subdirección, y coordina el encargo hasta la integración segura ([FLUJO-Y-COMPUERTAS.md](FLUJO-Y-COMPUERTAS.md) §2).
+- Delega a Subdirección mediante `--type handoff` vinculado a Items de Orca **solo** iniciativas largas, multi-repo o multi-fase y encargos `ALTO`/`MUY ALTO`, siempre bajo el SLA de acuse de ≤2 horas hábiles (§7 de [FLUJO-Y-COMPUERTAS.md](FLUJO-Y-COMPUERTAS.md)).
 - Coordina prioridades entre Subdirecciones cuando existen múltiples frentes y participa en el Ciclo de Gobierno Kaizen.
-- **Restricción estricta:** no edita código, no inspecciona repositorios directamente ni sustituye la coordinación táctica de Subdirección.
+- **Restricción estricta:** no edita código ni trabaja sobre la rama principal de ningún checkout (lanza un worker en worktree aislado), no inspecciona repositorios directamente ni sustituye la coordinación táctica de Subdirección en iniciativas largas, multi-repo o multi-fase.
 
-### Subdirectores de Área (inicio: `bot:Subdirector 1` como COO operativo)
-- Desglosan encargos de Dirección en Items tácticos accionables y seleccionan carril (*Vía Ligera* o *Vía Completa*).
-- **Coordinación directa del carril `MEDIO`:** en un encargo `MEDIO` acotado (1 repo, sin cambios destructivos) el Subdirector responsable **crea el Item y redacta el `brief` con las decisiones ya resueltas directamente**, sin el tramo rutinario Owner → DG → clasificación → handoff → Subdirección (secuencia de 4 pasos del §2 de [FLUJO-Y-COMPUERTAS.md](FLUJO-Y-COMPUERTAS.md)). El brief no vuelve a preguntar lo ya decidido.
-- **Lo que sigue exigiendo Owner y Dirección:** los encargos `MUY ALTO`, los cambios en `SOUL.md` reales, la creación o retiro de bots permanentes, los repositorios remotos o su visibilidad, las credenciales y la gobernanza siguen pasando por `bot:Director General` y, cuando procede, por aprobación explícita del Owner ([MATRIZ-AUTONOMIA.md](MATRIZ-AUTONOMIA.md)). La simplificación del carril `MEDIO` **no amplía ninguna autoridad**.
-- Redactan contratos de entrada claros ([plantillas/brief.md](plantillas/brief.md)) y despachan workers efímeros o especialistas transversales.
-- Garantizan la compuerta *"quien produce no valida"*, orquestan validación ciega independiente sobre el `head` exacto y resuelven bloqueos técnicos o relevos por cuota.
+### Subdirectores de Área (`bot:Subdirector 1` como COO operativo y `bot:Subdirector 2`)
+- **Alcance (desde `v0.5.0`):** las Subdirecciones **no** tramitan cambios individuales. Coordinan **iniciativas largas, multi-repo o multi-fase** y los encargos `ALTO`/`MUY ALTO` que les entrega Dirección por `--type handoff` (con acuse en ≤2 horas hábiles). Un cambio `BAJO`/`MEDIO` de 1 repo lo resuelve por Vía Directa el bot que lo recibe, sea Dirección o Subdirección.
+- Desglosan las iniciativas en Items tácticos accionables y seleccionan carril (*Vía Directa* para sus Items `BAJO`/`MEDIO` de 1 repo; *Vía Completa* para el conjunto). El brief llega con las decisiones ya resueltas y no vuelve a preguntar lo ya decidido.
+- **Lo que sigue exigiendo Owner y Dirección:** los encargos `MUY ALTO`, los cambios en `SOUL.md` reales, la creación o retiro de bots permanentes, los repositorios remotos o su visibilidad, las credenciales y la gobernanza siguen pasando por `bot:Director General` y, cuando procede, por aprobación explícita del Owner ([MATRIZ-AUTONOMIA.md](MATRIZ-AUTONOMIA.md)). La Vía Directa **no amplía ninguna autoridad** más allá de la fila nueva de esa matriz.
+- Redactan contratos de entrada claros ([plantillas/brief.md](plantillas/brief.md)) y despachan workers efímeros o especialistas transversales con `claude` o `codex`.
+- Garantizan la verificación que corresponde al riesgo: revisión cruzada automática en `BAJO`/`MEDIO` y validación ciega independiente sobre el `head` exacto en `ALTO`/`MUY ALTO`; resuelven bloqueos técnicos o relevos por cuota.
 - Integran cambios autorizados (merge seguro sin roles artificiales), cierran Items con micro-retrospectiva Kaizen y reportan resultados consolidados a `bot:Director General`.
+- **SLA de traspaso:** acusan en ≤2 horas hábiles todo handoff recibido y, cuando delegan, dejan el Item en `waiting` con recordatorio de acuse (§7 de [FLUJO-Y-COMPUERTAS.md](FLUJO-Y-COMPUERTAS.md)).
 - **Frontera de mensajería en salas grupales:** desde una sesión de sala grupal compartida (`C-Level`), Orca restringe `orca orchestration send --to bot:<nombre>` exclusivamente a miembros actuales de esa sala; cuando Subdirección deba mensajear directamente bots especialistas fuera de `C-Level`, la coordinación se ejecuta desde su Home Chat standalone (o sala operativa dedicada).
 - **Despacho de workers remotos (`--on <host>`):** al despachar workers remotos con `orca orchestration worker-start --on <host>`, se omite `--item <n>` (y `--environment`) en el comando de arranque y se enlaza inmediatamente el `dispatch` devuelto en el nodo coordinador con `orca bot item link <n> dispatch:<id>`.
-- **Restricción estricta:** el Subdirector coordina y verifica evidencias; no lee ni edita código directamente salvo inspección mínima de metadatos/evidencias de cierre.
+- **Restricción estricta:** el Subdirector coordina y verifica evidencias; no lee ni edita código directamente salvo inspección mínima de metadatos/evidencias de cierre, y nunca trabaja sobre la rama principal de un checkout.
 
 ---
 
@@ -75,16 +79,18 @@ Carpetas efímeras no versionadas generadas por herramientas de sesión (`.atl/`
 
 ## Capa 3 · Fuerza Operativa Efímera (Workers)
 
-- Instanciados bajo demanda por Subdirección con `orca orchestration worker-start --worktree new-child` para ejecutar **una única tarea acotada**: investigación técnica, desarrollo TDD, validación ciega o documentación.
+- Instanciados bajo demanda por el bot que recibe el encargo (Dirección o Subdirección) con `orca orchestration worker-start --worktree new-child` para ejecutar **una única tarea acotada**: investigación técnica, desarrollo TDD, revisión cruzada, validación ciega o documentación. Se prefiere el harness `claude` o `codex`; `antigravity` no se usa a la vez para autores y jueces (cuota compartida, §8 de [FLUJO-Y-COMPUERTAS.md](FLUJO-Y-COMPUERTAS.md)).
+- **Worktree obligatorio:** todo cambio de código ocurre en el worktree aislado del worker; está prohibido trabajar sobre la rama principal del checkout.
 - Nacen con contexto limpio a partir del `brief`, ejecutan con autonomía dentro de su worktree aislado y verifican su propio trabajo mediante checks deterministas antes de entregar.
-- Al concluir emiten `worker_done` acompañado de su [plantillas/acta-entrega.md](plantillas/acta-entrega.md) (o [plantillas/veredicto.md](plantillas/veredicto.md) si actúan como jueces ciegos) y se liberan automáticamente.
+- Al concluir emiten `worker_done` acompañado de su [plantillas/acta-entrega.md](plantillas/acta-entrega.md) (o [plantillas/veredicto.md](plantillas/veredicto.md) si actúan como revisores o jueces) y se liberan automáticamente.
+- **Dueño del PR (Vía Directa):** el worker autor abre el PR y es responsable de él hasta dejarlo listo (checks verdes sobre el `head`, revisiones atendidas); nunca lo integra.
 - No coordinan otros frentes ni inician sub-workers salvo indicación explícita del brief.
 
-### Regla de responsable único por conjunto de archivos (carril `MEDIO`)
+### Regla de responsable único por conjunto de archivos (Vía Directa, `BAJO`/`MEDIO`)
 
-- **Un único responsable por conjunto de archivos:** en un encargo `MEDIO` cada conjunto de archivos tiene **un solo responsable** durante todo el ciclo. No hay co-autores sobre el mismo conjunto ni cambios de propiedad silenciosos.
-- **Corrección directa de hallazgos menores:** los hallazgos menores que detecte el juez los corrige **directamente** ese mismo responsable, sin rebote al autor: el trabajo ya validado no se reabre por preferencias de estilo ni por observaciones no materiales.
-- **Autor ≠ juez, siempre:** quien corrige no valida su propia corrección. El juez sigue siendo un agente **distinto e independiente**, y el `GO` se emite sobre el `head` exacto resultante.
+- **Un único responsable por conjunto de archivos:** en un encargo `BAJO`/`MEDIO` cada conjunto de archivos tiene **un solo responsable** durante todo el ciclo. No hay co-autores sobre el mismo conjunto ni cambios de propiedad silenciosos.
+- **Corrección directa de hallazgos:** los hallazgos que detecte el revisor los corrige **directamente** ese mismo responsable (el worker dueño del PR): el trabajo ya validado no se reabre por preferencias de estilo ni por observaciones no materiales.
+- **Autor ≠ juez, siempre:** quien corrige no valida su propia corrección. El revisor sigue siendo un agente **distinto e independiente** (otra familia de modelo en `BAJO`/`MEDIO`), y el `GO` se emite sobre el `head` exacto resultante.
 - **Caducidad:** si la corrección de un hallazgo cambia el `head`, el `GO` previo queda **caducado** y se revalida de forma independiente sobre el nuevo `head` (§3 de [FLUJO-Y-COMPUERTAS.md](FLUJO-Y-COMPUERTAS.md)).
 - **Escalada:** si el hallazgo resulta material, o exige tocar `SOUL.md` reales, `CONSTITUCION.md` o la gobernanza, se escala por la cadena obligatoria en lugar de resolverse dentro del carril.
 
@@ -92,7 +98,7 @@ Carpetas efímeras no versionadas generadas por herramientas de sesión (`.atl/`
 
 ## Criterios objetivos para escalar la estructura
 
-`kaizen-org` arranca ligero (`bot:Director General` + `bot:Subdirector 1` + Especialistas) y solo añade nuevos Subdirectores o Especialistas cuando se cumpla al menos uno de estos **gatillos objetivos**:
+`kaizen-org` arranca ligero (`bot:Director General` + Subdirectores + Especialistas) y solo añade nuevos Subdirectores o Especialistas cuando se cumpla al menos uno de estos **gatillos objetivos**:
 
 1. **Concurrencia sostenida:** más de **3 iniciativas concurrentes activas** durante al menos dos ciclos seguidos generando cola demostrable de coordinación o espera de despacho en `bot:Subdirector 1`.
 2. **Separación natural de dominios:** convivencia sostenida de dominios con ritmos, stacks o repositorios disjuntos (por ejemplo, *Producto/Ingeniería* frente a *Plataforma/Automatización*).
@@ -109,7 +115,8 @@ Toda creación, división o retiro de bots permanentes requiere propuesta justif
 
 ```text
 Worker (ask / escalation)
-  → Subdirector de Área (resuelve, reasigna, aplica relevo o arbitraje acotado)
+  → Coordinador del encargo: bot:Director General (Vía Directa) o Subdirector de Área (Vía Completa)
+    (resuelve, reasigna, aplica relevo o arbitraje acotado)
     → bot:Director General (resuelve prioridad inter-área o evalúa impacto de negocio)
       → Owner (Item en Needs you únicamente si excede autoridad o es MUY ALTO)
 ```
@@ -122,6 +129,6 @@ Cuando un bloqueo deba llegar al Owner, `bot:Director General` presenta un únic
 
 ### Disciplina de estado en Items de Orca
 - **`in-progress`:** reservado exclusivamente a Items con ejecución activa en curso (worker vivo o coordinador operando activamente). **Prohibido** dejar un Item `in-progress` ocioso.
-- **`waiting`:** obligatorio cuando el Item depende de un evento externo (CI remota, respuesta de otro bot, ventana de cuota, evento de infraestructura). Debe declarar explícitamente **qué evento o automatización despertará al responsable** y qué acción seguirá.
+- **`waiting`:** obligatorio cuando el Item depende de un evento externo (CI remota, respuesta de otro bot, ventana de cuota, evento de infraestructura). Debe declarar explícitamente **qué evento o automatización despertará al responsable** y qué acción seguirá. Todo handoff deja el Item en `waiting` con un recordatorio de acuse en ≤2 horas hábiles (§7 de [FLUJO-Y-COMPUERTAS.md](FLUJO-Y-COMPUERTAS.md)); sin acuse se reintenta a otro bot o harness y, si sigue mudo, se escala al Owner.
 - **`needs-you`:** reservado a decisiones o desbloqueos que requieren al Owner.
 - **`done`:** solo tras cumplir `done-means`, compuertas de validación y cierre de micro-retrospectiva Kaizen.

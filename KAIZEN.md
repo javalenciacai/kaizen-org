@@ -34,6 +34,7 @@ La observación de salud del sistema se obtiene con consultas estructuradas bara
 | **Tasa de retrabajo (`NO-GO`)** | Veredictos canónicos y conteo de rondas por Item | Briefs ambiguos, criterios incompletos o ausencia de check determinista previo. |
 | **Bloqueos y escalaciones (`Needs you`)** | Transiciones de estado en Items de Orca | Vacíos en la Matriz de Autonomía o dependencias externas no declaradas. |
 | **Relevos por cuota / interrupción** | Actas en `plantillas/relevo.md` y fallos de despacho | Cuellos de botella de cuota o mala estimación de tamaño de tarea. |
+| **Lead time y acuses fuera de SLA** | Marcas de tiempo de Items, despachos y PR (JSON de Orca + Git), Paso 2.c | Traspasos lentos o mudos (SLA de ≤2 horas hábiles, §7 de [FLUJO-Y-COMPUERTAS.md](FLUJO-Y-COMPUERTAS.md)). |
 | **Salud multiplataforma (`local` / `windows-local`)** | Checks de `LF`, ausencia de dependencias `/proc`, estado de especialistas de infra | Regresiones de portabilidad antes de que bloqueen entregas reales. |
 | **Higiene de worktrees y ramas** | Reportes por evento de `Workspace cleanup` | Acumulación de ramas huérfanas o fallos en las 4 salvaguardas de limpieza. |
 
@@ -55,7 +56,7 @@ La evidencia se **verifica**, no se declara:
 
 ### Paso 2.b · Métricas base por entrega `MEDIO`
 
-A partir de `v0.4.0` (ADR [0004](decisiones/0004-simplificacion-hibrida-v04.md)) cada entrega `MEDIO` cerrada registra **5 métricas base**, siempre con fuente determinista (**JSON nativo de Orca + Git**), sin lectura de pantallas ni *screen-scraping*:
+A partir de `v0.4.0` (ADR [0004](decisiones/0004-simplificacion-hibrida-v04.md)) cada entrega `MEDIO` (y, desde `v0.5.0`, `BAJO`) cerrada registra **5 métricas base**, siempre con fuente determinista (**JSON nativo de Orca + Git**), sin lectura de pantallas ni *screen-scraping*:
 
 **Ventana de medición (convención única para las 5 métricas):** la ventana de cada entrega va del evento de **creación del Item** (apertura) al evento de **cierre del Item** (transición a `done`, una vez cumplido el `done-means`). Las 5 métricas se cuentan **dentro de esa misma ventana**, sin intervalos distintos por métrica.
 
@@ -73,6 +74,18 @@ A partir de `v0.4.0` (ADR [0004](decisiones/0004-simplificacion-hibrida-v04.md))
 
 > **Línea base inexistente:** el **Piloto A (Item 10)** no dejó línea base de tiempos por fase, por lo que **no existe un baseline histórico** con el que comparar: el primer ciclo de métricas **establece** la línea base desde cero.
 
+### Paso 2.c · Lead time y SLA de traspaso (Vía Directa, `v0.5.0`)
+
+A partir de `v0.5.0` ([ADR 0005](decisiones/0005-via-directa-v05.md)) cada entrega `BAJO`/`MEDIO` cerrada por la Vía Directa registra, con la misma ventana y las mismas fuentes deterministas (JSON de Orca + Git/PR, sin *screen-scraping*), estas métricas adicionales:
+
+| Métrica | Fuente determinista | Qué mide |
+| :--- | :--- | :--- |
+| **Lead time por entrega (inicio → PR listo)** | Creación del Item (inicio) y marca de tiempo en que el PR cumple las condiciones de «listo»: abierto, checks verdes sobre el `head`, `GO` de la revisión cruzada vigente y revisiones atendidas (JSON de Orca + estado del PR) | Cuánto tarda de verdad una entrega hasta quedar lista para integrar, sin contar la espera de la integración. |
+| **Latencia de arranque** | Creación del Item → primer acuse o primer despacho en ejecución (JSON de Orca) | Cuánto se pierde antes de que alguien trabaje. |
+| **Acuses fuera de SLA** | Handoffs y despachos cuyo acuse supera 2 horas hábiles, o con error de cuota del harness receptor (JSON de Orca) | Traspasos mudos; cada caso es señal Kaizen inmediata. |
+
+**Criterio de verificación:** en las **próximas 3 entregas** de Vía Directa se registran estas tres métricas junto a las 5 del Paso 2.b y se comparan; el primer ciclo **establece** la línea base (no existe histórica de lead time). **Convergencia:** si el lead time no baja frente al flujo previo —cuyo único dato disponible es el handoff del piloto de la Fase 3, que estuvo 15 días sin atender— o aparece algún traspaso sin acuse, la regla se ajusta en un nuevo ADR.
+
 ---
 
 ## Paso 3 · Ciclo de Gobierno Kaizen por Señal Acumulada
@@ -81,7 +94,7 @@ El Ciclo de Gobierno Kaizen **no se dispara por calendario ciego**, sino únicam
 
 - Se completa un lote de entregas reales cerradas con registros Kaizen acumulados (por defecto, cada **5 a 10 entregas** con al menos 1 fricción registrada).
 - Una misma **causa raíz se repite ≥ 2 veces** en entregas distintas.
-- Ocurre un **incidente bloqueante**, fallo de frontera de seguridad o escalación crítica.
+- Ocurre un **incidente bloqueante**, fallo de frontera de seguridad o escalación crítica (incluidos un traspaso sin acuse tras el reintento o un cambio detectado en la rama principal de un checkout).
 
 ### Ejecución del ciclo (Subdirección + Dirección)
 

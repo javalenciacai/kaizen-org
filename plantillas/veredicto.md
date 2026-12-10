@@ -32,3 +32,11 @@ veredicto: GO|NO-GO · juez: <identidad/familia> · head: <sha40|sha256:64hex>
 ## 5. Caducidad del `GO`
 
 Este veredicto aplica **exclusivamente** al `head` de la línea 1. Cualquier commit, amend o rebase nuevo lo invalida y exige re-validación independiente sobre el `head` nuevo.
+
+## 6. Versión reducida para `BAJO`/`MEDIO` (revisión cruzada de la Vía Directa)
+
+En `BAJO` y `MEDIO` el revisor es un agente de **otra familia de modelo** que el autor y puede publicar el veredicto como revisión del PR o nota del Item, **íntegro y sin edición del autor**. Se conserva la línea 1 canónica, la línea 2 `cierra:` cuando proceda y la caducidad del `GO`; el cuerpo se reduce a:
+
+- **Hallazgos materiales:** solo los bloqueantes (`Ninguno.` si es `GO`), con ubicación `ruta:línea@sha` y condición para cerrar.
+- **Recomendaciones:** hasta 3, accionables.
+- **Omitidos:** la tabla criterio → evidencia y el riesgo residual son opcionales.

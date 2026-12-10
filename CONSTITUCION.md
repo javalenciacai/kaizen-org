@@ -5,7 +5,7 @@ Reglas invariantes de recarga rápida para todo rol, bot o worker que opere dent
 ## Las 7 reglas invariantes
 
 ### 1. Quien produce no valida
-- Ningún entregable se cierra sin verificación determinista y validación independiente (ciega en código, configuración y arquitectura).
+- Ningún entregable se cierra sin verificación determinista y revisión independiente: revisión cruzada automática de otra familia de modelo en `BAJO`/`MEDIO`, y validación ciega en `ALTO`/`MUY ALTO`.
 - Está estrictamente prohibido auto-aprobarse. El validador evalúa únicamente el diff/`head` exacto y los criterios del `brief`, nunca la conversación del autor.
 - Todo veredicto inicia obligatoriamente en la línea 1 con la **Línea Canónica de Veredicto**:
   `veredicto: GO|NO-GO · juez: <identidad/familia> · head: <sha40|sha256:64hex>`
@@ -30,7 +30,8 @@ Reglas invariantes de recarga rápida para todo rol, bot o worker que opere dent
 - Queda prohibido el *screen-scraping* de terminales y las esperas activas en bucle.
 - Los encargos multi-paso entre bots viajan mediante `--type handoff` vinculados a un Item con `done-means` explícito.
 - El canal `--type question` se reserva exclusivamente para consultas puntuales resolubles en un turno.
-- Los workers efímeros se instancian aislados (`orca orchestration worker-start --worktree new-child`) para una única tarea y se liberan al cerrar.
+- Los workers efímeros se instancian aislados (`orca orchestration worker-start --worktree new-child`) para una única tarea y se liberan al cerrar. Todo cambio de código ocurre en un worktree aislado; está prohibido trabajar sobre la rama principal del checkout.
+- Todo handoff exige acuse del receptor en ≤2 horas hábiles; sin acuse se reintenta a otro bot o harness y, si sigue mudo, se escala al Owner ([FLUJO-Y-COMPUERTAS.md](FLUJO-Y-COMPUERTAS.md) §7).
 
 ### 6. Arbitraje acotado (cero bloqueos perpetuos)
 - Ningún desacuerdo entre autor y validador ni ningún agotamiento de cuota puede congelar indefinidamente un frente.

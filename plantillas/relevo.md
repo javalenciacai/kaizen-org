@@ -2,7 +2,7 @@
 
 - **Item:** `<referencia-del-item>`
 - **Nivel de riesgo:** `BAJO` | `MEDIO` | `ALTO` | `MUY ALTO`
-- **Motivo del relevo:** `agotamiento_de_cuota` | `interrupcion_entorno` | `cambio_de_nodo` | `reasignacion`
+- **Motivo del relevo:** `agotamiento_de_cuota` | `cuota_harness_receptor` | `sin_acuse_sla` | `interrupcion_entorno` | `cambio_de_nodo` | `reasignacion`
 - **Rol saliente:** `<identidad/familia>`
 - **Entorno lógico:** `local` | `windows-local`
 

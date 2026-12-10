@@ -13,6 +13,7 @@ estado: LISTO_PARA_VALIDACION | PARCIAL | BLOQUEADO · item: <referencia-del-ite
 - **Rama:** `<nombre-rama-worktree>`
 - **Head (`sha40`):** `<sha40-completo>`
 - **Estado del árbol:** `git status --porcelain` vacío (`sí` / `no`)
+- **Marcas de tiempo (lead time):** inicio (creación del Item) `<ISO 8601>` · primer acuse `<ISO 8601>` · PR listo (checks verdes + `GO` vigente + revisiones atendidas) `<ISO 8601>`
 
 ## 3. Archivos modificados o creados
 

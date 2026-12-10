@@ -5,11 +5,11 @@ Reglas invariantes de recarga rápida para todo rol, bot o worker que opere dent
 ## Las 7 reglas invariantes
 
 ### 1. Quien produce no valida
-- Ningún entregable se cierra sin verificación determinista y validación independiente (ciega en código, configuración y arquitectura).
-- Está estrictamente prohibido auto-aprobarse. El validador evalúa únicamente el diff/`head` exacto y los criterios del `brief`, nunca la conversación del autor.
+- Ningún entregable se cierra sin verificación determinista y revisión automática de otra familia en `BAJO` y `MEDIO`, o validación ciega independiente en `ALTO` y `MUY ALTO`.
+- Está estrictamente prohibido auto-aprobarse. En validación ciega, el juez evalúa únicamente el diff/`head` exacto y los criterios del `brief`, nunca la conversación del autor.
 - Todo veredicto inicia obligatoriamente en la línea 1 con la **Línea Canónica de Veredicto**:
   `veredicto: GO|NO-GO · juez: <identidad/familia> · head: <sha40|sha256:64hex>`
-- Cualquier commit nuevo o rebase invalida automáticamente todo `GO` previo. Si el veredicto cierra un `NO-GO` anterior, la línea 2 declara `cierra: <referencia-veredicto-previo>`.
+- Cualquier commit nuevo o rebase invalida automáticamente todo `GO` previo. Si el veredicto cierra un `NO-GO` anterior, el PR o Item enlaza el anterior. En validación ciega, la línea 2 declara `cierra: <referencia-veredicto-previo>`.
 
 ### 2. Determinista primero
 - Lo verificable por script, prueba automatizada, linter, compilador o salida JSON estructurada jamás se delega a la opinión libre de un modelo de lenguaje.
@@ -30,12 +30,13 @@ Reglas invariantes de recarga rápida para todo rol, bot o worker que opere dent
 - Queda prohibido el *screen-scraping* de terminales y las esperas activas en bucle.
 - Los encargos multi-paso entre bots viajan mediante `--type handoff` vinculados a un Item con `done-means` explícito.
 - El canal `--type question` se reserva exclusivamente para consultas puntuales resolubles en un turno.
-- Los workers efímeros se instancian aislados (`orca orchestration worker-start --worktree new-child`) para una única tarea y se liberan al cerrar.
+- Los workers efímeros se instancian aislados (`orca orchestration worker-start --worktree new-child`) para una única tarea vinculada con `--item`. Todo cambio de código se hace en worktree aislado y rama propia. Está prohibido editar código en la rama principal del checkout.
+- Todo handoff exige acuse en ≤2 horas hábiles y una espera o recordatorio en Orca a cargo del emisor, con relevo o escalamiento conforme a [FLUJO-Y-COMPUERTAS.md](FLUJO-Y-COMPUERTAS.md).
 
 ### 6. Arbitraje acotado (cero bloqueos perpetuos)
 - Ningún desacuerdo entre autor y validador ni ningún agotamiento de cuota puede congelar indefinidamente un frente.
 - Ante corte de cuota aplica relevo formal ([plantillas/relevo.md](plantillas/relevo.md)) evaluando independencia sobre el autor activo del entregable actual.
-- Ante desacuerdo técnico persistente (>2 rondas) o indisponibilidad de la familia emisora de `NO-GO`, aplica arbitraje vinculante documentado: Subdirección o tercer validador independiente en `BAJO`/`MEDIO`/`ALTO`, y Owner en `MUY ALTO`.
+- Ante desacuerdo técnico persistente (>2 rondas) o indisponibilidad de la familia emisora de `NO-GO`, aplica arbitraje vinculante documentado: coordinador habilitado o tercer revisor independiente en `BAJO`/`MEDIO`/`ALTO`, y Owner en `MUY ALTO`.
 
 ### 7. Frontera estricta de seguridad y portabilidad
 - Ningún archivo, commit, PR, acta o reporte puede contener secretos, credenciales, tokens, UUIDs internos, identificadores privados de sesión/despacho/mensaje/terminal, IPs privadas, nombres de host privados, correos personales reales ni rutas absolutas de máquinas específicas.

@@ -53,11 +53,11 @@ La evidencia se **verifica**, no se declara:
 
 `exit 0` = evidencia existente y consistente con el esquema; `exit 1` = falta, no parsea o incumple el esquema. El verificador es Python 3.8 con solo biblioteca estándar, sin red y sin APIs exclusivas de POSIX, por lo que corre igual en `local` y en `windows-local`. Como complemento, [scripts/check_kaizen.py](scripts/check_kaizen.py) puede invocarlo con `--evidencia <ruta>` (sin ese flag su semántica por defecto no cambia) y además **rechaza el BOM UTF-8** en cualquier archivo rastreado, de modo que la higiene `UTF-8`/`LF` queda verificada y no declarada.
 
-### Paso 2.b · Métricas base por entrega `MEDIO`
+### Paso 2.b · Métricas base por entrega `BAJO` y `MEDIO`
 
-A partir de `v0.4.0` (ADR [0004](decisiones/0004-simplificacion-hibrida-v04.md)) cada entrega `MEDIO` cerrada registra **5 métricas base**, siempre con fuente determinista (**JSON nativo de Orca + Git**), sin lectura de pantallas ni *screen-scraping*:
+A partir de `v0.5.0` ([ADR 0005](decisiones/0005-via-directa.md)) cada entrega de Vía Directa registra **5 métricas base**, siempre con fuente determinista (**JSON nativo de Orca + Git**), sin lectura de pantallas ni *screen-scraping*:
 
-**Ventana de medición (convención única para las 5 métricas):** la ventana de cada entrega va del evento de **creación del Item** (apertura) al evento de **cierre del Item** (transición a `done`, una vez cumplido el `done-means`). Las 5 métricas se cuentan **dentro de esa misma ventana**, sin intervalos distintos por métrica.
+**Ventana de medición (convención única para las 5 métricas):** la ventana de cada entrega va del evento de **creación del Item** (apertura) al evento de **PR listo** (registrado en el Item por el worker cuando los checks obligatorios están verdes, hay `GO` vigente y se han atendido los pedidos de cambio en ese `head`). Las 5 métricas se cuentan **dentro de esa misma ventana**, sin intervalos distintos por métrica.
 
 **Eventos distinguidos dentro de la ventana:** el **primer despacho** es un evento **distinto** de la creación del Item —ocurre después— y por tanto **no abre la ventana**: se cuenta dentro de ella y se identifica con su **propia marca de tiempo** (JSON de Orca), sin atribuirle al Item un instante que no le corresponde.
 
@@ -67,9 +67,9 @@ A partir de `v0.4.0` (ADR [0004](decisiones/0004-simplificacion-hibrida-v04.md))
 | **Rondas por evidencia incompleta** | Rondas de validación abiertas dentro de la ventana (JSON de Orca + veredictos canónicos en Git) | Cuántas vueltas hacen falta para que la evidencia quede completa. |
 | **Workers perdidos** | Despachos sin cierre frente a despachos totales dentro de la ventana (JSON de Orca) | Entregas que hubo que retomar o relevar. |
 | **Escalaciones al Owner** | Transiciones de Item a `needs-you` dentro de la ventana (JSON de Orca) | Vacíos de autoridad que llegan al Owner. |
-| **Tiempo hasta el criterio real de cierre** | Marca de tiempo del cierre del Item menos la marca de tiempo de la **creación** del Item (JSON de Orca) | Cuánto se tarda, **desde la creación del Item**, hasta cumplir el `done-means` real. |
+| **Lead time de entrega** | Marca de tiempo de PR listo menos la marca de tiempo de la **creación** del Item (JSON de Orca) | Cuánto se tarda, **desde la creación del Item**, hasta dejar el PR listo para autorización de merge. |
 
-**Criterio de verificación:** en las **próximas 3 entregas** `MEDIO`, estas 5 métricas se registran y se comparan entre sí; el ciclo produce la primera línea base comparable y, a partir de ahí, cualquier retroceso se detecta.
+**Criterio de verificación:** en las **próximas 3 entregas** de Vía Directa, estas 5 métricas se registran y se comparan entre sí; el ciclo produce la primera línea base comparable y, a partir de ahí, cualquier retroceso se detecta.
 
 > **Línea base inexistente:** el **Piloto A (Item 10)** no dejó línea base de tiempos por fase, por lo que **no existe un baseline histórico** con el que comparar: el primer ciclo de métricas **establece** la línea base desde cero.
 

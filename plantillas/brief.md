@@ -3,7 +3,7 @@
 - **Item:** `<referencia-del-item-en-orca>`
 - **Repositorio / Rama base:** `<nombre-repo>` · `<rama-base>` (`<sha40-base>`)
 - **Riesgo:** `BAJO` | `MEDIO` | `ALTO` | `MUY ALTO` · **Carril:** `Vía Ligera` | `Vía Completa` · **Rol:** `Worker Autor` | `Worker Validador Ciego` | `<Especialista>`
-- **Coordinación:** `<quien coordina>` — en `Vía Ligera` `MEDIO` abre el Item directamente el Subdirector responsable (sin tramo rutinario de handoffs); en `Vía Completa` el Item llega por handoff de `bot:Director General` a Subdirección.
+- **Coordinación:** `<bot receptor o coordinador de iniciativa>` · El receptor despacha directamente en Vía Directa. Subdirección coordina iniciativas largas, multi-repo o multi-fase.
 
 ## 1. Contexto (2–5 líneas)
 <Problema o necesidad real y objetivo del encargo. Sin transcripciones de chat.>

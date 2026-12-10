@@ -5,6 +5,8 @@ veredicto: GO|NO-GO · juez: <identidad/familia> · head: <sha40|sha256:64hex>
 - **Línea 2:** en blanco por defecto; insertar `cierra: <referencia-veredicto-previo>` solo al levantar o cerrar un `NO-GO` anterior (§3 de [FLUJO-Y-COMPUERTAS.md](../FLUJO-Y-COMPUERTAS.md)).
 - **Entradas auditadas:** diff/`head` exacto + criterios del brief + checks deterministas reproducidos por el juez (cero conversación del autor).
 
+> **Revisión automática `BAJO`/`MEDIO` (Vía Directa):** mismo formato, versión mínima: línea 1 canónica, línea 2 en blanco o `cierra:`, el juez es de **otra familia de modelo** que el autor, y bastan las secciones 1 y 2 (más recomendaciones solo si las hay). La sección 5 (caducidad) se conserva siempre.
+
 ## 1. Criterio → evidencia
 
 | # | Criterio | Estado | Evidencia (`ruta:línea@sha` o comando) |

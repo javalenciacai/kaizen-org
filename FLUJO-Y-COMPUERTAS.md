@@ -4,39 +4,42 @@ Este documento regula cómo entra, se clasifica, se ejecuta, se valida, se integ
 
 ## 1. Clasificación de riesgo canónica
 
-Todo encargo recibe un nivel de riesgo explícito antes de despacharse. Si un cambio eleva su impacto durante la ejecución, el nivel se promueve de inmediato.
+Todo encargo recibe un nivel de riesgo explícito antes de despacharse. Si un cambio eleva su impacto durante la ejecución, el nivel se promueve de inmediato (y el carril pasa a Vía Completa).
+
+> **Desde `v0.5.0` (ADR [0005](decisiones/0005-via-directa-v05.md)):** la **validación ciega independiente** dedicada (juez despachado por Subdirección con Línea Canónica completa) rige solo para `ALTO` y `MUY ALTO`. En `BAJO` y `MEDIO` la independencia se cubre con verificación determinista + una revisión automática de otra familia de modelo.
 
 | Nivel | Criterio y ejemplos concretos | Validación mínima | Autorización de cierre / integración |
 | :--- | :--- | :--- | :--- |
-| **`BAJO`** | Documentación interna, correcciones tipográficas, ajustes acotados en scripts/tests sin cambiar contratos ni datos. | Checks deterministas + 1 validación ciega independiente. | Subdirector responsable (conforme a Matriz de Autonomía). |
-| **`MEDIO`** | Nueva funcionalidad acotada en 1 repo, refactor localizado, ajuste de plantillas/workflows o bugfix con impacto funcional controlado. | Checks deterministas + 1 validación ciega independiente sobre `head` exacto. | Subdirector responsable (Bloque B activo conforme a [MATRIZ-AUTONOMIA.md](MATRIZ-AUTONOMIA.md)). |
-| **`ALTO`** | Cambios multi-repo, contratos públicos/API, seguridad, migraciones reversibles, automatizaciones críticas o cambios de gobernanza. | Checks deterministas + validación ciega reforzada (1 validador fuerte independiente + especialista `Pull request review`). | Subdirección + conocimiento de Dirección; escalamiento al Owner si hay excepción o disenso. |
-| **`MUY ALTO`** | Operaciones destructivas o irreversibles, producción crítica, creación de repos remotos/visibilidad, cambios en `SOUL.md` reales, creación/retiro de bots permanentes, credenciales o infra crítica. | Checks deterministas + validación ciega reforzada + plan de reversión o contingencia explícito. | **Aprobación explícita obligatoria del Owner** (`Needs you`). |
+| **`BAJO`** | Documentación interna, correcciones tipográficas, ajustes acotados en scripts/tests sin cambiar contratos ni datos. | Checks deterministas (CI, `check_kaizen`/`check_evidencia`) + 1 revisión automática de otra familia de modelo (Vía Directa, §2). | `bot:Director General` autoriza el merge (Matriz de Autonomía, Bloque B). |
+| **`MEDIO`** | Nueva funcionalidad acotada en 1 repo, refactor localizado, ajuste de plantillas/workflows o bugfix con impacto funcional controlado. | Checks deterministas + 1 revisión automática de otra familia de modelo sobre el `head` exacto (Vía Directa, §2). | `bot:Director General` autoriza el merge (Bloque B activo conforme a [MATRIZ-AUTONOMIA.md](MATRIZ-AUTONOMIA.md)). |
+| **`ALTO`** | Cambios multi-repo, contratos públicos/API, seguridad, migraciones reversibles, automatizaciones críticas o cambios de gobernanza. | Checks deterministas + **validación ciega independiente** reforzada (1 validador fuerte independiente + especialista `Pull request review`). | Subdirección + conocimiento de Dirección; escalamiento al Owner si hay excepción o disenso. |
+| **`MUY ALTO`** | Operaciones destructivas o irreversibles, producción crítica, creación de repos remotos/visibilidad, cambios en `SOUL.md` reales, creación/retiro de bots permanentes, credenciales o infra crítica. | Checks deterministas + **validación ciega independiente** reforzada + plan de reversión o contingencia explícito. | **Aprobación explícita obligatoria del Owner** (`Needs you`). |
 
 ---
 
 ## 2. Dos carriles de ejecución
 
-### Carril A · Vía Ligera
-- **Cuándo aplica:** riesgo `BAJO` o `MEDIO`, **1 solo repositorio**, sin cambios destructivos y sin ruptura de contratos externos.
-- **Secuencia del tramo `MEDIO` (4 pasos directos):**
-  1. **`brief` con decisiones ya resueltas.** El Item lo crea **directamente quien coordina** (el Subdirector responsable): en este carril no hay rutina Owner → DG → clasificación → handoff → Subdirección. El brief llega con las decisiones materiales ya tomadas y las preguntas agrupadas ([plantillas/brief.md](plantillas/brief.md)).
-  2. **Autor en worktree hijo** (`orca orchestration worker-start --worktree new-child`), con criterios verificables y referencias `ruta:línea@sha`.
-  3. **Checks deterministas + juez ciego.** Checks locales sobre el `head` exacto (tests, lint, frontera de seguridad, `LF`, [scripts/check_kaizen.py](scripts/check_kaizen.py), [scripts/check_evidencia.py](scripts/check_evidencia.py)) y después **1 Validación Ciega independiente** con la Línea Canónica `veredicto: GO|NO-GO · juez: <identidad/familia> · head: <sha40|sha256:64hex>` en la **línea 1** ([plantillas/veredicto.md](plantillas/veredicto.md)).
-  4. **Integración segura + cierre del Item.** `git merge --ff-only <sha40>` en integración local o `gh pr merge --match-head-commit <sha40>` en PR remoto, y cierre del Item con micro-retrospectiva Kaizen ([plantillas/kaizen-friccion.md](plantillas/kaizen-friccion.md)).
-- **Tramo `BAJO`:** mantiene esta misma secuencia de 4 pasos; lo único que cambia es la carga de validación exigida por la tabla de riesgo del §1 (checks deterministas + 1 validación ciega), sin alterar ninguna compuerta.
-- **Regla de responsable único:** en un encargo `MEDIO` hay **un único responsable por conjunto de archivos**. Los hallazgos menores los corrige **directamente** ese responsable, sin rebote al autor, **manteniendo autor ≠ juez**: el juez sigue siendo un agente distinto e independiente.
-- **Tope de 3 rondas de validación por entregable:** el protocolo completo (qué es una ronda, cuándo se admite cada una, qué ocurre al agotar la tercera y cómo se releva por cuota) está definido de forma inequívoca en el §5. Tope **duro**: agotada la tercera ronda sin `GO`, el entregable queda en `NO-GO` por agotamiento y pasa al arbitraje acotado, sin re-emisión indefinida. El arbitraje por desacuerdo solo se abre a partir de la tercera ronda, porque [MATRIZ-AUTONOMIA.md](MATRIZ-AUTONOMIA.md) (Bloque A) solo lo habilita con **más de dos rondas** de desacuerdo.
-- **Lo que no se debilita:** Línea Canónica, caducidad automática del `GO` ante cualquier commit nuevo, independencia del juez, frontera de seguridad, Items con `done-means` y Bloques A/B/C de [MATRIZ-AUTONOMIA.md](MATRIZ-AUTONOMIA.md) siguen siendo igual de obligatorios.
+### Carril A · Vía Directa (`BAJO` y `MEDIO`)
+- **Cuándo aplica:** riesgo `BAJO` o `MEDIO`, **1 solo repositorio**, cambio individual, sin cambios destructivos y sin ruptura de contratos externos. Sustituye a la antigua *Vía Ligera* de `v0.4.0`.
+- **Quién coordina:** el **bot que recibe el encargo** (incluido `bot:Director General`) lo ejecuta de forma directa. **No hay traspaso a Subdirección**: se elimina el tramo Owner → DG → Subdirector → worker y el retorno por la misma cadena.
+- **Secuencia (4 pasos):**
+  1. **Item + `brief` con decisiones ya resueltas** ([plantillas/brief.md](plantillas/brief.md)): lo crea quien recibe el encargo, con `done-means` verificable.
+  2. **Worker dueño del PR en worktree aislado.** Quien recibe el encargo lanza directamente un worker (`claude` o `codex`, §8) con `orca orchestration worker-start --worktree new-child --item <n>`. El worker **es dueño del PR hasta dejarlo listo**: abre el PR, mantiene los checks en verde y atiende las revisiones, sin handoffs intermedios. «Listo» significa: checks y CI en verde sobre el `head`, revisión automática sin hallazgos materiales abiertos y ningún pedido pendiente.
+  3. **Verificación determinista + revisión automática de otra familia.** Checks sobre el `head` exacto (CI, tests, lint, frontera de seguridad, `LF`, [scripts/check_kaizen.py](scripts/check_kaizen.py), [scripts/check_evidencia.py](scripts/check_evidencia.py)) y **una** revisión automática emitida por un agente de **otra familia de modelo** que recibe solo diff/`head` + criterios del `brief` (nunca la conversación del autor). Puede ser el especialista `Pull request review`. La **Línea Canónica se conserva, simplificada**: línea 1 `veredicto: GO|NO-GO · juez: <identidad/familia> · head: <sha40>`, línea 2 `cierra:` solo si levanta un `NO-GO`, y cuerpo mínimo (hallazgos materiales + hasta 3 recomendaciones) según [plantillas/veredicto.md](plantillas/veredicto.md). Sin validación ciega dedicada ni despacho por Subdirección.
+  4. **Aviso, merge autorizado y cierre.** El worker reporta el PR listo (`worker_done` con `sha40`, URL y evidencia). El **merge lo autoriza `bot:Director General`** y se ejecuta con `gh pr merge --match-head-commit <sha40>` (PR remoto) o `git merge --ff-only <sha40>` (local); después cierre del Item con micro-retrospectiva Kaizen ([plantillas/kaizen-friccion.md](plantillas/kaizen-friccion.md)).
+- **Regla de responsable único:** cada conjunto de archivos tiene **un único responsable** (el worker dueño del PR). Los hallazgos de la revisión los corrige directamente ese worker, **manteniendo autor ≠ juez**: quien corrige no se revisa a sí mismo.
+- **Tope de 3 rondas de revisión por entregable:** el protocolo (§5) se conserva. Agotada la tercera ronda sin `GO`, el entregable queda en `NO-GO` por agotamiento y pasa al arbitraje acotado.
+- **Plazo de arranque:** el traspaso al worker se cuenta con el SLA del §7 (no existe handoff muerto).
+- **Lo que no se debilita:** caducidad automática del `GO` ante cualquier commit nuevo, independencia del revisor, frontera de seguridad, Items con `done-means`, worktree obligatorio (§8) y Bloques A/B/C de [MATRIZ-AUTONOMIA.md](MATRIZ-AUTONOMIA.md).
 
 ### Carril B · Vía Completa
-- **Cuándo aplica:** iniciativas multi-repo, funcionalidades nuevas con superficie de usuario o API, cambios de arquitectura o riesgo `ALTO` / `MUY ALTO`.
+- **Cuándo aplica:** riesgo `ALTO` / `MUY ALTO`, e **iniciativas largas, multi-repo o multi-fase** (funcionalidades nuevas con superficie de usuario o API, cambios de arquitectura). Es el único carril en el que interviene una **Subdirección**: descompone la iniciativa en entregas individuales; cada entrega `BAJO`/`MEDIO` resultante puede seguir la Vía Directa (lanzada por la propia Subdirección) y solo las `ALTO`/`MUY ALTO` exigen validación ciega independiente.
 - **Secuencia:**
   1. Definición previa de alcance, contratos (`ruta:línea@sha`) y criterios de prueba verificables.
   2. Descomposición en Items tácticos independientes (con dependencias explícitas en Orca).
   3. Desarrollo orientado a pruebas (TDD cuando aplica) en worktrees hijo aislados.
   4. Checks deterministas completos (suite de pruebas, análisis estático, compatibilidad `local` / `windows-local`, frontera de seguridad).
-  5. **Validación Ciega reforzada:** 1 validador fuerte independiente + revisión de `Pull request review` en `ALTO`; y **aprobación explícita del Owner** en `MUY ALTO`.
+  5. **Validación Ciega independiente reforzada:** 1 validador fuerte independiente + revisión de `Pull request review` en `ALTO`; y **aprobación explícita del Owner** en `MUY ALTO`.
   6. Integración segura sobre commit exacto + verificación post-entrega + cierre Kaizen.
 
 ---
@@ -65,6 +68,7 @@ Reglas asociadas:
   3. La salida reproducible de los checks deterministas (que puede y debe volver a ejecutar).
 - **Nunca recibe** el historial de conversación del autor, sus excusas, sus notas de intención ni recomendaciones del coordinador sobre qué veredicto emitir.
 - El validador debe pertenecer a una identidad/agente distinto al autor (y preferiblemente familia de modelo distinta cuando haya disponibilidad empírica).
+- **Alcance por riesgo (`v0.5.0`):** la **validación ciega independiente dedicada** (juez despachado por Subdirección, informe completo) es obligatoria solo en `ALTO` y `MUY ALTO`. En `BAJO` y `MEDIO` basta la **revisión automática de otra familia de modelo** (Vía Directa, §2), que recibe las mismas entradas ciegas (diff/`head` + criterios del `brief` + checks reproducibles) y emite la Línea Canónica simplificada. En ambos casos rigen la caducidad del `GO` y la regla autor ≠ juez.
 
 ---
 
@@ -74,13 +78,13 @@ Reglas asociadas:
 
 Un entregable solo puede integrarse cuando se cumplen **simultáneamente** las 4 condiciones:
 1. Checks deterministas en verde sobre el `head` exacto.
-2. Veredicto canónico `GO` vigente emitido por un juez distinto al autor sobre ese mismo `head`.
-3. Permiso vigente según [MATRIZ-AUTONOMIA.md](MATRIZ-AUTONOMIA.md) (incluyendo aprobación del Owner si es Bloque C / `MUY ALTO`).
+2. Veredicto canónico `GO` vigente emitido por un juez distinto al autor sobre ese mismo `head` (en `BAJO`/`MEDIO`: la revisión automática de otra familia de modelo, sin hallazgos materiales abiertos).
+3. Permiso vigente según [MATRIZ-AUTONOMIA.md](MATRIZ-AUTONOMIA.md) (incluyendo aprobación del Owner si es Bloque C / `MUY ALTO`). En `BAJO`/`MEDIO` el merge lo **autoriza `bot:Director General`**.
 4. Árbol destino limpio y verificación exacta del commit al integrar:
    - En integración local: `git merge --ff-only <sha40>` (o rebase/fast-forward verificado con re-validación si cambia el SHA).
    - En Pull Request remoto: `gh pr merge --match-head-commit <sha40>` (nunca mergear un PR sin fijar el SHA exacto auditado).
 
-Cumplidas las 4 condiciones, el Subdirector responsable o el especialista habilitado ejecuta la integración directamente y registra el SHA final en el Item.
+Cumplidas las 4 condiciones, ejecuta la integración directamente quien la autoriza o el ejecutor habilitado por la Matriz: el Subdirector responsable en `ALTO`; en `BAJO`/`MEDIO` el `bot:Director General` o, por su instrucción expresa, el worker dueño del PR. Se registra el SHA final en el Item.
 
 ---
 
@@ -95,7 +99,7 @@ Si un worker o validador se queda sin cuota o es interrumpido:
 2. El coordinador reasigna a otro agente disponible evaluando la independencia **únicamente respecto al autor activo del entregable actual**, evitando bloqueos matemáticos heredados de historiales antiguos.
 
 ### Arbitraje acotado (cero deadlocks)
-Ningún frente puede quedar congelado por un empate técnico o por indisponibilidad de una familia de modelos:
+Ningún frente puede quedar congelado por un empate técnico o por indisponibilidad de una familia de modelos (el protocolo aplica a la validación de `ALTO`/`MUY ALTO` y a la revisión automática de `BAJO`/`MEDIO`):
 1. **Protocolo de rondas de validación (tope duro de 3 rondas por entregable).** Una *ronda* es una validación ciega completa sobre un `head` exacto que termina en un `GO` o en un `NO-GO` canónico. Este protocolo aplica el umbral de [MATRIZ-AUTONOMIA.md](MATRIZ-AUTONOMIA.md) (Bloque A), que es la norma superior: el **arbitraje acotado por desacuerdo solo se habilita con más de dos rondas** de desacuerdo, por lo que **ningún desacuerdo de la ronda 1 o de la ronda 2 puede abrir arbitraje**.
    - **Ronda 1 (siempre):** el juez independiente audita el `head` exacto y emite `GO` o `NO-GO`. Un `NO-GO` de la ronda 1 **no** agota por sí solo el entregable.
    - **Convergencia (condición para validar un `head` nuevo):** si el `NO-GO` deja **hallazgos materiales** ya **corregidos y verificables** en un `head` nuevo, hay **convergencia** y la ronda siguiente valida ese `head` corregido.
@@ -106,7 +110,8 @@ Ningún frente puede quedar congelado por un empate técnico o por indisponibili
    - **Relevo por cuota (vía prevista, no excepción):** si en cualquier momento la familia del juez objetivo se queda **sin cuota** o es interrumpida, se activa el **relevo formal** (punto 2 de este §5): otro validador independiente disponible audita el `head` nuevo y cierra el `NO-GO` previo (`cierra: <referencia-veredicto-previo>`) sin esperar indefinidamente el retorno de la familia original. La caída de cuota **no** es un `NO-GO` ni consume rondas.
 2. **Caída de cuota de la familia que emitió `NO-GO`:** una vez subsanados los hallazgos en un nuevo `head`, otro validador independiente disponible puede auditar y cerrar el `NO-GO` previo (`cierra: <referencia-veredicto-previo>`), sin esperar indefinidamente el retorno de la familia original.
 3. **Resolución vinculante:**
-   - En riesgo `BAJO`, `MEDIO` y `ALTO`: decide el Subdirector responsable o un tercer validador independiente designado por Subdirección, dejando justificación verificable en el Item.
+   - En riesgo `ALTO`: decide el Subdirector responsable o un tercer validador independiente designado por Subdirección, dejando justificación verificable en el Item.
+   - En riesgo `BAJO` y `MEDIO` (Vía Directa, sin Subdirección): decide `bot:Director General` o un tercer validador independiente designado por él, con justificación verificable en el Item.
    - En riesgo `MUY ALTO`: se escala al Owner vía `Needs you` (≤5 líneas de contexto, pregunta clara y opciones con recomendación).
 
 ---
@@ -124,3 +129,32 @@ orca bot item link <n> dispatch:<id>
 
 ### Higiene y política de artefactos efímeros (`.atl/`)
 Tras la integración y cierre del Item, la higiene del worktree (`Workspace cleanup`) se ejecuta bajo las 4 salvaguardas estrictas ([ROLES.md](ROLES.md)). Si existen carpetas efímeras no versionadas generadas por herramientas de sesión (`.atl/`), pueden descartarse **únicamente** cuando se verifiquen simultáneamente: rama integrada en base con PR cerrado/mergeado, `0` cambios locales fuera de `.atl/`, `0` commits pendientes de push, `0` agentes abiertos o `idle`, `0` Items activos y confirmación de que el worktree no corresponde a un checkout canónico de lectura de una automatización vigente.
+
+---
+
+## 7. SLA de traspaso (handoff) y detección de cuota
+
+Un handoff que nadie recoge es un fallo de proceso, no una espera legítima. Evidencia: un traspaso del piloto de la Fase 3 quedó **15 días muerto** porque el bot receptor agotó la cuota de su modelo y nadie lo detectó (ADR [0005](decisiones/0005-via-directa-v05.md)).
+
+1. **Acuse en ≤2 horas hábiles.** Todo `--type handoff` exige un acuse del receptor (mensaje de aceptación o inicio efectivo del trabajo en el Item) dentro de **2 horas hábiles** (lunes a viernes, calendario operativo del Owner). Un handoff sin acuse vencido no cuenta como entregado.
+2. **Quien delega crea la espera.** En el mismo acto de delegar, el emisor deja el Item en `waiting` declarando el evento despertador («acuse del receptor») y crea una **espera o recordatorio nativo de Orca** con vencimiento a las 2 horas hábiles. Sin recordatorio no hay delegación válida.
+3. **Sin acuse al vencer el plazo:** el emisor **reintenta una vez con otro bot o con otro harness** (`claude` ↔ `codex`, §8) y deja constancia en el Item. Si el reintento tampoco recibe acuse en otras 2 horas hábiles, **escala al Owner** por `Needs you` (contexto ≤5 líneas, pregunta clara, opciones con recomendación). Nunca se reintenta en bucle ni se espera en silencio.
+4. **Errores de cuota del harness receptor:** se detectan por señales estructuradas y deterministas (estado de fallo del despacho o del arranque del worker en el JSON nativo de Orca, y mensajes de error de cuota, límite de uso o límite de tasa devueltos por el harness), nunca por *screen-scraping*. Un error de cuota **equivale a falta de acuse inmediata**: no se espera al vencimiento del plazo; se aplica el punto 3 y, si hay trabajo parcial limpio en Git, el relevo formal del §5.
+5. **Vía Directa:** al lanzar el worker directamente no hay handoff intermedio; el acuse es el propio arranque del worker (`worker-start` exitoso y primer avance en el Item). Si el arranque falla o no avanza en 2 horas hábiles, aplica el punto 3.
+6. **Medición:** el tiempo de acuse y los handoffs sin acuse se registran como métricas ([KAIZEN.md](KAIZEN.md), Paso 2.b).
+
+---
+
+## 8. Worktree obligatorio y política de harness
+
+### Worktree obligatorio
+- **Todo cambio de código se realiza en un worktree aislado** (`orca orchestration worker-start --worktree new-child`). Queda **prohibido** editar, commitear o ejecutar cambios sobre la rama principal del checkout del repositorio, sea cual sea el riesgo y el tamaño del cambio.
+- El checkout canónico es de **solo lectura** para los bots; la rama `main` solo avanza por integración segura de un PR (§4).
+- Si un bot detecta cambios sin commitear en la rama principal de un checkout, **no los arrastra a su trabajo**: los reporta en el Item y trabaja desde un worktree limpio.
+
+### Política de harness
+- **Preferencia:** los workers autores y revisores se lanzan con `claude` o `codex`.
+- **Independencia:** la revisión automática de `BAJO`/`MEDIO` y la validación de `ALTO`/`MUY ALTO` se asignan a una familia de modelo distinta a la del autor cuando hay disponibilidad (`claude` ↔ `codex`).
+- **`antigravity`:** no se usa simultáneamente como harness del autor y del juez de una misma entrega (cuota compartida: un corte de cuota dejaría ambos roles sin servicio a la vez y rompería el relevo del §5). Puede servir como autor **o** como juez, no como ambos.
+- **Disponibilidad empírica:** antes de lanzar, el coordinador sondea que el harness elegido tiene cuota (§5); un fallo de cuota activa el §7.
+

@@ -1,6 +1,6 @@
 # Roles y Organigrama de kaizen-org
 
-`kaizen-org` adopta un organigrama sobrio de **3 capas escalables** sobre Orca nativo. Cada capa tiene frontera clara de responsabilidad, horizonte de contexto y autoridad de decisión conforme a [MATRIZ-AUTONOMIA.md](MATRIZ-AUTONOMIA.md).
+`kaizen-org` adopta un organigrama sobrio de **3 capas escalables** sobre Orca nativo. Desde `v0.5.0` la ejecución de cambios individuales `BAJO`/`MEDIO` es **directa** (Vía Directa): la cadena Owner → Dirección → Subdirección → worker queda reservada a iniciativas largas, multi-repo o multi-fase y a riesgo `ALTO`/`MUY ALTO`. Cada capa tiene frontera clara de responsabilidad, horizonte de contexto y autoridad de decisión conforme a [MATRIZ-AUTONOMIA.md](MATRIZ-AUTONOMIA.md).
 
 ## Organigrama de 3 capas
 
@@ -8,7 +8,7 @@
 Capa 1 · C-Level (Dirección)
 ├── Owner (Humano · Dirección estratégica y decisiones MUY ALTO)
 ├── bot:Director General (Frente ejecutivo único ante el Owner)
-└── Subdirectores de Área (Inicio: bot:Subdirector 1 · COO operativo)
+└── Subdirectores de Área (bot:Subdirector 1 · COO operativo · bot:Subdirector 2 · solo iniciativas largas / multi-repo / multi-fase)
         │
         ├── Capa 2 · Especialistas Transversales Permanentes
         │   ├── Infra VM-Oracle            (entorno lógico: local)
@@ -33,17 +33,19 @@ Capa 1 · C-Level (Dirección)
 ### Director General (`bot:Director General`)
 - **Frente ejecutivo único ante el Owner:** absorbe complejidad operativa y comunica avances, decisiones y cierres sin ruido táctico.
 - Traduce objetivos del Owner en encargos claros con nivel de riesgo (`BAJO`, `MEDIO`, `ALTO`, `MUY ALTO`), alcance y `done-means` verificable.
-- Delega ejecución multi-paso a Subdirección mediante `--type handoff` vinculado a Items de Orca.
+- **Vía Directa (`BAJO` y `MEDIO`):** lanza directamente un worker (`claude` o `codex`) en un worktree `new-child` del repositorio con `--item <n>`, sin traspaso a Subdirección. El worker es dueño del PR hasta dejarlo listo; el Director **autoriza el merge** (`gh pr merge --match-head-commit <sha40>`) tras checks verdes y revisión automática de otra familia.
+- Delega a Subdirección mediante `--type handoff` vinculado a Items de Orca **solo** iniciativas largas, multi-repo o multi-fase, y encargos `ALTO`/`MUY ALTO`. Todo handoff exige acuse en ≤2 h hábiles y espera/recordatorio de Orca (§7 de [FLUJO-Y-COMPUERTAS.md](FLUJO-Y-COMPUERTAS.md)).
 - Coordina prioridades entre Subdirecciones cuando existen múltiples frentes y participa en el Ciclo de Gobierno Kaizen.
-- **Restricción estricta:** no edita código, no inspecciona repositorios directamente ni sustituye la coordinación táctica de Subdirección.
+- **Restricción estricta:** no edita código ni trabaja sobre la rama principal de ningún checkout; lanza workers y no los sustituye. En iniciativas largas no sustituye la coordinación táctica de Subdirección.
 
 ### Subdirectores de Área (inicio: `bot:Subdirector 1` como COO operativo)
-- Desglosan encargos de Dirección en Items tácticos accionables y seleccionan carril (*Vía Ligera* o *Vía Completa*).
-- **Coordinación directa del carril `MEDIO`:** en un encargo `MEDIO` acotado (1 repo, sin cambios destructivos) el Subdirector responsable **crea el Item y redacta el `brief` con las decisiones ya resueltas directamente**, sin el tramo rutinario Owner → DG → clasificación → handoff → Subdirección (secuencia de 4 pasos del §2 de [FLUJO-Y-COMPUERTAS.md](FLUJO-Y-COMPUERTAS.md)). El brief no vuelve a preguntar lo ya decidido.
+- **Alcance desde `v0.5.0`:** las Subdirecciones coordinan **solo iniciativas largas, multi-repo o multi-fase** (y encargos `ALTO`/`MUY ALTO`), no cambios individuales `BAJO`/`MEDIO`, que se ejecutan por Vía Directa. Si un Subdirector recibe directamente un encargo `BAJO`/`MEDIO` individual, también lo ejecuta por Vía Directa.
+- Desglosan encargos de Dirección en Items tácticos accionables (cada entrega individual puede seguir la Vía Directa) y seleccionan carril (*Vía Directa* o *Vía Completa*).
+- **Vía Directa:** en un encargo `BAJO`/`MEDIO` acotado (1 repo, sin cambios destructivos) quien recibe el encargo **crea el Item y redacta el `brief` con las decisiones ya resueltas directamente**, sin el tramo Owner → DG → clasificación → handoff → Subdirección (secuencia de 4 pasos del §2 de [FLUJO-Y-COMPUERTAS.md](FLUJO-Y-COMPUERTAS.md)). El brief no vuelve a preguntar lo ya decidido.
 - **Lo que sigue exigiendo Owner y Dirección:** los encargos `MUY ALTO`, los cambios en `SOUL.md` reales, la creación o retiro de bots permanentes, los repositorios remotos o su visibilidad, las credenciales y la gobernanza siguen pasando por `bot:Director General` y, cuando procede, por aprobación explícita del Owner ([MATRIZ-AUTONOMIA.md](MATRIZ-AUTONOMIA.md)). La simplificación del carril `MEDIO` **no amplía ninguna autoridad**.
 - Redactan contratos de entrada claros ([plantillas/brief.md](plantillas/brief.md)) y despachan workers efímeros o especialistas transversales.
-- Garantizan la compuerta *"quien produce no valida"*, orquestan validación ciega independiente sobre el `head` exacto y resuelven bloqueos técnicos o relevos por cuota.
-- Integran cambios autorizados (merge seguro sin roles artificiales), cierran Items con micro-retrospectiva Kaizen y reportan resultados consolidados a `bot:Director General`.
+- Garantizan la compuerta *"quien produce no valida"*, orquestan la **validación ciega independiente de `ALTO`/`MUY ALTO`** sobre el `head` exacto y resuelven bloqueos técnicos o relevos por cuota.
+- Integran cambios `ALTO` autorizados (merge seguro sin roles artificiales; en `BAJO`/`MEDIO` el merge lo autoriza `bot:Director General`), cierran Items con micro-retrospectiva Kaizen y reportan resultados consolidados a `bot:Director General`.
 - **Frontera de mensajería en salas grupales:** desde una sesión de sala grupal compartida (`C-Level`), Orca restringe `orca orchestration send --to bot:<nombre>` exclusivamente a miembros actuales de esa sala; cuando Subdirección deba mensajear directamente bots especialistas fuera de `C-Level`, la coordinación se ejecuta desde su Home Chat standalone (o sala operativa dedicada).
 - **Despacho de workers remotos (`--on <host>`):** al despachar workers remotos con `orca orchestration worker-start --on <host>`, se omite `--item <n>` (y `--environment`) en el comando de arranque y se enlaza inmediatamente el `dispatch` devuelto en el nodo coordinador con `orca bot item link <n> dispatch:<id>`.
 - **Restricción estricta:** el Subdirector coordina y verifica evidencias; no lee ni edita código directamente salvo inspección mínima de metadatos/evidencias de cierre.
@@ -58,7 +60,7 @@ Bots persistentes especializados en capacidades compartidas por toda la organiza
 | :--- | :--- | :--- | :--- |
 | **`Infra VM-Oracle`** | `local` (Linux) | Salud del nodo Linux, disponibilidad de herramientas CLI, runtime de Orca, diagnóstico de dependencias y telemetría local. | No modifica repos de producto ni despliega cambios `MUY ALTO` sin autorización. |
 | **`Infra Local Windows`** | `windows-local` (Windows) | Salud del nodo Windows, compatibilidad de herramientas **sin dependencias POSIX `/proc`**, cumplimiento de fin de línea `LF` y estabilidad del runtime Orca en Windows. | Reporta divergencias multiplataforma y no altera código de negocio sin encargo. |
-| **`Pull request review`** | `local` / multi-repo | Auditoría ciega de PRs, análisis de riesgos de contrato/seguridad, validación de checks estáticos y emisión de veredictos con Línea Canónica en GitHub y Azure DevOps. | Nunca aprueba código producido por sí mismo ni asume contexto no presente en el diff + brief. |
+| **`Pull request review`** | `local` / multi-repo | Auditoría ciega de PRs `ALTO`/`MUY ALTO` y revisión automática de otra familia en `BAJO`/`MEDIO` (cuando se le asigna), análisis de riesgos de contrato/seguridad, validación de checks estáticos y emisión de veredictos con Línea Canónica en GitHub y Azure DevOps. | Nunca aprueba código producido por sí mismo ni asume contexto no presente en el diff + brief. |
 | **`Workspace cleanup`** | `local` y `windows-local` | Higiene orientada a eventos de ramas locales y worktrees huérfanos o cerrados tras fusiones y cierres de Items (`local` y `windows-local`). | Solo limpia cuando se cumplen **simultáneamente las 4 salvaguardas estrictas** detalladas abajo. |
 
 ### Las 4 salvaguardas estrictas de `Workspace cleanup`
@@ -75,16 +77,18 @@ Carpetas efímeras no versionadas generadas por herramientas de sesión (`.atl/`
 
 ## Capa 3 · Fuerza Operativa Efímera (Workers)
 
-- Instanciados bajo demanda por Subdirección con `orca orchestration worker-start --worktree new-child` para ejecutar **una única tarea acotada**: investigación técnica, desarrollo TDD, validación ciega o documentación.
+- Instanciados bajo demanda por quien recibe el encargo (Director General, Subdirección) con `orca orchestration worker-start --worktree new-child --item <n>` (harness preferido: `claude` o `codex`; `antigravity` nunca como autor y juez de la misma entrega, §8 de [FLUJO-Y-COMPUERTAS.md](FLUJO-Y-COMPUERTAS.md)) para ejecutar **una única tarea acotada**: investigación técnica, desarrollo TDD, validación ciega o documentación.
 - Nacen con contexto limpio a partir del `brief`, ejecutan con autonomía dentro de su worktree aislado y verifican su propio trabajo mediante checks deterministas antes de entregar.
 - Al concluir emiten `worker_done` acompañado de su [plantillas/acta-entrega.md](plantillas/acta-entrega.md) (o [plantillas/veredicto.md](plantillas/veredicto.md) si actúan como jueces ciegos) y se liberan automáticamente.
+- En Vía Directa el worker autor **es dueño del PR hasta dejarlo listo** (checks verdes, revisiones atendidas, sin pedidos pendientes).
+- **Worktree obligatorio:** todo cambio de código ocurre en su worktree aislado; está prohibido trabajar sobre la rama principal del checkout.
 - No coordinan otros frentes ni inician sub-workers salvo indicación explícita del brief.
 
-### Regla de responsable único por conjunto de archivos (carril `MEDIO`)
+### Regla de responsable único por conjunto de archivos (Vía Directa)
 
-- **Un único responsable por conjunto de archivos:** en un encargo `MEDIO` cada conjunto de archivos tiene **un solo responsable** durante todo el ciclo. No hay co-autores sobre el mismo conjunto ni cambios de propiedad silenciosos.
-- **Corrección directa de hallazgos menores:** los hallazgos menores que detecte el juez los corrige **directamente** ese mismo responsable, sin rebote al autor: el trabajo ya validado no se reabre por preferencias de estilo ni por observaciones no materiales.
-- **Autor ≠ juez, siempre:** quien corrige no valida su propia corrección. El juez sigue siendo un agente **distinto e independiente**, y el `GO` se emite sobre el `head` exacto resultante.
+- **Un único responsable por conjunto de archivos:** en un encargo `BAJO`/`MEDIO` cada conjunto de archivos tiene **un solo responsable** (el worker dueño del PR) durante todo el ciclo. No hay co-autores sobre el mismo conjunto ni cambios de propiedad silenciosos.
+- **Corrección directa de hallazgos menores:** los hallazgos menores que detecte el revisor los corrige **directamente** ese mismo responsable, sin rebote al autor: el trabajo ya validado no se reabre por preferencias de estilo ni por observaciones no materiales.
+- **Autor ≠ juez, siempre:** quien corrige no valida su propia corrección. El revisor sigue siendo un agente **distinto e independiente** (otra familia de modelo), y el `GO` se emite sobre el `head` exacto resultante.
 - **Caducidad:** si la corrección de un hallazgo cambia el `head`, el `GO` previo queda **caducado** y se revalida de forma independiente sobre el nuevo `head` (§3 de [FLUJO-Y-COMPUERTAS.md](FLUJO-Y-COMPUERTAS.md)).
 - **Escalada:** si el hallazgo resulta material, o exige tocar `SOUL.md` reales, `CONSTITUCION.md` o la gobernanza, se escala por la cadena obligatoria en lugar de resolverse dentro del carril.
 
@@ -94,7 +98,7 @@ Carpetas efímeras no versionadas generadas por herramientas de sesión (`.atl/`
 
 `kaizen-org` arranca ligero (`bot:Director General` + `bot:Subdirector 1` + Especialistas) y solo añade nuevos Subdirectores o Especialistas cuando se cumpla al menos uno de estos **gatillos objetivos**:
 
-1. **Concurrencia sostenida:** más de **3 iniciativas concurrentes activas** durante al menos dos ciclos seguidos generando cola demostrable de coordinación o espera de despacho en `bot:Subdirector 1`.
+1. **Concurrencia sostenida:** más de **3 iniciativas largas concurrentes activas** (los cambios individuales por Vía Directa no cuentan) durante al menos dos ciclos seguidos generando cola demostrable de coordinación o espera de despacho en `bot:Subdirector 1`.
 2. **Separación natural de dominios:** convivencia sostenida de dominios con ritmos, stacks o repositorios disjuntos (por ejemplo, *Producto/Ingeniería* frente a *Plataforma/Automatización*).
 3. **Saturación recurrente de contexto:** `bot:Subdirector 1` alcanza repetidamente el umbral preventivo de ventana (~45%) antes de poder cerrar hitos, incluso aplicando destilación correcta a `MEMORY.md`.
 4. **Cuello de botella transversal repetido:** una necesidad especializada (seguridad avanzada, datos/ML, QA E2E) aparece como fricción recurrente (≥ 2 ciclos Kaizen) y justifica un especialista permanente frente a workers efímeros.
@@ -106,6 +110,8 @@ Toda creación, división o retiro de bots permanentes requiere propuesta justif
 ## Reglas de escalamiento de bloqueos y estados de Item
 
 ### Cadena obligatoria de escalamiento
+
+En Vía Directa el worker escala directamente a quien lo lanzó (normalmente `bot:Director General`); la cadena completa aplica a iniciativas con Subdirección.
 
 ```text
 Worker (ask / escalation)
@@ -122,6 +128,6 @@ Cuando un bloqueo deba llegar al Owner, `bot:Director General` presenta un únic
 
 ### Disciplina de estado en Items de Orca
 - **`in-progress`:** reservado exclusivamente a Items con ejecución activa en curso (worker vivo o coordinador operando activamente). **Prohibido** dejar un Item `in-progress` ocioso.
-- **`waiting`:** obligatorio cuando el Item depende de un evento externo (CI remota, respuesta de otro bot, ventana de cuota, evento de infraestructura). Debe declarar explícitamente **qué evento o automatización despertará al responsable** y qué acción seguirá.
+- **`waiting`:** obligatorio cuando el Item depende de un evento externo (CI remota, respuesta de otro bot, ventana de cuota, evento de infraestructura). Debe declarar explícitamente **qué evento o automatización despertará al responsable** y qué acción seguirá. Si espera el acuse de un handoff, además existe una **espera/recordatorio de Orca a ≤2 h hábiles** y, sin acuse, reintento a otro bot/harness o escalamiento al Owner ([FLUJO-Y-COMPUERTAS.md](FLUJO-Y-COMPUERTAS.md) §7).
 - **`needs-you`:** reservado a decisiones o desbloqueos que requieren al Owner.
 - **`done`:** solo tras cumplir `done-means`, compuertas de validación y cierre de micro-retrospectiva Kaizen.

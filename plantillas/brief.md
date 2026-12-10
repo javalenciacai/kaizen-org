@@ -2,8 +2,8 @@
 
 - **Item:** `<referencia-del-item-en-orca>`
 - **Repositorio / Rama base:** `<nombre-repo>` · `<rama-base>` (`<sha40-base>`)
-- **Riesgo:** `BAJO` | `MEDIO` | `ALTO` | `MUY ALTO` · **Carril:** `Vía Ligera` | `Vía Completa` · **Rol:** `Worker Autor` | `Worker Validador Ciego` | `<Especialista>`
-- **Coordinación:** `<quien coordina>` — en `Vía Ligera` `MEDIO` abre el Item directamente el Subdirector responsable (sin tramo rutinario de handoffs); en `Vía Completa` el Item llega por handoff de `bot:Director General` a Subdirección.
+- **Riesgo:** `BAJO` | `MEDIO` | `ALTO` | `MUY ALTO` · **Carril:** `Vía Directa` | `Vía Completa` · **Rol:** `Worker Autor` | `Worker Validador Ciego` | `<Especialista>`
+- **Coordinación:** `<quien coordina>` — en `Vía Directa` (`BAJO`/`MEDIO`) quien recibe el encargo lanza el worker, que es dueño del PR (sin handoff); en `Vía Completa` el Item llega por handoff con acuse ≤2 h hábiles.
 
 ## 1. Contexto (2–5 líneas)
 <Problema o necesidad real y objetivo del encargo. Sin transcripciones de chat.>
@@ -25,7 +25,7 @@
 - `<ruta/relativa.ext>:L10-L45@<sha40>` — <motivo de la referencia>
 
 ## 6. Restricciones inviolables
-- Solo el worktree hijo asignado; nunca en el checkout canónico ni en `main`.
+- Solo el worktree hijo asignado (obligatorio); nunca en el checkout canónico ni en la rama principal.
 - Nada de `SOUL.md` reales ni de `CONSTITUCION.md`: si el encargo lo exigiera, detenerse y reportar el bloqueo.
 - Frontera de seguridad: 0 secretos, 0 tokens, 0 UUIDs internos, 0 identificadores privados de sesión o despacho, 0 rutas absolutas privadas (usar rutas relativas o `<ORCA_HOME>` / `<PROJECTS_ROOT>`).
 - Higiene: `UTF-8` sin BOM, saltos `LF`; código compatible con Python 3.8 en Windows y Linux.

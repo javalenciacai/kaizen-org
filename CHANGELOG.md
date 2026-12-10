@@ -18,7 +18,7 @@ Registro de versiones del Manual Corporativo de `kaizen-org`. El detalle de cada
 - La *Vía Ligera* de `v0.4.0` pasa a llamarse *Vía Directa*.
 
 ### Sin cambios
-- [CONSTITUCION.md](CONSTITUCION.md), los `SOUL.md` reales, la Vía Completa, la tabla de riesgo, la Línea Canónica y la caducidad del `GO`.
+- [CONSTITUCION.md](CONSTITUCION.md), los `SOUL.md` reales, la Vía Completa, los cuatro niveles de riesgo y sus criterios (solo cambian la validación mínima y la autorización de `BAJO`/`MEDIO`), la Línea Canónica y la caducidad del `GO`.
 
 ## v0.4.0 · 2026-12-02 · Simplificación híbrida del carril `MEDIO` ([ADR 0004](decisiones/0004-simplificacion-hibrida-v04.md))
 

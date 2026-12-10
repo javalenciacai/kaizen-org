@@ -8,7 +8,7 @@
 Capa 1 · C-Level (Dirección)
 ├── Owner (Humano · Dirección estratégica y decisiones MUY ALTO)
 ├── bot:Director General (Frente ejecutivo único ante el Owner)
-└── Subdirectores de Área (bot:Subdirector 1 · COO operativo · bot:Subdirector 2 · solo iniciativas largas / multi-repo / multi-fase)
+└── Subdirectores de Área (bot:Subdirector 1 · COO operativo · bot:Subdirector 2: perfil propuesto, pendiente de aprobación Bloque C · solo iniciativas largas / multi-repo / multi-fase)
         │
         ├── Capa 2 · Especialistas Transversales Permanentes
         │   ├── Infra VM-Oracle            (entorno lógico: local)
@@ -38,7 +38,7 @@ Capa 1 · C-Level (Dirección)
 - Coordina prioridades entre Subdirecciones cuando existen múltiples frentes y participa en el Ciclo de Gobierno Kaizen.
 - **Restricción estricta:** no edita código ni trabaja sobre la rama principal de ningún checkout; lanza workers y no los sustituye. En iniciativas largas no sustituye la coordinación táctica de Subdirección.
 
-### Subdirectores de Área (inicio: `bot:Subdirector 1` como COO operativo)
+### Subdirectores de Área (`bot:Subdirector 1` como COO operativo; `bot:Subdirector 2` con perfil propuesto pendiente de aprobación del Owner, Bloque C)
 - **Alcance desde `v0.5.0`:** las Subdirecciones coordinan **solo iniciativas largas, multi-repo o multi-fase** (y encargos `ALTO`/`MUY ALTO`), no cambios individuales `BAJO`/`MEDIO`, que se ejecutan por Vía Directa. Si un Subdirector recibe directamente un encargo `BAJO`/`MEDIO` individual, también lo ejecuta por Vía Directa.
 - Desglosan encargos de Dirección en Items tácticos accionables (cada entrega individual puede seguir la Vía Directa) y seleccionan carril (*Vía Directa* o *Vía Completa*).
 - **Vía Directa:** en un encargo `BAJO`/`MEDIO` acotado (1 repo, sin cambios destructivos) quien recibe el encargo **crea el Item y redacta el `brief` con las decisiones ya resueltas directamente**, sin el tramo Owner → DG → clasificación → handoff → Subdirección (secuencia de 4 pasos del §2 de [FLUJO-Y-COMPUERTAS.md](FLUJO-Y-COMPUERTAS.md)). El brief no vuelve a preguntar lo ya decidido.
@@ -79,7 +79,7 @@ Carpetas efímeras no versionadas generadas por herramientas de sesión (`.atl/`
 
 - Instanciados bajo demanda por quien recibe el encargo (Director General, Subdirección) con `orca orchestration worker-start --worktree new-child --item <n>` (harness preferido: `claude` o `codex`; `antigravity` nunca como autor y juez de la misma entrega, §8 de [FLUJO-Y-COMPUERTAS.md](FLUJO-Y-COMPUERTAS.md)) para ejecutar **una única tarea acotada**: investigación técnica, desarrollo TDD, validación ciega o documentación.
 - Nacen con contexto limpio a partir del `brief`, ejecutan con autonomía dentro de su worktree aislado y verifican su propio trabajo mediante checks deterministas antes de entregar.
-- Al concluir emiten `worker_done` acompañado de su [plantillas/acta-entrega.md](plantillas/acta-entrega.md) (o [plantillas/veredicto.md](plantillas/veredicto.md) si actúan como jueces ciegos) y se liberan automáticamente.
+- Al concluir emiten `worker_done` acompañado de su [plantillas/acta-entrega.md](plantillas/acta-entrega.md) (o [plantillas/veredicto.md](plantillas/veredicto.md) si actúan como jueces ciegos) y se liberan automáticamente al emitir `worker_done` (salvo que el brief los mantenga en `waiting` hasta la autorización del merge).
 - En Vía Directa el worker autor **es dueño del PR hasta dejarlo listo** (checks verdes, revisiones atendidas, sin pedidos pendientes).
 - **Worktree obligatorio:** todo cambio de código ocurre en su worktree aislado; está prohibido trabajar sobre la rama principal del checkout.
 - No coordinan otros frentes ni inician sub-workers salvo indicación explícita del brief.
@@ -96,7 +96,7 @@ Carpetas efímeras no versionadas generadas por herramientas de sesión (`.atl/`
 
 ## Criterios objetivos para escalar la estructura
 
-`kaizen-org` arranca ligero (`bot:Director General` + `bot:Subdirector 1` + Especialistas) y solo añade nuevos Subdirectores o Especialistas cuando se cumpla al menos uno de estos **gatillos objetivos**:
+`kaizen-org` arranca ligero (`bot:Director General` + `bot:Subdirector 1` + Especialistas; el perfil de `bot:Subdirector 2` está propuesto y pendiente de aprobación Bloque C) y solo añade nuevos Subdirectores o Especialistas cuando se cumpla al menos uno de estos **gatillos objetivos**:
 
 1. **Concurrencia sostenida:** más de **3 iniciativas largas concurrentes activas** (los cambios individuales por Vía Directa no cuentan) durante al menos dos ciclos seguidos generando cola demostrable de coordinación o espera de despacho en `bot:Subdirector 1`.
 2. **Separación natural de dominios:** convivencia sostenida de dominios con ritmos, stacks o repositorios disjuntos (por ejemplo, *Producto/Ingeniería* frente a *Plataforma/Automatización*).

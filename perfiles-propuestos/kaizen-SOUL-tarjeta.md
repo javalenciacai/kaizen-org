@@ -1,6 +1,8 @@
 # Kaizen · Perfil condensado para la tarjeta
 
-El [perfil completo de Kaizen](kaizen-SOUL.md) (§1) **sigue siendo la especificación**. Este archivo solo documenta la variante que admite la plataforma para `--name Kaizen`. No crea el bot ni activa el perfil. La activación y cualquier edición de un `SOUL.md` real requieren la firma explícita del Owner ([Matriz de autonomía](../MATRIZ-AUTONOMIA.md), Bloque C).
+Este es el texto de la **tarjeta** de `Kaizen` con los límites medidos en caracteres por campo (`purpose` ≤ 1000, `watches` ≤ 300, `does` ≤ 500 y `reports` ≤ 200). El texto normativo completo sigue en [kaizen-SOUL.md](kaizen-SOUL.md) (§1).
+
+Esta documentación no crea el bot ni activa el perfil. La activación y cualquier edición de un `SOUL.md` real requieren la firma explícita del Owner ([Matriz de autonomía](../MATRIZ-AUTONOMIA.md), Bloque C).
 
 ## Campos de la tarjeta
 
@@ -38,6 +40,8 @@ Al Owner: version en produccion, fricciones repetidas con su causa raiz, mejoras
 ```
 
 ## Qué se condensó y por qué
+
+La compresión pierde detalle. La tarjeta omite los nombres de las siete métricas y la frase «garantiza que cada frente tenga un juez independiente disponible» ya había desaparecido del propósito al revisar el perfil original (§2). Para interpretar la cabecera del `SOUL.md` del bot rige la [especificación completa de kaizen-org](kaizen-SOUL.md).
 
 La última columna recoge también las condiciones que siguen en la especificación aunque la tarjeta no las repita.
 

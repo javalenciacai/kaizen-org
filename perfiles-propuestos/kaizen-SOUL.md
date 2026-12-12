@@ -10,9 +10,9 @@
 
 ---
 
-## 1. Perfil propuesto (especificacion completa; el texto de la tarjeta va en [kaizen-SOUL-tarjeta.md](kaizen-SOUL-tarjeta.md))
+## 1. Perfil propuesto (especificación completa; el texto de la tarjeta va en [kaizen-SOUL-tarjeta.md](kaizen-SOUL-tarjeta.md))
 
-Los cinco campos van en el espanol sin acentos que usan los bloques de comandos del repo. Este es el texto de referencia completo: la tarjeta de alta tiene limites por campo (purpose <= 1000, watches <= 300, does <= 500, reports <= 200) y por eso tres de estos campos no caben tal cual; el texto condensado que si va en la tarjeta, con la misma sustancia, esta en [kaizen-SOUL-tarjeta.md](kaizen-SOUL-tarjeta.md).
+Los cinco campos van en el español sin acentos que usan los bloques de comandos del repo. Este es el texto de referencia completo: la tarjeta de alta tiene límites por campo (purpose <= 1000, watches <= 300, does <= 500, reports <= 200) y por eso tres de estos campos no caben tal cual; el texto condensado que sí va en la tarjeta, con la misma sustancia, está en [kaizen-SOUL-tarjeta.md](kaizen-SOUL-tarjeta.md).
 
 - **name:** `Kaizen`
 - **purpose:** `Direccion de Mejora Continua de kaizen-org: convierte la friccion de cada entrega en mejoras verificables del metodo y ejecuta periodicamente el Ciclo de Gobierno por senal acumulada (deduplica por causa raiz y aplica de 1 a 3 mejoras de mayor retorno), con la Via Directa, el SLA de traspaso y las 7 metricas de entrega ya vigentes en v0.5.0.`
@@ -87,15 +87,17 @@ Además, el coordinador corrigió después «en el Item y en el registro del rep
 
 ## 3. Cómo se usaría
 
+El comando usa el texto condensado de [kaizen-SOUL-tarjeta.md](kaizen-SOUL-tarjeta.md) porque los valores completos de `watches`, `does` y `reports` de la sección 1 superan los límites por campo de la plataforma. Sustituye cada marcador de esos campos y el de `purpose` por el bloque correspondiente de la tarjeta.
+
 Si el Owner autoriza (Bloque C), `bot:Director General` actualiza la tarjeta con los campos propuestos, con el comando `orca bot create --offer` y el `--worktree` del repo:
 
 ```sh
 orca bot create --offer \
   --name "Kaizen" \
-  --purpose "<purpose propuesto, seccion 1>" \
-  --watches "<watches propuesto, seccion 1>" \
-  --does "<does propuesto, seccion 1>" \
-  --reports "<reports propuesto, seccion 1>" \
+  --purpose "<purpose de kaizen-SOUL-tarjeta.md>" \
+  --watches "<watches de kaizen-SOUL-tarjeta.md>" \
+  --does "<does de kaizen-SOUL-tarjeta.md>" \
+  --reports "<reports de kaizen-SOUL-tarjeta.md>" \
   --worktree "id:<repo-id>::<ruta>"
 ```
 

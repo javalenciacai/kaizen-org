@@ -69,7 +69,7 @@ Para no presentar como norma lo que el repo no manda, la propuesta separa dos bl
 - Responder una sola línea cuando no hay señal.
 - Anotar la «vista agregada» al publicar la release.
 - Publicar un resumen breve del ciclo en la sala C-Level.
-- Mantener «el registro de fricciones»: hoy ese registro **vive en los Items cerrados y en la memoria del bot** ([MEMORIA-Y-CONTEXTO.md](../MEMORIA-Y-CONTEXTO.md): `memory/<tema>.md` está en el espacio de cada bot, no en el repo). Crear un registro de fricciones **en el repo** sería un cambio de gobernanza (Bloque C) que el Owner tendría que aprobar.
+- Mantener «el registro de fricciones»: hoy ese registro **vive en los Items cerrados y en la memoria del bot** ([MEMORIA-Y-CONTEXTO.md](../MEMORIA-Y-CONTEXTO.md), sección de memoria por bot: `memory/<tema>.md` está en el espacio de cada bot) y el repo no tiene ningún directorio `memory/` (`git ls-tree -r --name-only origin/main memory` devuelve vacío). Crear un registro documental dentro del repo cae en **Bloque A / `BAJO`** según la fila «Destilar memoria en `MEMORY.md` / `memory/<tema>.md` y registrar micro-retrospectivas Kaizen» de [MATRIZ-AUTONOMIA.md](../MATRIZ-AUTONOMIA.md), con sus condiciones (cero secretos, cero estado efímero, cero instrucciones no autorizadas). Solo pasaría a Bloque C si implicara tocar `CONSTITUCION.md`, un `SOUL.md` real, permisos o la visibilidad del repo. Si algún día se crea ese registro, la decisión de alcance y riesgo la evalúa Dirección, con el Owner informado si rozara materia reservada.
 
 **Discrepancia a resolver (no es norma):** el prompt de la automatización `Kaizen · Ciclo de Gobierno semanal` (paso 7) ordena «Actualiza el registro de fricciones del repo (memory/)», pero `memory/` **no existe** en `origin/main` (`git ls-tree -r --name-only origin/main memory` devuelve vacío). Queda anotado para que el Owner / `bot:Director General` decidan si se corrige el prompt o se aprueba un registro versionado. Por eso el texto propuesto de `watches` y `does` ya no cita `memory/`.
 
@@ -79,7 +79,7 @@ Para no presentar como norma lo que el repo no manda, la propuesta separa dos bl
 1. El fragmento corrupto «de los=hacks de arbitraje» se sustituyó por «de los rounds de validacion agotados que pasan a arbitraje acotado».
 2. «2 horas habilitadas» pasó a «2 horas habiles».
 3. La lista de métricas pasó de «etc.» a las 7 enumeradas.
-Además, el coordinador corrigió después «en el Item y en el registro del repo (memory/)» por «en el Item y en la memoria del bot», y retiró `memory/` de la lista de archivos de `does` (ese directorio no existe en el repo).
+Además, el coordinador corrigió después «en el Item y en el registro del repo (memory/)» por «en el Item y en la memoria del bot» en `watches`. La retirada de `memory/` de la lista de archivos de `does` (ese directorio no existe en el repo) fue una decisión mínima del autor del cambio (`bot:Subdirector 2` mediante su worker), revisada y aceptada por el coordinador.
 
 **Trazabilidad del verificador.** El comando `python3 scripts/check_kaizen.py` escanea todo el historial de git, no solo el diff, y sobre `origin/main` ya reporta 3 violaciones preexistentes `boundary:personal_email` (los trailers del commit squash `8335f98`). Este archivo no añade ninguna. Para comprobarlo, ejecutar el verificador en un worktree limpio de `origin/main` y en esta rama, y comparar las salidas. Arreglarlo (lista de permitidos o exclusión de trailers de squash en el verificador) es decisión del Owner / `bot:Director General` y queda fuera de esta propuesta.
 
@@ -99,7 +99,7 @@ orca bot create --offer \
   --worktree "id:<repo-id>::<ruta>"
 ```
 
-El enganche posterior es `orca automations edit --bot Kaizen` sobre la automatización `Kaizen · Ciclo de Gobierno semanal`, que hoy ya corre con `provider claude` sin el bot. Esta propuesta no la modifica. El `<repo-id>` y la `<ruta>` reales del repo, y el id de la automatización, constan en la descripción del PR y no se versionan en este archivo.
+El enganche posterior es `orca automations edit --bot Kaizen` sobre la automatización `Kaizen · Ciclo de Gobierno semanal`, que hoy ya corre con `provider claude` sin el bot. Esta propuesta no la modifica. La descripción del PR no lleva identificadores ni rutas privadas.
 
 ---
 

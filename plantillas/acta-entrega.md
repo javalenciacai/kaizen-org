@@ -10,7 +10,7 @@ estado: LISTO_PARA_VALIDACION | PARCIAL | BLOQUEADO · item: <referencia-del-ite
 
 - **Entorno lógico:** `local` | `windows-local`
 - **Repositorio:** `<nombre-repo>`
-- **Rama:** `<nombre-rama-worktree>`
+- **Rama:** `<nombre-rama-worktree>` · **PR:** `<url-del-pr>` (checks/CI: `verdes` / `pendientes`)
 - **Head (`sha40`):** `<sha40-completo>`
 - **Estado del árbol:** `git status --porcelain` vacío (`sí` / `no`)
 
@@ -27,6 +27,7 @@ estado: LISTO_PARA_VALIDACION | PARCIAL | BLOQUEADO · item: <referencia-del-ite
 | Higiene `LF` / formato | `<comando>` | `PASS` / `FAIL` | `<0 archivos CRLF>` |
 | Frontera de seguridad | `<comando>` | `PASS` / `FAIL` | `<0 secretos, 0 UUIDs, 0 rutas privadas>` |
 | Enlaces / integridad | `<comando>` | `PASS` / `FAIL` | `<todos los enlaces válidos>` |
+| Revisión automática (otra familia) | `<harness/juez>` | `GO` / `NO-GO` | `<referencia a la Línea Canónica sobre el head>` |
 
 ## 5. Riesgos, supuestos o pendientes
 

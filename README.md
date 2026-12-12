@@ -7,22 +7,32 @@ Sistema organizativo multi-agente nativo sobre **Orca**, diseñado para operar c
 `kaizen-org` resuelve los tres modos de fallo típicos de las operaciones multi-agente:
 
 1. **Pérdida de contexto y ruido operativo:** separa el manual corporativo, el estado vivo, los contratos de traspaso y la memoria destilada para que cada rol lea solo lo que necesita para ejecutar bien.
-2. **Auto-validación y bloqueos burocráticos:** exige verificación determinista primero y validación ciega independiente sobre el commit exacto (`head`), eliminando roles artificiales y bloqueos perpetuos mediante relevo formal y arbitraje acotado.
+2. **Auto-validación y bloqueos burocráticos:** exige verificación determinista primero y revisión según el riesgo sobre el commit exacto (`head`), eliminando roles artificiales y bloqueos perpetuos mediante relevo formal y arbitraje acotado.
 3. **Burocracia costosa sin impacto:** sustituye procesos en vacío por micro-retrospectivas al cierre de cada entrega real, telemetría estructurada liviana y ciclos de mejora activados únicamente por señal acumulada.
 
 El sistema opera de forma homogénea en los entornos lógicos de referencia **`local`** (nodo Linux) y **`windows-local`** (nodo Windows), con higiene multiplataforma estricta (`UTF-8` + `LF`) y frontera de seguridad inviolable.
 
-**Versión del manual:** `v0.4.0` · 2026-12-02 · [ADR 0004](decisiones/0004-simplificacion-hibrida-v04.md) — simplificación híbrida (Opción B) del carril `MEDIO`.
+**Versión del manual:** `v0.5.0` · 2026-12-10 · [ADR 0005](decisiones/0005-via-directa-v05.md) — Vía Directa para `BAJO`/`MEDIO`, SLA de traspaso y worktree obligatorio. Historial en [CHANGELOG.md](CHANGELOG.md).
+
+## Novedades de `v0.5.0`
+
+- **Vía Directa (`BAJO` y `MEDIO`):** el bot que recibe el encargo (incluido `bot:Director General`) lanza directamente un worker `claude`/`codex` en un worktree `new-child` con `--item`; el worker es dueño del PR hasta dejarlo listo. Sin traspaso a Subdirección; el merge lo autoriza `bot:Director General`.
+- **Validación ciega independiente solo para `ALTO` y `MUY ALTO`.** En `BAJO`/`MEDIO`: checks deterministas + una revisión automática de otra familia de modelo (Línea Canónica simplificada).
+- **Subdirecciones solo para iniciativas largas, multi-repo o multi-fase.**
+- **SLA de traspaso:** acuse ≤2 h hábiles, espera/recordatorio en Orca, reintento a otro bot/harness o escalamiento al Owner, y detección de errores de cuota del receptor.
+- **Worktree obligatorio** (prohibido trabajar sobre la rama principal del checkout) y **política de harness** (`claude`/`codex`; `antigravity` no como autor y juez a la vez).
+- **Métricas:** lead time por entrega (inicio → PR listo) y tiempo de acuse, además de las 5 base.
+- **Lo que no cambia:** `CONSTITUCION.md`, los `SOUL.md` reales, la Vía Completa, los cuatro niveles de riesgo y sus criterios (solo cambian la validación mínima y la autorización de `BAJO`/`MEDIO`), la Línea Canónica y la caducidad del `GO`.
 
 ## Novedades de `v0.4.0`
 
-- **Vía Ligera `MEDIO` en 4 pasos directos:** el Subdirector responsable crea el Item y el `brief` **con las decisiones ya resueltas** (sin la rutina Owner → DG → clasificación → handoff → Subdirección), el autor trabaja en worktree hijo, se ejecutan checks deterministas + juez ciego con `GO`/`NO-GO` en la línea 1, y se cierra con integración segura (`git merge --ff-only <sha40>` local o `--match-head-commit` en PR remoto) + micro-retrospectiva Kaizen.
+- **Vía Ligera `MEDIO` en 4 pasos directos** (renombrada *Vía Directa* en `v0.5.0`): el Subdirector responsable crea el Item y el `brief` **con las decisiones ya resueltas** (sin la rutina Owner → DG → clasificación → handoff → Subdirección), el autor trabaja en worktree hijo, se ejecutan checks deterministas + juez ciego con `GO`/`NO-GO` en la línea 1, y se cierra con integración segura (`git merge --ff-only <sha40>` local o `--match-head-commit` en PR remoto) + micro-retrospectiva Kaizen.
 - **Responsable único por conjunto de archivos:** los hallazgos menores los corrige directamente ese responsable, sin rebote al autor, **manteniendo autor ≠ juez**.
 - **Tope de 3 rondas de validación por entregable:** la tercera ronda sin `GO` deja el entregable en `NO-GO` por agotamiento y activa el arbitraje acotado; si la familia del juez se queda sin cuota, se activa el relevo formal.
 - **Plantillas operativa:** `plantillas/brief.md` (≤ 45 líneas, con decisiones resueltas y preguntas agrupadas) y `plantillas/veredicto.md` (informe de mínimos: tabla criterio → evidencia, hallazgos materiales y hasta 3 recomendaciones).
 - **Evidencia verificada, no declarada:** nuevo [scripts/check_evidencia.py](scripts/check_evidencia.py) que valida el JSON de evidencia de entrega (`head`, `fecha`, `checks[]`) y [scripts/check_kaizen.py](scripts/check_kaizen.py) ahora **rechaza el BOM UTF-8** en cualquier archivo rastreado.
 - **Métricas base por entrega `MEDIO`** en [KAIZEN.md](KAIZEN.md) (Paso 2.b): dispatches, rondas por evidencia incompleta, workers perdidos, escalaciones al Owner y tiempo hasta el criterio real de cierre.
-- **Lo que no cambia:** `CONSTITUCION.md`, los `SOUL.md` reales, `MATRIZ-AUTONOMIA.md`, la Vía Completa, la tabla de riesgo, la Línea Canónica y la caducidad del `GO`.
+- **Lo que no cambia:** `CONSTITUCION.md`, los `SOUL.md` reales, `MATRIZ-AUTONOMIA.md`, la Vía Completa, los cuatro niveles de riesgo y sus criterios (solo cambian la validación mínima y la autorización de `BAJO`/`MEDIO`), la Línea Canónica y la caducidad del `GO`.
 
 ## Resumen arquitectónico
 
@@ -30,7 +40,7 @@ El sistema opera de forma homogénea en los entornos lógicos de referencia **`l
 
 | Capa | Integrantes | Responsabilidad principal |
 | :--- | :--- | :--- |
-| **Capa 1 · C-Level (Dirección)** | Owner, `bot:Director General`, Subdirectores de Área (inicio: `bot:Subdirector 1`) | Visión, apetito de riesgo, conversión de metas en encargos con `done-means`, coordinación operativa y síntesis ejecutiva. |
+| **Capa 1 · C-Level (Dirección)** | Owner, `bot:Director General`, Subdirectores de Área (`bot:Subdirector 1`; `bot:Subdirector 2` con perfil propuesto pendiente de aprobación del Owner, Bloque C) | Visión, apetito de riesgo, conversión de metas en encargos con `done-means`, coordinación operativa y síntesis ejecutiva. |
 | **Capa 2 · Especialistas Transversales** | `Infra VM-Oracle`, `Infra Local Windows`, `Pull request review`, `Workspace cleanup` (`local` y `windows-local`) | Operación continua de infraestructura, auditoría independiente de PRs e higiene segura de ramas y worktrees orientada a eventos. |
 | **Capa 3 · Fuerza Operativa Efímera** | Workers bajo demanda (`orca orchestration worker-start --worktree new-child`) | Ejecución aislada de una sola tarea acotada (investigación, desarrollo TDD, validación ciega, documentación) y cierre limpio. |
 
@@ -47,10 +57,10 @@ El sistema opera de forma homogénea en los entornos lógicos de referencia **`l
 
 | Nivel de riesgo | Carril habitual | Compuerta mínima antes de integrar | Intervención del Owner |
 | :--- | :--- | :--- | :--- |
-| `BAJO` | Vía Ligera | Checks deterministas + 1 validación ciega (`GO` vigente) | Excepción o informe de cierre |
-| `MEDIO` | Vía Ligera o Completa | Checks deterministas + 1 validación ciega (`GO` vigente) | Excepción o informe (Bloque B activo) |
-| `ALTO` | Vía Completa | Checks deterministas + validación ciega reforzada (validador fuerte + especialista PR) | Excepción, arbitraje si aplica o aviso |
-| `MUY ALTO` | Vía Completa | Checks deterministas + validación ciega reforzada + aprobación explícita | **Obligatoria** (`Needs you` · Bloque C) |
+| `BAJO` | Vía Directa | Checks deterministas + 1 revisión automática de otra familia (`GO` vigente) | Excepción o informe de cierre |
+| `MEDIO` | Vía Directa | Checks deterministas + 1 revisión automática de otra familia (`GO` vigente); merge autorizado por `bot:Director General` | Excepción o informe (Bloque B activo) |
+| `ALTO` | Vía Completa | Checks deterministas + validación ciega independiente reforzada (validador fuerte + especialista PR) | Excepción, arbitraje si aplica o aviso |
+| `MUY ALTO` | Vía Completa | Checks deterministas + validación ciega independiente reforzada + aprobación explícita | **Obligatoria** (`Needs you` · Bloque C) |
 
 Cada entrega cerrada alimenta el bucle **Kaizen por excepción**: micro-retrospectiva al cierre → telemetría determinista (JSON de Orca + Git) → ciclo de gobierno únicamente cuando existe señal acumulada o causa raíz repetida.
 
@@ -62,7 +72,8 @@ Cada entrega cerrada alimenta el bucle **Kaizen por excepción**: micro-retrospe
 - [MATRIZ-AUTONOMIA.md](MATRIZ-AUTONOMIA.md) — Matriz de autonomía vigente (Bloques A y B ACTIVOS; Bloque C 100% bajo aprobación explícita del Owner).
 - [ROLES.md](ROLES.md) — Organigrama de 3 capas, criterios de escalamiento de estructura y cadena de bloqueos.
 - [MEMORIA-Y-CONTEXTO.md](MEMORIA-Y-CONTEXTO.md) — Protocolo de memoria en 4 capas e higiene preventiva de ventana (~45%).
-- [FLUJO-Y-COMPUERTAS.md](FLUJO-Y-COMPUERTAS.md) — Niveles de riesgo, Vía Ligera/Completa, Línea Canónica de Veredicto, validación ciega, merge seguro, relevo y arbitraje acotado.
+- [FLUJO-Y-COMPUERTAS.md](FLUJO-Y-COMPUERTAS.md) — Niveles de riesgo, Vía Directa/Completa, Línea Canónica de Veredicto, validación ciega, merge seguro, relevo, arbitraje acotado, SLA de traspaso, worktree obligatorio y política de harness.
+- [CHANGELOG.md](CHANGELOG.md) — Historial de versiones del manual (`v0.5.0` vigente).
 - [KAIZEN.md](KAIZEN.md) — Mejora continua por excepción, micro-retrospectivas, telemetría liviana, convergencia obligatoria y reglas técnicas institucionalizadas.
 
 ### Verificación determinista (`scripts/`)
@@ -85,15 +96,17 @@ Cada entrega cerrada alimenta el bucle **Kaizen por excepción**: micro-retrospe
 - [decisiones/0002-activacion-perfiles-bloque-b-y-fase2.md](decisiones/0002-activacion-perfiles-bloque-b-y-fase2.md) — ADR 0002: Ratificación de perfiles directivos, Bloque B activo, publicación pública, `scripts/check_kaizen.py` e inicio de Fase 2.
 - [decisiones/0003-ejecucion-fase2-especialistas-y-reglas-orca.md](decisiones/0003-ejecucion-fase2-especialistas-y-reglas-orca.md) — ADR 0003: Ejecución de Fase 2, activación de especialistas bajo Bloque C, reglas de Orca (salas grupales, workers remotos), política `.atl/` y endurecimiento de `check_kaizen.py`.
 - [decisiones/0004-simplificacion-hibrida-v04.md](decisiones/0004-simplificacion-hibrida-v04.md) — ADR 0004: Simplificación híbrida (Opción B) del carril `MEDIO`, responsable único por conjunto de archivos, tope de 3 rondas y verificación de la evidencia realmente probada.
+- [decisiones/0005-via-directa-v05.md](decisiones/0005-via-directa-v05.md) — ADR 0005: Vía Directa para `BAJO`/`MEDIO`, validación ciega independiente solo en `ALTO`/`MUY ALTO`, SLA de traspaso, worktree obligatorio y política de harness.
 
 ### Perfiles `SOUL.md` (`perfiles-propuestos/`)
 
 > Ningún agente modifica archivos `SOUL.md` reales en `<ORCA_HOME>/bots/<bot>/SOUL.md` sin aprobación explícita del Owner (Bloque C de [MATRIZ-AUTONOMIA.md](MATRIZ-AUTONOMIA.md)).
 
-#### Perfiles directivos vigentes (aprobados el `2026-11-25`)
+#### Perfiles directivos (vigentes `v0.3.0`; texto `v0.5.0` propuesto, pendiente de aprobación del Owner)
 
-- [perfiles-propuestos/director-general-SOUL.md](perfiles-propuestos/director-general-SOUL.md) — Perfil `SOUL.md` vigente para `bot:Director General`.
-- [perfiles-propuestos/subdirector-1-SOUL.md](perfiles-propuestos/subdirector-1-SOUL.md) — Perfil `SOUL.md` vigente para `bot:Subdirector 1`.
+- [perfiles-propuestos/director-general-SOUL.md](perfiles-propuestos/director-general-SOUL.md) — Perfil `SOUL.md` para `bot:Director General`.
+- [perfiles-propuestos/subdirector-1-SOUL.md](perfiles-propuestos/subdirector-1-SOUL.md) — Perfil `SOUL.md` para `bot:Subdirector 1`.
+- [perfiles-propuestos/subdirector-2-SOUL.md](perfiles-propuestos/subdirector-2-SOUL.md) — Perfil `SOUL.md` propuesto para `bot:Subdirector 2`.
 
 #### Perfiles vigentes de especialistas (ratificados bajo Bloque C el `2026-11-25`)
 
@@ -111,11 +124,11 @@ Cada entrega cerrada alimenta el bucle **Kaizen por excepción**: micro-retrospe
 
 ## Guía rápida: ciclo de vida de un encargo
 
-1. **Arranque:** el Owner plantea un objetivo a `bot:Director General`, quien evalúa impacto y riesgo (`BAJO`, `MEDIO`, `ALTO`, `MUY ALTO`) y crea o actualiza el Item en Orca con `done-means` verificable. En un encargo `MEDIO` acotado (1 repo, sin cambios destructivos) el Subdirector responsable abre el Item directamente, sin el tramo rutinario de handoffs (§2 de [FLUJO-Y-COMPUERTAS.md](FLUJO-Y-COMPUERTAS.md)).
-2. **Brief con decisiones ya resueltas y despacho del autor:** quien coordina redacta el encargo con [plantillas/brief.md](plantillas/brief.md) —decisiones materiales ya tomadas, preguntas agrupadas, alcance dentro/fuera y `done-means`— y lanza el worker autor en worktree hijo aislado con `orca orchestration worker-start --worktree new-child`. La misma plantilla vale para los dos carriles: lo que cambia es quién abre el Item. En `ALTO`, `MUY ALTO` o multi-repo se mantiene el tramo previo de handoff de Dirección a Subdirección.
+1. **Arranque:** el Owner plantea un objetivo a `bot:Director General`, quien evalúa impacto y riesgo (`BAJO`, `MEDIO`, `ALTO`, `MUY ALTO`) y crea o actualiza el Item en Orca con `done-means` verificable. En un encargo `BAJO`/`MEDIO` acotado (1 repo, sin cambios destructivos) quien recibe el encargo —`bot:Director General` incluido— abre el Item y lanza el worker directamente (Vía Directa), sin handoffs a Subdirección (§2 de [FLUJO-Y-COMPUERTAS.md](FLUJO-Y-COMPUERTAS.md)).
+2. **Brief con decisiones ya resueltas y despacho del autor:** quien coordina redacta el encargo con [plantillas/brief.md](plantillas/brief.md) —decisiones materiales ya tomadas, preguntas agrupadas, alcance dentro/fuera y `done-means`— y lanza el worker autor (`claude` o `codex`) en worktree hijo aislado obligatorio con `orca orchestration worker-start --worktree new-child --item <n>`; el worker es dueño del PR hasta dejarlo listo. En `ALTO`, `MUY ALTO` e iniciativas largas, multi-repo o multi-fase se mantiene el handoff de Dirección a Subdirección, con acuse en ≤2 h hábiles y espera/recordatorio en Orca (§7 de [FLUJO-Y-COMPUERTAS.md](FLUJO-Y-COMPUERTAS.md)).
 3. **Ejecución y verificación determinista:** el worker ejecuta dentro de su worktree, corre checks deterministas (`python3 scripts/check_kaizen.py`, `python3 scripts/check_evidencia.py`, tests, linters, frontera de seguridad, formato `LF`), deja un commit limpio, documenta su cierre con [plantillas/acta-entrega.md](plantillas/acta-entrega.md) y emite `worker_done`.
-4. **Validación ciega independiente:** Subdirección despacha un validador distinto al autor (o a `Pull request review`) con únicamente el diff/`head` exacto y los criterios del brief. El juez emite [plantillas/veredicto.md](plantillas/veredicto.md) iniciando en línea 1 con:
+4. **Validación independiente:** en `BAJO`/`MEDIO` una revisión automática de otra familia de modelo asignada por quien lanzó el worker o disparada sobre el PR (nunca pedida ni elegida por el worker autor); en `ALTO`/`MUY ALTO` Subdirección despacha una validación ciega independiente (o `Pull request review`). En ambos casos el revisor recibe únicamente el diff/`head` exacto y los criterios del brief, y emite [plantillas/veredicto.md](plantillas/veredicto.md) iniciando en línea 1 con:
    `veredicto: GO|NO-GO · juez: <identidad/familia> · head: <sha40|sha256:64hex>`
 
-   En el carril `MEDIO` el tope es de **3 rondas** (protocolo completo en el §5 de [FLUJO-Y-COMPUERTAS.md](FLUJO-Y-COMPUERTAS.md)): la tercera sin `GO` deja el entregable en `NO-GO` por agotamiento y activa el arbitraje acotado; los hallazgos menores los corrige el responsable único de los archivos, sin rebote al autor y **manteniendo autor ≠ juez**.
-5. **Integración y cierre Kaizen:** con checks en verde, `GO` canónico vigente sobre el `head` exacto y autorización conforme a [MATRIZ-AUTONOMIA.md](MATRIZ-AUTONOMIA.md), el coordinador o especialista habilitado integra el commit exacto (`git merge --ff-only <sha40>` local o `gh pr merge --match-head-commit <sha40>` en PR remoto), cierra el Item, registra la micro-retrospectiva en [plantillas/kaizen-friccion.md](plantillas/kaizen-friccion.md) y destila aprendizajes duraderos en `MEMORY.md` si aplica.
+   En `BAJO`/`MEDIO` el tope es de **3 rondas** (protocolo completo en el §5 de [FLUJO-Y-COMPUERTAS.md](FLUJO-Y-COMPUERTAS.md)): la tercera sin `GO` deja el entregable en `NO-GO` por agotamiento y activa el arbitraje acotado; los hallazgos menores los corrige el responsable único de los archivos (el worker dueño del PR) y **manteniendo autor ≠ juez**.
+5. **Integración y cierre Kaizen:** con checks en verde, `GO` canónico vigente sobre el `head` exacto y autorización conforme a [MATRIZ-AUTONOMIA.md](MATRIZ-AUTONOMIA.md), el merge lo autoriza `bot:Director General` (en `BAJO`/`MEDIO`) y se integra el commit exacto (`git merge --ff-only <sha40>` local o `gh pr merge --match-head-commit <sha40>` en PR remoto), cierra el Item, registra la micro-retrospectiva en [plantillas/kaizen-friccion.md](plantillas/kaizen-friccion.md) y destila aprendizajes duraderos en `MEMORY.md` si aplica.

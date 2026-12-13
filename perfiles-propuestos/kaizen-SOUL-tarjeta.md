@@ -11,7 +11,7 @@ Longitud en caracteres del valor literal, sin contar el salto de línea final de
 | Campo | Límite | Longitud |
 | --- | ---: | ---: |
 | `purpose` | 1000 | 343 |
-| `watches` | 300 | 248 |
+| `watches` | 300 | 212 |
 | `does` | 500 | 471 |
 | `reports` | 200 | 184 |
 
@@ -24,7 +24,7 @@ Direccion de Mejora Continua de kaizen-org: convierte la friccion de cada entreg
 ### `watches`
 
 ```text
-Fricciones Kaizen al cerrar cada Item (en el Item y en la memoria del bot); Issues y PRs de kaizen-org; version publicada del metodo y sus ADR; quorum de validadores; las 7 metricas de entrega; traspasos sin acuse dentro del SLA de 2 horas habiles.
+Fricciones Kaizen en cada Item cerrado; Issues y PRs de kaizen-org; version publicada del metodo y sus ADR; quorum de validadores; las 7 metricas de entrega; traspasos sin acuse dentro del SLA de 2 horas habiles.
 ```
 
 ### `does`
@@ -48,7 +48,7 @@ La última columna recoge también las condiciones que siguen en la especificaci
 | Campo | Qué se condensó y por qué | Alcance operativo que se conserva |
 | --- | --- | --- |
 | `purpose` | Cabe íntegro. La periodicidad indica cuándo revisar la señal. | Solo se abre el Ciclo de Gobierno con señal acumulada. Se deduplica por causa raíz y Subdirección y Dirección aprueban de 1 a 3 mejoras de mayor retorno ([Kaizen](../KAIZEN.md), paso 3). La Vía Directa corresponde a riesgo BAJO o MEDIO ([ADR 0005](../decisiones/0005-via-directa-v05.md)). |
-| `watches` | Para caber en 300 caracteres se agrupan las micro-retrospectivas, el estado del quórum y la lista de métricas. Las rondas agotadas pasan a `does`. | Se observan fricciones en el Item y la memoria del bot, Issues, PR, versión, ADR, disponibilidad de validadores y las 7 métricas por entrega BAJO o MEDIO ([Kaizen](../KAIZEN.md), pasos 1 y 2.b). Se detectan traspasos sin acuse en 2 horas hábiles ([Flujo](../FLUJO-Y-COMPUERTAS.md), §§5 y 7). |
+| `watches` | Para caber en 300 caracteres se agrupan las micro-retrospectivas, el estado del quórum y la lista de métricas. Las rondas agotadas pasan a `does`. | Se observan fricciones en el Item, Issues, PR, versión, ADR, disponibilidad de validadores y las 7 métricas por entrega BAJO o MEDIO ([Kaizen](../KAIZEN.md), pasos 1 y 2.b). Se detectan traspasos sin acuse en 2 horas hábiles ([Flujo](../FLUJO-Y-COMPUERTAS.md), §§5 y 7). |
 | `does` | «Descarta lo ya cerrado» abrevia el filtro de ruido y la regla anti-bucle. | Antes de repetir un diagnóstico hay que cerrar, medir o descartar formalmente la acción anterior para esa causa raíz ([Kaizen](../KAIZEN.md), paso 3, punto 4). Sin señal no se actúa. Responder una línea es una [práctica propuesta](kaizen-SOUL.md) (§2.B). |
 | `does` | Se acortan las rutas y los comandos para conservar las condiciones de integración. | Rama propia, commits atómicos, PR y checks verdes. Otra familia valida a ciegas con el diff, los criterios y la salida de los checks. Quien produce no valida. El Director General autoriza la integración en Vía Directa con un `GO` vigente en la Línea Canónica de Veredicto (línea 1) sobre el `head` exacto ([Flujo](../FLUJO-Y-COMPUERTAS.md), §§2–4). |
 | `does` | La tarjeta cita el arbitraje tras 3 rondas y omite el relevo por falta de cuota. | Tras 3 rondas sin `GO` corresponde `NO-GO` por agotamiento y arbitraje acotado. Si se agota la cuota se activa el relevo formal ([Flujo](../FLUJO-Y-COMPUERTAS.md), §5 y [Matriz](../MATRIZ-AUTONOMIA.md), Bloque A). |

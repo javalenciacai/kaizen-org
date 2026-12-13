@@ -4,7 +4,7 @@ Registro de versiones del Manual Corporativo de `kaizen-org`. El detalle de cada
 
 ## Sin publicar
 
-- Por decision del Owner del 2026-12-13, la [Capa 4](MEMORIA-Y-CONTEXTO.md) reserva la memoria del bot para reglas, aprendizajes y punteros. El perfil propuesto de Kaizen y su tarjeta consultan las fricciones en los Items.
+- Por decisión del Owner del 2026-12-13, la [Capa 4](MEMORIA-Y-CONTEXTO.md) reserva la memoria del bot para reglas, aprendizajes y punteros. El perfil propuesto de Kaizen y su tarjeta consultan las fricciones en los Items.
 
 ## v0.5.0 · 2026-12-10 · Vía Directa ([ADR 0005](decisiones/0005-via-directa-v05.md))
 

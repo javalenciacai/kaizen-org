@@ -51,7 +51,7 @@ El sistema opera de forma homogénea en los entornos lógicos de referencia **`l
 | **Capa 1 · Manual Corporativo** | Repositorio `kaizen-org` y documentación de cada proyecto | Constitución, roles, matriz de autonomía, compuertas, plantillas y ADRs (`decisiones/`). |
 | **Capa 2 · Estado Vivo Operativo** | Items de Orca + Git / PRs | Responsable actual, estado (`in-progress`, `waiting`, `needs-you`, `done`), ramas, SHAs y resultados de CI. |
 | **Capa 3 · Contratos de Traspaso** | `Brief`, `Acta de entrega` y `Acta de relevo` | Alcance explícito, referencias verificables `ruta:línea@sha` y evidencias reproducibles sin arrastrar historiales de chat. |
-| **Capa 4 · Memoria Destilada** | `MEMORY.md` y `memory/<tema>.md` por bot persistente | Hechos duraderos, decisiones estables y procedimientos verificados; destilados antes de superar ~45% de contexto. |
+| **Capa 4 · Memoria Destilada** | `MEMORY.md` y `memory/<tema>.md` por bot persistente | Lecciones y reglas de trabajo, decisiones organizativas vigentes y punteros a las fuentes. Se destilan antes de superar ~45% de contexto. |
 
 ### 3. Flujo por nivel de riesgo y bucle Kaizen
 

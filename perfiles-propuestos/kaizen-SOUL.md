@@ -3,7 +3,7 @@
 - **Fecha:** 2026-12-12
 - **Estado:** `PROPUESTA` (no aprobada)
 - **Autor de la propuesta:** `bot:Subdirector 2`
-- **Versión base del método:** `kaizen-org` `v0.5.0`, commit `8335f98`
+- **Versión base del método:** `kaizen-org` `v0.5.0`, commit `e7384d62`
 - **Por qué existe:** el perfil con el que se ofreció el bot `Kaizen` el 2026-11-25 describe bien su propósito, pero su texto operativo quedó desactualizado tras [ADR 0004](../decisiones/0004-simplificacion-hibrida-v04.md) (`v0.4.0`) y [ADR 0005](../decisiones/0005-via-directa-v05.md) (`v0.5.0`, aceptada por el Owner el 2026-12-10).
 
 > **Aviso de gobernanza (Bloque C).** **Activar** este perfil, ya sea creando el bot `Kaizen` con este texto o editando el `SOUL.md` real de un bot ya creado, es una acción de **Bloque C** de [../MATRIZ-AUTONOMIA.md](../MATRIZ-AUTONOMIA.md) y requiere **autorización explícita del Owner**. Esta propuesta **no habilita por sí sola nada**: no crea bots, no toca ningún `SOUL.md` real y no modifica la automatización existente. Hasta que el Owner firme, sigue vigente la tarjeta ya ofrecida con el perfil del 2026-11-25.
@@ -81,7 +81,7 @@ Para no presentar como norma lo que el repo no manda, la propuesta separa dos bl
 3. La lista de métricas pasó de «etc.» a las 7 enumeradas.
 Antes de la decisión del Owner del 2026-12-13, el coordinador corrigió «en el Item y en el registro del repo (memory/)» por «en el Item y en la memoria del bot» en `watches`; **esa redacción intermedia quedó superada por la decisión del Owner del 2026-12-13** (la memoria del bot guarda solo el trabajo y los datos de proyecto van a su fuente, dejando el puntero) y el texto vigente es el de la sección 1, donde las fricciones se leen «en cada Item al cierre». La retirada de `memory/` de la lista de archivos de `does` (ese directorio no existe en el repo) fue una decisión mínima del autor del cambio (`bot:Subdirector 2` mediante su worker), revisada y aceptada por el coordinador.
 
-**Trazabilidad del verificador.** El comando `python3 scripts/check_kaizen.py` escanea todo el historial de git, no solo el diff: por eso la reescritura del commit squash `8335f98` (que retiro los trailers con el email personal del Owner) fue necesaria, y por eso el verificador today reporta **0 violaciones** sobre `origin/main` (antes reportaba 3 `boundary:personal_email` por esos mismos trailers). Este archivo no añade ninguna. Para comprobarlo, ejecutar el verificador en un worktree limpio de `origin/main` y en esta rama, y comparar las salidas. Arreglarlo (lista de permitidos o exclusión de trailers de squash en el verificador) es decisión del Owner / `bot:Director General` y queda fuera de esta propuesta.
+**Trazabilidad del verificador.** El comando `python3 scripts/check_kaizen.py` escanea todo el historial de git, no solo el diff: por eso hizo falta reescribir el commit squash que el Owner habia dejado con los trailers del email personal, y por eso el verificador hoy reporta **0 violaciones** en la frontera publica (antes reportaba 3 `boundary:personal_email` por esos mismos trailers). Este archivo no anade ninguna. Para comprobarlo, ejecutar el verificador sobre `origin/main`.
 
 ---
 

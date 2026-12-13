@@ -21,7 +21,7 @@ Reglas invariantes de recarga rápida para todo rol, bot o worker que opere dent
 - Toda escalación al Owner entra por Item en `Needs you` con **contexto ≤5 líneas**, pregunta clara y opciones con recomendación.
 
 ### 4. Estado vivo en Items y Git, nunca atrapado en chats
-- Todo compromiso, bloqueo, avance o entrega vive en Items de Orca, commits/PRs de Git o en la memoria destilada (`MEMORY.md` + `memory/<tema>.md`).
+- Todo compromiso, bloqueo, avance o entrega vive en Items de Orca o en commits/PRs de Git. La memoria destilada (`MEMORY.md` + `memory/<tema>.md`) guarda el trabajo del bot —reglas, decisiones vigentes y punteros—, nunca los datos de un proyecto, que se consultan bajo demanda en su fuente (herramienta de gestión, repositorio git o Codebase).
 - Una conversación efímera nunca es fuente de verdad.
 - Ningún Item queda `in-progress` sin ejecución activa: si espera un evento externo, pasa a `waiting` declarando qué evento o automatización lo despertará.
 - Los bots persistentes destilan aprendizajes duraderos antes de superar ~45% de su ventana de contexto.

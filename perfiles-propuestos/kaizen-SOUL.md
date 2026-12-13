@@ -81,7 +81,7 @@ Para no presentar como norma lo que el repo no manda, la propuesta separa dos bl
 3. La lista de métricas pasó de «etc.» a las 7 enumeradas.
 Antes de la decisión del Owner del 2026-12-13, el coordinador corrigió «en el Item y en el registro del repo (memory/)» por «en el Item y en la memoria del bot» en `watches`; **esa redacción intermedia quedó superada por la decisión del Owner del 2026-12-13** (la memoria del bot guarda solo el trabajo y los datos de proyecto van a su fuente, dejando el puntero) y el texto vigente es el de la sección 1, donde las fricciones se leen «en cada Item al cierre». La retirada de `memory/` de la lista de archivos de `does` (ese directorio no existe en el repo) fue una decisión mínima del autor del cambio (`bot:Subdirector 2` mediante su worker), revisada y aceptada por el coordinador.
 
-**Trazabilidad del verificador.** El comando `python3 scripts/check_kaizen.py` escanea todo el historial de git, no solo el diff: por eso hizo falta reescribir el commit squash que el Owner había dejado con los trailers del email personal, y por eso el verificador hoy reporta **0 violaciones** en la frontera pública (antes reportaba 3 `boundary:personal_email` por esos mismos trailers). Este archivo no añade ninguna. Para comprobarlo, ejecutar el verificador sobre `origin/main`.
+**Trazabilidad del verificador.** El comando `python3 scripts/check_kaizen.py` escanea todo el historial de git, no solo el diff: por eso hizo falta reescribir el commit squash que el Owner había dejado con los campos finales del mensaje de commit con su correo personal, y por eso el verificador hoy reporta **0 violaciones** en la frontera pública (antes reportaba 3 `boundary:personal_email` por esos mismos campos). Este archivo no añade ninguna. Para comprobarlo, ejecutar el verificador sobre `origin/main`.
 
 ---
 
@@ -108,7 +108,7 @@ El enganche posterior es `orca automations edit --bot Kaizen` sobre la automatiz
 ## 4. Trazabilidad
 
 - [../decisiones/0004-simplificacion-hibrida-v04.md](../decisiones/0004-simplificacion-hibrida-v04.md) (`v0.4.0`).
-- [../decisiones/0005-via-directa-v05.md](../decisiones/0005-via-directa-v05.md) (`v0.5.0`; ya en `main` en `8335f98`).
+- [../decisiones/0005-via-directa-v05.md](../decisiones/0005-via-directa-v05.md) (`v0.5.0`; ya en `main` en `e7384d62`).
 - [../KAIZEN.md](../KAIZEN.md) §3 (Paso 3, Ciclo de Gobierno por señal acumulada) y Paso 2.b (7 métricas).
 - [../FLUJO-Y-COMPUERTAS.md](../FLUJO-Y-COMPUERTAS.md) §5 (relevo y arbitraje acotado), §7 (SLA de traspaso) y §8 (worktree y harness).
 - [../MATRIZ-AUTONOMIA.md](../MATRIZ-AUTONOMIA.md) (fila de arbitraje acotado, Bloque A; Bloque C para activar perfiles).

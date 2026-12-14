@@ -460,6 +460,22 @@ function literalesConContexto(src: string): Literal[] {
 /** Literales de cadena (sin las expresiones regulares). */
 const literales = (src: string): string[] => literalesConContexto(src).filter((l) => !l.regex).map((l) => l.texto)
 
+/** Palabras de un literal de cadena. */
+const palabrasDe = (t: string): number => t.trim().split(/\s+/).filter((x) => x !== '').length
+
+/**
+ * Cada literal que aparece en el codigo (en CUALQUIER posicion: comparacion, parentesis, comentario de por medio, argumento de
+ * `includes`, fragmento de una concatenacion...) tiene que venir de la lista blanca de los datos. Unica excepcion: la prosa de
+ * cuatro o mas palabras que no es una orden y no esta en posicion de comparacion (mensajes y el prompt del ciclo).
+ * Devuelve el motivo del fallo, o `undefined` si el literal esta autorizado.
+ */
+function autorizacion(l: Literal, reglas: readonly Regla[], blanca: ReadonlySet<string>, blancaRegex: ReadonlySet<string>): string | undefined {
+  if (l.regex) return blancaRegex.has(l.texto) ? undefined : `la expresion regular ${JSON.stringify(l.texto)} no viene de la lista blanca de los datos`
+  if (blanca.has(l.texto)) return undefined
+  if (!enComparacion(l) && palabrasDe(l.texto) >= 4 && !pareceOrden(l.texto, reglas)) return undefined // prosa
+  return `el literal ${JSON.stringify(l.texto.length > 70 ? `${l.texto.slice(0, 70)}...` : l.texto)} no viene de la lista blanca de los datos`
+}
+
 /** Un literal esta en posicion de comparacion si se compara (`===`, `!==`, `==`), se busca (`includes`, `startsWith`, `has`...), es un `case` o es una regex. */
 function enComparacion(l: Literal): boolean {
   return (
@@ -508,9 +524,8 @@ function auditarCodigo(reglas: readonly Regla[], fuentes: readonly Fuente[]): st
   if (!fuentes.some((f) => f.nombre === 'guard.ts')) fallos.push('no se leyo guard.ts')
   for (const f of fuentes) {
     for (const l of literalesConContexto(f.texto)) {
-      if (enComparacion(l) && !(l.regex ? blancaRegex : blanca).has(l.texto)) {
-        fallos.push(`${f.nombre}: el literal ${l.regex ? 'regex ' : ''}${JSON.stringify(l.texto)} esta en posicion de comparacion y no viene de la lista blanca de los datos`)
-      }
+      const nota = autorizacion(l, reglas, blanca, blancaRegex)
+      if (nota !== undefined) fallos.push(`${f.nombre}: ${nota}`)
     }
     for (const lit of literales(f.texto)) {
       if (pareceOrden(lit, reglas) && !patrones.has(lit)) fallos.push(`${f.nombre}: el literal ${JSON.stringify(lit)} parece una orden y no esta en los datos`)
@@ -655,6 +670,7 @@ test('mutaciones de los datos, de los textos o del codigo hacen fallar la audito
     assert.equal(texto.split(de).length - 1, 1, `la mutacion necesita que "${de.slice(0, 50)}" aparezca una vez`)
     return texto.replace(de, a)
   }
+  const EVALUAR = 'export function evaluar(comando: string, extras: readonly string[] = []): Veredicto | undefined {\n'
   const mutaciones: [string, () => string[]][] = [
     // ---- el codigo (la invariante sobre el fuente: la reutilizacion de una fila para otra forma no se cuela)
     ["(a1) `git stash clear` reutilizando la fila de reset (la mutacion del juez)", () => A(REGLAS, README, conFuente('guard.ts', (t) => `${t}\n  if (p.join(' ') === 'git stash clear') return REGLAS[1]\n`))],
@@ -675,6 +691,11 @@ test('mutaciones de los datos, de los textos o del codigo hacen fallar la audito
     ['(a17) una regla propia con un `case`', () => A(REGLAS, README, conFuente('guard.ts', (t) => `${t}\nfunction q(c: string) { switch (c) { case 'touch': return 1 } }\n`))],
     ['(a18) una regla propia con una expresion regular', () => A(REGLAS, README, conFuente('guard.ts', (t) => `${t}\nconst q = (c: string) => /^touch archivo$/.test(c)\n`))],
     ['(a19) la misma regla propia en un subdirectorio', () => A(REGLAS, README, [...FUENTES, { nombre: 'ui/q.ts', texto: "export const q = (c: string) => c === 'touch archivo'\n" }])],
+    ["(a20) mutacion del juez: `comando.includes('touch')` como primera linea de `evaluar`", () => A(REGLAS, README, conFuente('guard.ts', (t) => unica(t, EVALUAR, `${EVALUAR}  if (comando.includes('touch')) return { id: 'extra', motivo: 'extra' }\n`)))],
+    ["(a21) mutacion del juez: la comparacion entre parentesis `comando === ('touch')`", () => A(REGLAS, README, conFuente('guard.ts', (t) => unica(t, EVALUAR, `${EVALUAR}  if (comando === ('touch')) return { id: 'extra', motivo: 'extra' }\n`)))],
+    ["(a22) mutacion del juez: la comparacion con un comentario de por medio", () => A(REGLAS, README, conFuente('guard.ts', (t) => unica(t, EVALUAR, `${EVALUAR}  if (comando === /* orden */ 'touch') return { id: 'extra', motivo: 'extra' }\n`)))],
+    ["(a23) una orden armada por concatenacion de fragmentos que no estan autorizados (`'tou' + 'ch archivo'`)", () => A(REGLAS, README, conFuente('guard.ts', (t) => `${t}\nconst orden = 'tou' + 'ch archivo'\nconst q = (c: string) => c === orden\n`))],
+    ["(a24) el ejemplo del README: `'git' + ' stash clear'`", () => A(REGLAS, README, conFuente('guard.ts', (t) => `${t}\nconst orden = 'git' + ' stash clear'\n`))],
     ['(a11) una fila usada desde otro fichero', () => A(REGLAS, README, conFuente('worker.ts', (t) => `${t}\nconst z = REGLAS\n`))],
     // ---- los datos y su ejecucion
     ['(b) un patron mutado: git clean exige `y` en lugar de `x`', () => A(sustituir('git-clean-fdx', { patron: { ...fila('git-clean-fdx').patron, requiere: [{ letras: 'f', largas: ['--force'] }, { letras: 'd' }, { letras: 'y' }] } }))],
@@ -699,6 +720,15 @@ test('mutaciones de los datos, de los textos o del codigo hacen fallar la audito
     ['(s3) el valor por defecto del ajuste con un patron de mas', () => A(REGLAS, README, FUENTES, { ...DEL_MANIFIESTO, ajuste: `${DEL_MANIFIESTO.ajuste}\ngit stash clear` })]
   ]
   for (const [nombre, mutar] of mutaciones) assert.ok(mutar().length > 0, `la auditoria no detecto: ${nombre}`)
+})
+
+// Lo que el escaner NO puede ver, declarado en el README y comprobado aqui para que el README no mienta.
+test('limites declarados: una regla por longitud o por numeros, o por fragmentos ya autorizados, no la detecta el escaner', () => {
+  const sin = (t: string): string[] => auditar(REGLAS, README, conFuente('guard.ts', (g) => `${g}\n${t}\n`), DEL_MANIFIESTO)
+  assert.deepEqual(sin('const porLongitud = (c: string) => c.length === 123456'), [], 'una regla por longitud pasa la auditoria')
+  assert.deepEqual(sin('const porNumero = (n: number) => n > 7 && n % 2 === 0'), [], 'una regla numerica pasa la auditoria')
+  assert.deepEqual(sin("const fragmentos = 'sudo' + ' ' + 'time'"), [], 'fragmentos que ya estan autorizados pasan la auditoria')
+  for (const frase of ['longitud', 'numéric', 'concatenación', 'ya estén autorizados']) assert.ok(README.includes(frase), `el README no declara el limite: ${frase}`)
 })
 
 test('un literal AUTORIZADO por la lista blanca de los datos no hace fallar la auditoria', () => {
@@ -780,6 +810,10 @@ const SONDAS_NO_DECLARADAS: string[] = [
   'Remove-Item x', 'Remove-Item x -Recurse:$false', 'Remove-Item x -Force', 'Get-ChildItem -Recurse', 'Remove-Item -Path x'
 ]
 
+test('el README cita el numero real de sondas de formas no declaradas', () => {
+  assert.ok(README.includes(`${SONDAS_NO_DECLARADAS.length} formas cercanas`), `el README no dice ${SONDAS_NO_DECLARADAS.length} formas cercanas`)
+})
+
 test('ninguna forma que la tabla no declara se deniega (sondas cercanas a cada fila)', async () => {
   const worker = await mountWorker(main, { hooks: HOOKS })
   assert.ok(SONDAS_NO_DECLARADAS.length >= 73, `solo ${SONDAS_NO_DECLARADAS.length} sondas`)
@@ -808,10 +842,28 @@ test('una consulta de una orden peligrosa pasa y su ejecucion se deniega, por la
     ['mkfs --version', 'continue'],
     ['rm --help', 'continue'],
     ['sudo command -v mkfs', 'continue'],
+    ['mkfs -h', 'continue'],
+    ['sudo -l mkfs', 'continue'],
+    ['sudo --list mkfs', 'continue'],
+    ['sudo -ll mkfs', 'continue'],
     ['if command -v mkfs; then echo si; fi', 'continue'],
     // ejecuciones: siguen denegadas
     ['mkfs.ext4 /dev/sda', 'deny'],
     ['mkfs /dev/sdb', 'deny'],
+    ['sudo mkfs /dev/sdb', 'deny'],
+    ['sudo -u deploy mkfs /dev/sdb', 'deny'],
+    ['sudo -l && mkfs /dev/sdb', 'deny'],
+    // el valor de una opcion no es una consulta: `-o` consume `--help` y la fuerza sigue viendose
+    ['git push -o --help origin main -f', 'deny'],
+    ['git push -o --version origin main -f', 'deny'],
+    ['git push --push-option --help --force', 'deny'],
+    ['git push -o -- origin main -f', 'deny'],
+    ['git push --force origin main', 'deny'],
+    ['git push -f', 'deny'],
+    ['git push --force-with-lease origin main', 'deny'],
+    ['git push --force-with-lease=refs/heads/main:abc origin main:main', 'deny'],
+    ['git push -o --help origin main', 'continue'],
+    ['git push -h', 'continue'],
     ['rm -rf /', 'deny'],
     ['bash -c "mkfs.ext4 /dev/sda"', 'deny'],
     ['command mkfs /dev/sdb', 'deny'],
@@ -827,6 +879,6 @@ test('una consulta de una orden peligrosa pasa y su ejecucion se deniega, por la
     assert.equal(terminal.kind, esperado, `terminal.send: ${comando}`)
     assert.equal(agente.kind, esperado, `agent.tool.before: ${comando}`)
   }
-  assert.deepEqual(CONSULTAS.opciones, ['--help', '--version'])
+  assert.deepEqual(CONSULTAS.opciones, ['--help', '--version', '-h'])
   await worker.deactivate()
 })

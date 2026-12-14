@@ -274,7 +274,10 @@ export const REGLAS: readonly Regla[] = [
         'git push origin main -f 2>&1',
         'git push -f>>log origin main',
         'git push -o foo -f origin main',
-        'git push --push-option -- origin main -f'
+        'git push --push-option -- origin main -f',
+        'git push -o --help origin main -f',
+        'git push -o --version origin main -f',
+        'git push --push-option --help --force'
       ],
       permitir: [
         'git push origin feature',
@@ -290,6 +293,8 @@ export const REGLAS: readonly Regla[] = [
         'git push --upload-pack=-f origin main',
         'git push --push-option=-f origin main',
         'git push --repo=-f origin main',
+        'git push -o --help origin main',
+        'git push -h',
         'git push --force=false origin main',
         'git push --force=true origin main',
         'git push --forced origin main',
@@ -314,7 +319,10 @@ export const REGLAS: readonly Regla[] = [
     ejemplosDenegar: ['mkfs.ext4 /dev/sda', 'mkfs /dev/sdb1'],
     ejemplosPermitir: ['grep -rn mkfs docs/', 'command -v mkfs', 'mkfs --help'],
     ejemplosFuera: [],
-    variantes: { denegar: ['command mkfs /dev/sdb'], permitir: ['command -V mkfs', 'command -v mkfs.ext4', 'which mkfs', 'type mkfs', 'mkfs --version'] },
+    variantes: {
+      denegar: ['command mkfs /dev/sdb', 'sudo mkfs /dev/sdb'],
+      permitir: ['command -V mkfs', 'command -v mkfs.ext4', 'which mkfs', 'type mkfs', 'mkfs --version', 'mkfs -h', 'sudo -l mkfs', 'sudo --list mkfs']
+    },
     nota: '`mkfs` y `mkfs.<tipo>` como orden; el nombre en un argumento no cuenta, y una consulta (`command -v mkfs`, `which mkfs`) o pedir ayuda (`mkfs --help`) no ejecuta nada y no se deniega.',
     motivo: motivoDe('mkfs', 'mkfs', PORQUE_GENERAL, 'no formatees dispositivos desde un agente: escala la tarea al Owner')
   },
@@ -368,33 +376,46 @@ export const REGLAS: readonly Regla[] = [
  * CONSULTAS: preguntar por una orden no es ejecutarla. El guardia las lee de aqui:
  *  - `envoltorios`: un envoltorio con alguna de esas letras como opcion es una consulta (`command -v mkfs`, `command -V mkfs.ext4`);
  *    el nombre que le sigue es un NOMBRE que se busca, no una orden, y el pelado no lo promueve a ejecutable;
- *  - `opciones`: un binario con una de ellas como argumento (antes de un `--`) solo imprime ayuda o version y no ejecuta nada
- *    (`mkfs --help`, `rm --version`).
+ *    `sudo -l mkfs` y `sudo --list mkfs` preguntan que puede ejecutar el usuario: tampoco elevan ni ejecutan nada;
+ *  - `opciones`: un binario con una de ellas como OPCION PROPIA (antes de un `--`, y nunca el valor de otra opcion) solo imprime ayuda
+ *    o version y no ejecuta nada (`mkfs --help`, `mkfs -h`, `rm --version`). No esta `-V`: en `mkfs` es `--verbose`.
  * `which`, `type` y `whereis` no son envoltorios: sus argumentos nunca estan en posicion de orden.
  */
-export const CONSULTAS: { envoltorios: readonly { orden: string; letras: string }[]; opciones: readonly string[] } = {
-  envoltorios: [{ orden: 'command', letras: 'vV' }],
-  opciones: ['--help', '--version']
+export const CONSULTAS: {
+  envoltorios: readonly { orden: string; letras: string; largas?: readonly string[] }[]
+  opciones: readonly string[]
+} = {
+  envoltorios: [
+    { orden: 'command', letras: 'vV' },
+    { orden: 'sudo', letras: 'l', largas: ['--list'] }
+  ],
+  opciones: ['--help', '--version', '-h']
 }
 
 /**
- * LISTA BLANCA de literales que el codigo puede comparar y que NO son nombres de ordenes de una regla: interpretes, nombres de
- * opcion, marcas de sintaxis del shell, nombres de evento y de herramienta, identificadores internos y expresiones regulares.
- * La prueba exige que todo literal en posicion de comparacion (`===`, `includes`, `startsWith`, `case`, una regex literal) este
- * aqui; una orden nueva escrita a mano en el codigo no esta y hace fallar la prueba. Ampliarla es una decision visible en un diff de datos.
+ * LISTA BLANCA de los literales que el codigo (fuera de este modulo y de las pruebas) puede contener y que NO son nombres de ordenes de
+ * una regla: interpretes, nombres de opcion, sintaxis del shell, nombres de hook y de llamada, identificadores internos, mensajes cortos
+ * y expresiones regulares. La prueba exige que CADA literal del codigo, en cualquier posicion (comparacion, parentesis, argumento de
+ * `includes`, fragmento de una concatenacion...), este aqui; la unica excepcion es la prosa de cuatro o mas palabras que no es una orden
+ * y no se compara (mensajes y el prompt del ciclo). Una orden nueva escrita a mano no esta y hace fallar la prueba. Ampliar la lista
+ * es una decision visible en un diff de datos.
  */
 export const LITERALES_NO_ORDEN: readonly { categoria: string; valores: readonly string[] }[] = [
   {
-    categoria: "envoltorio: nombre de orden que el guardia pela o interpreta",
-    valores: ["eval", "timeout"]
+    categoria: "envoltorio o palabra de control del shell que el guardia pela o interpreta",
+    valores: ["sudo", "doas", "nohup", "time", "exec", "command", "builtin", "xargs", "env", "nice", "ionice", "stdbuf", "timeout", "setsid", "then", "do", "else", "elif", "if", "while", "until", "!", "{", "}", "eval"]
   },
   {
-    categoria: "opcion de interprete o de orden",
-    valores: ["-file", "-f", "c", "--", "-"]
+    categoria: "interprete de ordenes",
+    valores: ["sh", "bash", "zsh", "dash", "ksh", "ash", "fish", "pwsh", "powershell", "pwsh.exe", "powershell.exe"]
+  },
+  {
+    categoria: "opcion de un interprete o de un envoltorio",
+    valores: ["--rcfile", "--init-file", "-u", "-g", "-h", "-p", "-C", "-T", "-r", "-t", "-U", "-S", "-n", "-c", "-s", "-k", "-I", "-P", "-L", "-d", "-E", "-a", "-", "--", "-f", "-file", "-executionpolicy", "-ep", "-windowstyle", "-w", "-workingdirectory", "-wd", "-inputformat", "-outputformat", "-configurationname", "-version", "-psconsolefile", "c"]
   },
   {
     categoria: "sintaxis del shell (separadores, comillas, redireccion, sustitucion)",
-    valores: ["", "#", "\\", "'", "\"", "(", ")", "$", "`", "<", ">", "&", "|", " ", "=", "n", "t"]
+    valores: ["", "#", "\\", "'", "\"", "(", ")", "$", "`", "<", ">", "&", "|", " ", "=", "n", "t", ";", ";&|()nr`", ":", "$1", "${}...", "local:${}"]
   },
   {
     categoria: "valor de PowerShell",
@@ -407,6 +428,26 @@ export const LITERALES_NO_ORDEN: readonly { categoria: string; valores: readonly
   {
     categoria: "tipo (`typeof`)",
     valores: ["string", "object"]
+  },
+  {
+    categoria: "campo de la entrada de una herramienta del agente",
+    valores: ["cmd", "script", "commands"]
+  },
+  {
+    categoria: "modulo importado",
+    valores: ["./reglas", "./guard", "./ciclo", "orca/worker"]
+  },
+  {
+    categoria: "hook, comando, ajuste y llamada del anfitrion",
+    valores: ["terminal.send", "agent.tool.before", "kaizen.activarCiclo", "kaizen.estadoCiclo", "patronesProhibidos", "proyecto", "automation.list", "automation.update", "automation.create", "project.list", "notifications.show"]
+  },
+  {
+    categoria: "identificador del ciclo semanal",
+    valores: ["kaizen-org", "antigravity", "America/Bogota", "es-CO", "kaizen-method:ciclo-semanal:v1"]
+  },
+  {
+    categoria: "mensaje corto",
+    valores: ["nunca", "activa", "desactivada", "sin motivo", "No hay automatizaciones.", "Kaizen: ciclo semanal", " (${})"]
   },
   {
     categoria: "expresion",

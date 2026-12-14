@@ -211,6 +211,12 @@ const FLAG_CON_VALOR: Record<string, Set<string>> = {
 
 const base = (p: string): string => p.replace(/^.*[\\/]/, '')
 
+/** Una opcion del envoltorio es de consulta si lleva alguna de sus letras (`-v`, `-lU`...) o es una de sus largas (`--list`). */
+function esOpcionDeConsulta(e: { letras: string; largas?: readonly string[] }, opcion: string): boolean {
+  if (e.largas?.includes(opcion)) return true
+  return /^-[A-Za-z]+$/.test(opcion) && [...e.letras].some((l) => opcion.includes(l))
+}
+
 /** Quita envoltorios y asignaciones `VAR=valor`; devuelve las palabras desde la orden real. */
 function pelar(palabras: string[]): string[] {
   let i = 0
@@ -227,7 +233,8 @@ function pelar(palabras: string[]): string[] {
     const consulta = CONSULTAS.envoltorios.find((e) => e.orden === nombre)
     while (i < palabras.length && palabras[i]!.startsWith('-') && palabras[i] !== '--') {
       // `command -v mkfs`: una consulta; lo que sigue es un nombre que se busca y no se promueve a orden.
-      if (consulta !== undefined && /^-[A-Za-z]+$/.test(palabras[i]!) && [...consulta.letras].some((l) => palabras[i]!.includes(l))) return []
+      // Igual `sudo -l mkfs` / `sudo --list mkfs`: preguntar que se puede ejecutar no ejecuta nada.
+      if (consulta !== undefined && esOpcionDeConsulta(consulta, palabras[i]!)) return []
       i += conValor?.has(palabras[i]!) ? 2 : 1
     }
     if (palabras[i] === '--') i++
@@ -237,14 +244,16 @@ function pelar(palabras: string[]): string[] {
   return palabras.slice(i)
 }
 
-type Opciones = { letras: string; largas: string[]; dobleGuion: boolean }
+type Opciones = { letras: string; largas: string[]; dobleGuion: boolean; consulta: boolean }
 
 /**
  * Lee las opciones de una orden distinguiendo banderas de valores. El valor de una opcion
  * (`-ofoo`, `-o foo`, `--push-option foo`) se consume ANTES de decidir si `--` cierra la lista:
  * en `-o -- origin main -f` el valor de `-o` es `--` y el `-f` sigue siendo una bandera.
  * Tras un `--` que cierra las opciones todo son rutas y no se analiza mas.
- * Devuelve las letras de banderas sueltas, los nombres de las largas (sin `=valor` cuando la fila declara que la opcion lo admite) y si hubo `--`.
+ * Devuelve las letras de banderas sueltas, los nombres de las largas (sin `=valor` cuando la fila declara que la opcion lo admite), si hubo `--`
+ * y si es una CONSULTA (`--help`, `-h`...): eso se decide SOLO sobre las opciones propias de la orden, nunca sobre el valor de una opcion
+ * (en `git push -o --help origin main -f` el `--help` es el valor de `-o`: ni convierte la orden en consulta ni oculta el `-f`).
  */
 function leerOpciones(
   args: string[],
@@ -253,10 +262,12 @@ function leerOpciones(
   largaConIgual: ReadonlySet<string>
 ): Opciones {
   let letras = ''
+  let consulta = false
   const largas: string[] = []
   for (let i = 0; i < args.length; i++) {
     const a = args[i]!
-    if (a === '--') return { letras, largas, dobleGuion: true }
+    if (a === '--') return { letras, largas, dobleGuion: true, consulta }
+    if (CONSULTAS.opciones.includes(a)) consulta = true
     if (a.startsWith('--')) {
       // `--x=valor` es la opcion `--x` solo si la fila declara que `--x` admite valor; si no, es OTRA opcion
       // (`--force=false` no es `--force`) y se guarda entera, sin coincidir con ninguna condicion de la fila.
@@ -280,7 +291,7 @@ function leerOpciones(
       }
     }
   }
-  return { letras, largas, dobleGuion: false }
+  return { letras, largas, dobleGuion: false, consulta }
 }
 
 function cumple(c: Condicion, opc: Opciones, args: readonly string[]): boolean {
@@ -308,9 +319,6 @@ function aplica(regla: Regla, nombre: string, args: string[]): boolean {
   const p = regla.patron
   const coincide = nombre === p.orden || (p.sufijoConPunto === true && nombre.startsWith(`${p.orden}.`))
   if (!coincide) return false
-  // `mkfs --help`: pedir ayuda o version no ejecuta nada (las opciones de consulta salen de los datos).
-  const cierre = args.indexOf('--')
-  if ((cierre === -1 ? args : args.slice(0, cierre)).some((a) => CONSULTAS.opciones.includes(a))) return false
   let resto = args
   if (p.subcomando !== undefined) {
     let i = 0
@@ -320,6 +328,8 @@ function aplica(regla: Regla, nombre: string, args: string[]): boolean {
     resto = args.slice(i + 1)
   }
   const opc = leerOpciones(resto, new Set(p.cortaConValor ?? ''), new Set(p.largaConValor ?? []), new Set(p.largaConIgual ?? []))
+  // `mkfs --help`, `mkfs -h`: pedir ayuda o version no ejecuta nada (las opciones de consulta salen de los datos).
+  if (opc.consulta) return false
   if (p.salvo?.some((c) => cumple(c, opc, resto))) return false
   return p.requiere.every((c) => cumple(c, opc, resto))
 }

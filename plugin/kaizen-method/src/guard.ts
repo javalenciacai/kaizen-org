@@ -7,7 +7,7 @@
 // Cada deniego devuelve la fila que lo produjo (`id` y `motivo` salen de ella). No hay ningun
 // `switch` por orden ni por subcomando: una forma que la tabla no describe no puede denegarse.
 
-import { MAX_MOTIVO, PATRONES_DEL_METODO, REGLAS, type Condicion, type Regla } from './reglas'
+import { CONSULTAS, MAX_MOTIVO, PATRONES_DEL_METODO, REGLAS, type Condicion, type Regla } from './reglas'
 
 export { MAX_MOTIVO, PATRONES_DEL_METODO }
 
@@ -224,7 +224,10 @@ function pelar(palabras: string[]): string[] {
     if (!ENVOLTORIOS.has(nombre)) break
     i++
     const conValor = FLAG_CON_VALOR[nombre]
+    const consulta = CONSULTAS.envoltorios.find((e) => e.orden === nombre)
     while (i < palabras.length && palabras[i]!.startsWith('-') && palabras[i] !== '--') {
+      // `command -v mkfs`: una consulta; lo que sigue es un nombre que se busca y no se promueve a orden.
+      if (consulta !== undefined && /^-[A-Za-z]+$/.test(palabras[i]!) && [...consulta.letras].some((l) => palabras[i]!.includes(l))) return []
       i += conValor?.has(palabras[i]!) ? 2 : 1
     }
     if (palabras[i] === '--') i++
@@ -305,6 +308,9 @@ function aplica(regla: Regla, nombre: string, args: string[]): boolean {
   const p = regla.patron
   const coincide = nombre === p.orden || (p.sufijoConPunto === true && nombre.startsWith(`${p.orden}.`))
   if (!coincide) return false
+  // `mkfs --help`: pedir ayuda o version no ejecuta nada (las opciones de consulta salen de los datos).
+  const cierre = args.indexOf('--')
+  if ((cierre === -1 ? args : args.slice(0, cierre)).some((a) => CONSULTAS.opciones.includes(a))) return false
   let resto = args
   if (p.subcomando !== undefined) {
     let i = 0

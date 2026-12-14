@@ -2,7 +2,9 @@ import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { readdirSync, readFileSync } from 'node:fs'
 import { conReglas, reglaQueDeniega } from './guard'
 import {
+  CONSULTAS,
   FILA_DEL_EJEMPLO,
+  LITERALES_NO_ORDEN,
   FUERA_GENERAL,
   MAX_MOTIVO,
   PATRONES_DEL_METODO,
@@ -362,15 +364,22 @@ function corpus(reglas: readonly Regla[]): [string, string | undefined][] {
 
 type Fuente = { nombre: string; texto: string }
 
+type Literal = { texto: string; regex: boolean; antes: string; despues: string }
+
 /**
- * Literales de cadena de un fuente TypeScript: comillas simples, dobles y plantillas (con sus `${...}` anidados).
- * Se salta los comentarios y las expresiones regulares (que pueden llevar comillas dentro).
+ * Literales de un fuente TypeScript con su contexto: cadenas (comillas simples, dobles y plantillas con sus `${...}` anidados)
+ * y expresiones regulares (`regex: true`, con su cuerpo). Se salta los comentarios. `antes` y `despues` son el texto
+ * inmediato que rodea al literal, para decidir si esta en posicion de comparacion.
  */
-function literales(src: string): string[] {
-  const salida: string[] = []
+function literalesConContexto(src: string): Literal[] {
+  const salida: Literal[] = []
   let i = 0
   const ANTES_DE_REGEX = new Set(['', '(', ',', '=', ':', '[', '!', '&', '|', '?', '{', ';', '+', '-', '*', '%', '<', '>', '~', '^'])
+  const poner = (texto: string, regex: boolean, ini: number, fin: number): void => {
+    salida.push({ texto, regex, antes: src.slice(Math.max(0, ini - 16), ini), despues: src.slice(fin, fin + 12) })
+  }
   const leerPlantilla = (): void => {
+    const ini = i
     i++ // la comilla invertida de apertura
     let texto = ''
     while (i < src.length && src[i] !== '`') {
@@ -384,7 +393,7 @@ function literales(src: string): string[] {
       } else texto += src[i++]
     }
     i++
-    salida.push(texto)
+    poner(texto, false, ini, i)
   }
   const escanear = (enInterpolacion: boolean): void => {
     let previo = '' // ultimo caracter que no es espacio
@@ -397,6 +406,7 @@ function literales(src: string): string[] {
         const fin = src.indexOf('*/', i + 2)
         i = fin === -1 ? src.length : fin + 2
       } else if (c === "'" || c === '"') {
+        const ini = i
         let texto = ''
         i++
         while (i < src.length && src[i] !== c) {
@@ -406,13 +416,14 @@ function literales(src: string): string[] {
           } else texto += src[i++]
         }
         i++
-        salida.push(texto)
+        poner(texto, false, ini, i)
         previo = c
       } else if (c === '`') {
         leerPlantilla()
         previo = '`'
       } else if (c === '/' && (ANTES_DE_REGEX.has(previo) || /(?:^|[^\w$])(?:return|typeof|case|of|in)\s*$/.test(src.slice(Math.max(0, i - 12), i)))) {
         // Expresion regular: hasta la `/` que la cierra (fuera de una clase `[...]`), mas sus banderas.
+        const ini = i
         let clase = false
         i++
         while (i < src.length && (clase || src[i] !== '/')) {
@@ -421,8 +432,10 @@ function literales(src: string): string[] {
           else if (src[i] === ']') clase = false
           i++
         }
+        const cuerpo = src.slice(ini + 1, i)
         i++
         while (i < src.length && /[a-z]/.test(src[i]!)) i++
+        poner(cuerpo, true, ini, i)
         previo = 'x'
       } else {
         if (enInterpolacion) {
@@ -442,6 +455,20 @@ function literales(src: string): string[] {
   }
   escanear(false)
   return salida
+}
+
+/** Literales de cadena (sin las expresiones regulares). */
+const literales = (src: string): string[] => literalesConContexto(src).filter((l) => !l.regex).map((l) => l.texto)
+
+/** Un literal esta en posicion de comparacion si se compara (`===`, `!==`, `==`), se busca (`includes`, `startsWith`, `has`...), es un `case` o es una regex. */
+function enComparacion(l: Literal): boolean {
+  return (
+    l.regex ||
+    /(?:[!=]==?)\s*$/.test(l.antes) ||
+    /^\s*[!=]==?/.test(l.despues) ||
+    /\.(?:includes|startsWith|endsWith|indexOf|lastIndexOf|has)\(\s*$/.test(l.antes) ||
+    /\bcase\s+$/.test(l.antes)
+  )
 }
 
 // Ordenes de uso corriente que un literal con espacios puede nombrar; se suman las ordenes de la tabla.
@@ -471,6 +498,8 @@ function pareceOrden(literal: string, reglas: readonly Regla[]): boolean {
 function auditarCodigo(reglas: readonly Regla[], fuentes: readonly Fuente[]): string[] {
   const fallos: string[] = []
   const patrones = new Set(reglas.flatMap((r) => r.patrones))
+  const blanca = new Set(LITERALES_NO_ORDEN.filter((c) => c.categoria !== 'expresion').flatMap((c) => c.valores))
+  const blancaRegex = new Set(LITERALES_NO_ORDEN.filter((c) => c.categoria === 'expresion').flatMap((c) => c.valores))
   const palabrasDeLaTabla = new Set<string>()
   for (const r of reglas) {
     for (const x of [r.patron.orden, r.patron.subcomando]) if (x !== undefined) palabrasDeLaTabla.add(x)
@@ -478,6 +507,11 @@ function auditarCodigo(reglas: readonly Regla[], fuentes: readonly Fuente[]): st
   }
   if (!fuentes.some((f) => f.nombre === 'guard.ts')) fallos.push('no se leyo guard.ts')
   for (const f of fuentes) {
+    for (const l of literalesConContexto(f.texto)) {
+      if (enComparacion(l) && !(l.regex ? blancaRegex : blanca).has(l.texto)) {
+        fallos.push(`${f.nombre}: el literal ${l.regex ? 'regex ' : ''}${JSON.stringify(l.texto)} esta en posicion de comparacion y no viene de la lista blanca de los datos`)
+      }
+    }
     for (const lit of literales(f.texto)) {
       if (pareceOrden(lit, reglas) && !patrones.has(lit)) fallos.push(`${f.nombre}: el literal ${JSON.stringify(lit)} parece una orden y no esta en los datos`)
       if (palabrasDeLaTabla.has(lit)) fallos.push(`${f.nombre}: "${lit}" (orden, subcomando u opcion de la tabla) escrito a mano`)
@@ -635,6 +669,12 @@ test('mutaciones de los datos, de los textos o del codigo hacen fallar la audito
     ['(a10) un subcomando de la tabla escrito a mano', () => A(REGLAS, README, conFuente('guard.ts', (t) => `${t}\nconst s = 'reset'\n`))],
     ['(a12) un literal de orden escondido en un subdirectorio', () => A(REGLAS, README, [...FUENTES, { nombre: 'ui/panel.ts', texto: "export const x = 'git stash clear'\n" }])],
     ['(a13) una regla reutilizada escondida en un subdirectorio', () => A(REGLAS, README, [...FUENTES, { nombre: 'ui/oculta/regla.ts', texto: "import { REGLAS } from '../../reglas'\nexport const r = REGLAS[1]\n" }])],
+    ['(a14) la mutacion del juez: una regla propia como primera linea de `evaluar` (`touch` no es una orden de la tabla)', () => A(REGLAS, README, conFuente('guard.ts', (t) => unica(t, 'export function evaluar(comando: string, extras: readonly string[] = []): Veredicto | undefined {\n', 'export function evaluar(comando: string, extras: readonly string[] = []): Veredicto | undefined {\n' + "  if (comando === 'touch archivo') return { id: 'extra', motivo: 'extra' }\n")))],
+    ['(a15) una regla propia con `includes` sobre una orden que ninguna fila conoce', () => A(REGLAS, README, conFuente('guard.ts', (t) => `${t}\nconst q = (c: string) => c.includes('chmod 777')\n`))],
+    ['(a16) una regla propia con `startsWith`', () => A(REGLAS, README, conFuente('guard.ts', (t) => `${t}\nconst q = (c: string) => c.startsWith('touch')\n`))],
+    ['(a17) una regla propia con un `case`', () => A(REGLAS, README, conFuente('guard.ts', (t) => `${t}\nfunction q(c: string) { switch (c) { case 'touch': return 1 } }\n`))],
+    ['(a18) una regla propia con una expresion regular', () => A(REGLAS, README, conFuente('guard.ts', (t) => `${t}\nconst q = (c: string) => /^touch archivo$/.test(c)\n`))],
+    ['(a19) la misma regla propia en un subdirectorio', () => A(REGLAS, README, [...FUENTES, { nombre: 'ui/q.ts', texto: "export const q = (c: string) => c === 'touch archivo'\n" }])],
     ['(a11) una fila usada desde otro fichero', () => A(REGLAS, README, conFuente('worker.ts', (t) => `${t}\nconst z = REGLAS\n`))],
     // ---- los datos y su ejecucion
     ['(b) un patron mutado: git clean exige `y` en lugar de `x`', () => A(sustituir('git-clean-fdx', { patron: { ...fila('git-clean-fdx').patron, requiere: [{ letras: 'f', largas: ['--force'] }, { letras: 'd' }, { letras: 'y' }] } }))],
@@ -659,6 +699,14 @@ test('mutaciones de los datos, de los textos o del codigo hacen fallar la audito
     ['(s3) el valor por defecto del ajuste con un patron de mas', () => A(REGLAS, README, FUENTES, { ...DEL_MANIFIESTO, ajuste: `${DEL_MANIFIESTO.ajuste}\ngit stash clear` })]
   ]
   for (const [nombre, mutar] of mutaciones) assert.ok(mutar().length > 0, `la auditoria no detecto: ${nombre}`)
+})
+
+test('un literal AUTORIZADO por la lista blanca de los datos no hace fallar la auditoria', () => {
+  // `eval` es un nombre de la lista blanca (el guardia ya lo compara): compararlo otra vez, o una opcion autorizada, es legitimo.
+  const fuentes = conFuente('guard.ts', (t) => `${t}\nconst q = (n: string) => n === 'eval' || n.startsWith('-f') || /^\\d+$/.test(n)\n`)
+  assert.deepEqual(auditar(REGLAS, README, fuentes, DEL_MANIFIESTO), [])
+  // ...y la lista blanca esta en los datos, no en la prueba.
+  assert.ok(LITERALES_NO_ORDEN.some((c) => c.valores.includes('eval')))
 })
 
 test('todos los motivos caben en lo que Orca acepta y las filas no se repiten', () => {
@@ -741,5 +789,44 @@ test('ninguna forma que la tabla no declara se deniega (sondas cercanas a cada f
     assert.equal(terminal.kind, 'continue', `terminal.send: debe pasar ${JSON.stringify(comando)}`)
     assert.equal(agente.kind, 'continue', `agent.tool.before: debe pasar ${JSON.stringify(comando)}`)
   }
+  await worker.deactivate()
+})
+
+// ---------------------------------------------------------------- una consulta no es una ejecucion
+
+test('una consulta de una orden peligrosa pasa y su ejecucion se deniega, por las dos rutas', async () => {
+  const worker = await mountWorker(main, { hooks: HOOKS })
+  const casos: [string, 'deny' | 'continue'][] = [
+    // consultas (el nombre es lo que se busca, o se pide ayuda o version): no ejecutan nada
+    ['command -v mkfs', 'continue'],
+    ['command -V mkfs', 'continue'],
+    ['command -v mkfs.ext4', 'continue'],
+    ['which mkfs', 'continue'],
+    ['type mkfs', 'continue'],
+    ['whereis mkfs', 'continue'],
+    ['mkfs --help', 'continue'],
+    ['mkfs --version', 'continue'],
+    ['rm --help', 'continue'],
+    ['sudo command -v mkfs', 'continue'],
+    ['if command -v mkfs; then echo si; fi', 'continue'],
+    // ejecuciones: siguen denegadas
+    ['mkfs.ext4 /dev/sda', 'deny'],
+    ['mkfs /dev/sdb', 'deny'],
+    ['rm -rf /', 'deny'],
+    ['bash -c "mkfs.ext4 /dev/sda"', 'deny'],
+    ['command mkfs /dev/sdb', 'deny'],
+    ['command -p mkfs /dev/sdb', 'deny'],
+    ['command -v mkfs && mkfs /dev/sdb', 'deny'],
+    ['mkfs -- --help', 'deny'],
+    // la distincion: la misma cadena con el envoltorio de consulta pasa y sin el se deniega
+    ['command -v mkfs.ext4 /dev/sda', 'continue'],
+    ['mkfs.ext4 /dev/sda', 'deny']
+  ]
+  for (const [comando, esperado] of casos) {
+    const { terminal, agente } = await porLasDosRutas(worker, comando)
+    assert.equal(terminal.kind, esperado, `terminal.send: ${comando}`)
+    assert.equal(agente.kind, esperado, `agent.tool.before: ${comando}`)
+  }
+  assert.deepEqual(CONSULTAS.opciones, ['--help', '--version'])
   await worker.deactivate()
 })

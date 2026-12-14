@@ -110,6 +110,8 @@ Cada entrega cerrada alimenta el bucle **Kaizen por excepción**: micro-retrospe
 - [perfiles-propuestos/subdirector-2-SOUL.md](perfiles-propuestos/subdirector-2-SOUL.md) — Perfil `SOUL.md` propuesto para `bot:Subdirector 2`.
 - [perfiles-propuestos/kaizen-SOUL.md](perfiles-propuestos/kaizen-SOUL.md) — Especificación completa propuesta del perfil `SOUL.md` para `bot:Kaizen` (Dirección de Mejora Continua).
 - [perfiles-propuestos/kaizen-SOUL-tarjeta.md](perfiles-propuestos/kaizen-SOUL-tarjeta.md) — Texto condensado para la tarjeta de alta del bot `Kaizen` respetando límites por campo.
+- [plugin/kaizen-method/README.md](plugin/kaizen-method/README.md) — Plugin de Orca v0.1: hooks que deniegan los comandos destructivos que el método prohíbe y comandos de paleta del Ciclo de Gobierno.
+- [export-bot/kaizen/LEEME.md](export-bot/kaizen/LEEME.md) — Paquete de exportación del bot `Kaizen` (alma, memoria base y ficha, sin datos de proyecto) y procedimiento para instalarlo en otro Orca.
 
 #### Perfiles vigentes de especialistas (ratificados bajo Bloque C el `2026-11-25`)
 

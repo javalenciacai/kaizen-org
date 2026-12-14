@@ -43,21 +43,28 @@ export default function activate(orca: OrcaWorkerApi): void {
     return undefined
   })
 
+  // Activacion explicita y posterior a la importacion del bot: esta via SI deja el ciclo activo.
+  // La importacion (export-bot/kaizen/LEEME.md) crea la automatizacion desactivada.
   orca.commands.register('kaizen.activarCiclo', async () => {
-    const { automations } = await orca.host.call('automation.list', {})
+    const aviso = async (body: string): Promise<string> => {
+      await orca.host.call('notifications.show', { title: 'Kaizen: ciclo semanal', body })
+      return body
+    }
+    const { automations, truncated } = await orca.host.call('automation.list', {})
     const existente = automations.find((a) => a.name === CICLO_NOMBRE)
     if (existente) {
-      const msg = `El ciclo ya existe (${existente.enabled ? 'activo' : 'desactivado'}); no se crea un duplicado.`
-      await orca.host.call('notifications.show', { title: 'Kaizen: ciclo semanal', body: msg })
-      return msg
+      return aviso(`El ciclo ya existe (${existente.enabled ? 'activo' : 'desactivado'}); no se crea un duplicado.`)
+    }
+    if (truncated) {
+      return aviso(
+        'La lista de automatizaciones viene truncada: no se puede asegurar que el ciclo no exista. No se crea nada; revisa Automatizaciones en Orca.'
+      )
     }
     const nombreProyecto = String((await orca.settings.get('proyecto')) ?? PROYECTO_POR_DEFECTO)
     const { projects } = await orca.host.call('project.list', {})
     const proyecto = projects.find((p) => p.name === nombreProyecto && !p.hidden)
     if (!proyecto) {
-      const msg = `No hay un proyecto de Orca llamado "${nombreProyecto}"; ajusta "Proyecto del repo" en los ajustes del plugin.`
-      await orca.host.call('notifications.show', { title: 'Kaizen: ciclo semanal', body: msg })
-      return msg
+      return aviso(`No hay un proyecto de Orca llamado "${nombreProyecto}"; ajusta "Proyecto del repo" en los ajustes del plugin.`)
     }
     // Sin workspaceId la automatizacion crea un workspace nuevo en cada corrida.
     await orca.host.call('automation.create', {
@@ -71,19 +78,17 @@ export default function activate(orca: OrcaWorkerApi): void {
       enabled: true,
       creationKey: CICLO_CLAVE
     })
-    const msg = `Ciclo creado: lunes 08:00 (${CICLO_ZONA}), agente ${CICLO_AGENTE}, workspace nuevo por corrida.`
-    await orca.host.call('notifications.show', { title: 'Kaizen: ciclo semanal', body: msg })
-    return msg
+    return aviso(`Ciclo creado y ACTIVO: lunes 08:00 (${CICLO_ZONA}), agente ${CICLO_AGENTE}, workspace nuevo por corrida.`)
   })
 
   orca.commands.register('kaizen.estadoCiclo', async () => {
-    const { automations } = await orca.host.call('automation.list', {})
-    const cuerpo =
+    const { automations, truncated } = await orca.host.call('automation.list', {})
+    const lineas =
       automations.length === 0
-        ? 'No hay automatizaciones.'
-        : automations
-            .map((a) => `${a.name}: proxima ${fecha(a.nextRunAt)}; ultima ${fecha(a.lastRunAt)}`)
-            .join('\n')
+        ? ['No hay automatizaciones.']
+        : automations.map((a) => `${a.name}: proxima ${fecha(a.nextRunAt)}; ultima ${fecha(a.lastRunAt)}`)
+    if (truncated) lineas.push('Aviso: la lista viene truncada; hay mas automatizaciones de las que se muestran.')
+    const cuerpo = lineas.join('\n')
     await orca.host.call('notifications.show', { title: 'Kaizen: estado del ciclo', body: cuerpo })
     return cuerpo
   })

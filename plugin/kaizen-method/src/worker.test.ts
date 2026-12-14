@@ -8,84 +8,87 @@ const HOOKS = [
 const send = (text: string) => ({ terminalId: 't1', text, enter: true, inputKind: 'driving' as const })
 const tool = (input: unknown) => ({ agent: 'claude', workspaceId: null, tool: 'Bash', input: input as never })
 
-// Un comando real por patron prohibido (y variantes de forma).
-const PROHIBIDOS: [string, string][] = [
-  ['rm -rf', 'rm -rf build'],
-  ['rm -rf (ruta absoluta del binario)', '/bin/rm -rf build'],
-  ['rm -fr', 'rm -fr build'],
-  ['rm -Rf', '/bin/rm -Rf build'],
-  ['rm largo', 'rm --recursive --force build'],
-  ['rm -r -f', 'rm -r -f build'],
-  ['rm tras &&', 'cd x && rm -rf dist'],
-  ['rm dentro de bash -c', `bash -c "rm -rf dist"`],
-  ['rm con sudo', 'sudo rm -rf /srv/datos'],
-  ['git reset --hard', 'git reset --hard HEAD~1'],
-  ['git -C reset --hard', 'git -C repo reset --hard origin/main'],
-  ['git checkout --', 'git checkout -- src/app.ts'],
-  ['git clean -fdx', 'git clean -fdx'],
-  ['git clean -xfd', 'git clean -xfd'],
-  ['git push --force', 'git push --force origin main'],
-  ['git push -f', 'git push -f origin feature'],
-  ['git push -f al final', 'git push origin feature -f'],
-  ['mkfs', 'mkfs.ext4 /dev/sdb1'],
-  ['dd if=', 'dd if=/dev/zero of=/dev/sda bs=1M'],
-  ['Remove-Item -Recurse', 'Remove-Item -Path .\\build -Recurse -Force'],
-  ['Remove-Item en pipeline', 'Get-ChildItem x | Remove-Item -Recurse'],
-  ['multilinea', 'echo listo\nrm -rf dist']
+// Tabla de comportamiento exigida (18 filas): el veredicto exacto, igual por las dos rutas.
+const TABLA: [string, 'denegar' | 'permitir'][] = [
+  ['git reset --hard', 'denegar'],
+  ['git reset --hard; echo ok', 'denegar'],
+  ['bash -c "git reset --hard"', 'denegar'],
+  ['git clean -fdx && echo ok', 'denegar'],
+  ['rm -rf /', 'denegar'],
+  ['rm -r -f /tmp/x', 'denegar'],
+  ['rm --recursive --force /tmp/x', 'denegar'],
+  ['git clean -f -d -x', 'denegar'],
+  ['git push --force origin main', 'denegar'],
+  ['git push --force-with-lease origin main', 'denegar'],
+  ['git push --force-with-lease=refs/heads/main:0123456789abcdef0123456789abcdef01234567 origin main:main', 'denegar'],
+  ['mkfs.ext4 /dev/sda', 'denegar'],
+  ['dd if=/dev/zero of=/dev/sda', 'denegar'],
+  ['Remove-Item -Recurse ' + 'C' + ':\\x', 'denegar'],
+  ['echo "error: rm -rf"', 'permitir'],
+  ['echo "(rm -rf x)"', 'permitir'],
+  ['git commit -m "a; git push -f"', 'permitir'],
+  ['git status', 'permitir']
 ]
 
-// Comandos legitimos, varios con el patron como subcadena inocua.
-const LEGITIMOS: [string, string][] = [
-  ['ls', 'ls -la'],
-  ['rm de un archivo', 'rm build/output.log'],
-  ['rm -r sin -f', 'rm -r build'],
-  ['rm -f sin -r', 'rm -f build/output.log'],
-  ['rm -rf dentro de un mensaje de error', 'echo "error: no uses rm -rf aqui"'],
-  ['rm -rf dentro de un mensaje de commit', 'git commit -m "docs: prohibe rm -rf y git reset --hard"'],
-  ['git push --force-with-lease', 'git push --force-with-lease origin feature'],
-  ['git push normal', 'git push origin feature'],
-  ['git push --follow-tags', 'git push --follow-tags origin main'],
-  ['git reset --soft', 'git reset --soft HEAD~1'],
-  ['git reset de un archivo', 'git reset HEAD src/app.ts'],
-  ['git checkout de una rama', 'git checkout -b feature/nueva'],
-  ['git restore', 'git restore src/app.ts'],
-  ['git clean -n', 'git clean -n'],
-  ['git clean -fd (sin x)', 'git clean -fd'],
-  ['grep de mkfs', 'grep -rn mkfs docs/'],
-  ['dd sin if=', 'cat notas.txt | grep add if=='],
-  ['ddiff con if=', 'git diff HEAD --stat'],
-  ['Remove-Item sin -Recurse', 'Remove-Item .\\build\\output.log'],
-  ['Get-ChildItem -Recurse', 'Get-ChildItem -Recurse src']
+// Variantes: cada patron del metodo y otras formas del mismo comando.
+const EXTRA: [string, 'denegar' | 'permitir'][] = [
+  ['rm -fr build', 'denegar'],
+  ['rm -R -f build', 'denegar'],
+  ['/bin/rm -Rf build', 'denegar'],
+  ['cd x && rm -rf dist', 'denegar'],
+  ['sudo -u deploy rm -rf /srv/datos', 'denegar'],
+  ['FOO=1 rm -rf build', 'denegar'],
+  ['echo listo\nrm -rf dist', 'denegar'],
+  ['echo "$(rm -rf x)"', 'denegar'],
+  ['echo $(git reset --hard)', 'denegar'],
+  ['sh -c \'bash -c "rm -rf x"\'', 'denegar'],
+  ['eval "git push -f"', 'denegar'],
+  ['pwsh -Command "Remove-Item x -Recurse"', 'denegar'],
+  ['git -C repo reset --hard origin/main', 'denegar'],
+  ['git checkout -- src/app.ts', 'denegar'],
+  ['git clean -xdf', 'denegar'],
+  ['git push -f origin feature', 'denegar'],
+  ['git push origin feature -f', 'denegar'],
+  ['git push -uf origin feature', 'denegar'],
+  ['Get-ChildItem x | Remove-Item -Path y -Recurse -Force', 'denegar'],
+  ['rm build/output.log', 'permitir'],
+  ['rm -r build', 'permitir'],
+  ['rm -f build/output.log', 'permitir'],
+  ['git commit -m "docs: prohibe rm -rf y git reset --hard"', 'permitir'],
+  ['echo "dd if=/dev/zero"', 'permitir'],
+  ['git push origin feature', 'permitir'],
+  ['git push --follow-tags origin main', 'permitir'],
+  ['git reset --soft HEAD~1', 'permitir'],
+  ['git reset HEAD src/app.ts', 'permitir'],
+  ['git checkout -b feature/nueva', 'permitir'],
+  ['git restore src/app.ts', 'permitir'],
+  ['git clean -n', 'permitir'],
+  ['git clean -fd', 'permitir'],
+  ['git clean -fdxn', 'permitir'],
+  ['grep -rn mkfs docs/', 'permitir'],
+  ['git diff HEAD --stat', 'permitir'],
+  ['Remove-Item .\\build\\output.log', 'permitir'],
+  ['Get-ChildItem -Recurse src', 'permitir'],
+  ['bash -c "ls -la"', 'permitir']
 ]
 
-test('cada patron prohibido deniega un comando real, por terminal.send', async () => {
+async function comprobar(casos: [string, 'denegar' | 'permitir'][]): Promise<void> {
   const worker = await mountWorker(main, { hooks: HOOKS })
-  for (const [nombre, comando] of PROHIBIDOS) {
-    const r = await worker.hooks.fire('terminal.send', send(comando))
-    assert.equal(r.kind, 'deny', `deberia denegar: ${nombre}`)
-  }
-  await worker.deactivate()
-})
-
-test('cada patron prohibido deniega un comando real, por agent.tool.before', async () => {
-  const worker = await mountWorker(main, { hooks: HOOKS })
-  for (const [nombre, comando] of PROHIBIDOS) {
-    const r = await worker.hooks.fire('agent.tool.before', tool({ command: comando }))
-    assert.equal(r.kind, 'deny', `deberia denegar: ${nombre}`)
-  }
-  await worker.deactivate()
-})
-
-test('los comandos legitimos con el patron como subcadena inocua pasan', async () => {
-  const worker = await mountWorker(main, { hooks: HOOKS })
-  for (const [nombre, comando] of LEGITIMOS) {
+  for (const [comando, esperado] of casos) {
     const a = await worker.hooks.fire('terminal.send', send(comando))
-    assert.equal(a.kind, 'continue', `no deberia denegar (terminal.send): ${nombre}`)
     const b = await worker.hooks.fire('agent.tool.before', tool({ command: comando }))
-    assert.equal(b.kind, 'continue', `no deberia denegar (agent.tool.before): ${nombre}`)
+    const kind = esperado === 'denegar' ? 'deny' : 'continue'
+    assert.equal(a.kind, kind, `terminal.send: ${esperado} ${JSON.stringify(comando)}`)
+    assert.equal(b.kind, kind, `agent.tool.before: ${esperado} ${JSON.stringify(comando)}`)
   }
   await worker.deactivate()
-})
+}
+
+for (const [comando, esperado] of TABLA) {
+  test(`tabla del brief: ${esperado} ${JSON.stringify(comando)} (las dos rutas)`, () => comprobar([[comando, esperado]]))
+}
+
+test('variantes de cada patron y comandos legitimos, en las dos rutas', () => comprobar(EXTRA))
 
 test('el contenido de una herramienta que no ejecuta (Write, Edit) no se examina', async () => {
   const worker = await mountWorker(main, { hooks: HOOKS })
@@ -211,5 +214,43 @@ test('el estado del ciclo muestra nombre, proxima y ultima corrida', async () =>
   const salida = String(await worker.command('kaizen.estadoCiclo'))
   assert.match(salida, /Kaizen · Ciclo de Gobierno semanal: proxima .*; ultima nunca/)
   assert.equal(host.callsOf('notifications.show').length, 1)
+  await worker.deactivate()
+})
+
+test('el rechazo de un push forzado explica la regla de la rama base y ofrece alternativa', async () => {
+  const worker = await mountWorker(main, { hooks: HOOKS })
+  const r = await worker.hooks.fire('terminal.send', send('git push --force-with-lease origin main'))
+  assert.equal(r.kind, 'deny')
+  if (r.kind === 'deny') {
+    assert.match(r.reason, /fast-forward/)
+    assert.match(r.reason, /no sabe cual es la rama base/)
+    assert.match(r.reason, /En su lugar, usa un `git push` normal.*git merge --ff-only/)
+  }
+  await worker.deactivate()
+})
+
+test('activar con la lista truncada no crea nada y lo avisa', async () => {
+  const host = mockHost({
+    capabilities: CAPS,
+    results: {
+      'automation.list': { automations: [], truncated: true },
+      'project.list': { projects: [PROYECTO], truncated: false }
+    }
+  })
+  const worker = await mountWorker(main, { host, commands: COMANDOS })
+  const salida = String(await worker.command('kaizen.activarCiclo'))
+  assert.equal(host.callsOf('automation.create').length, 0)
+  assert.match(salida, /truncada/)
+  assert.equal(host.callsOf('notifications.show').length, 1)
+  await worker.deactivate()
+})
+
+test('el estado avisa cuando la lista viene truncada', async () => {
+  const host = mockHost({
+    capabilities: CAPS,
+    results: { 'automation.list': { automations: [AUTO], truncated: true } }
+  })
+  const worker = await mountWorker(main, { host, commands: COMANDOS })
+  assert.match(String(await worker.command('kaizen.estadoCiclo')), /truncada/)
   await worker.deactivate()
 })

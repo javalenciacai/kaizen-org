@@ -19,30 +19,39 @@ Requiere Orca `>=1.4.276`. El plugin es `trusted-worker`: ejecuta código en la 
 
 ### Lista exacta de patrones prohibidos
 
-Es la lista del método y nada más. Cada patrón es una expresión regular **sin distinguir mayúsculas** que solo cuenta cuando aparece **como orden**: al inicio del texto, tras `;`, `&&`, `||`, `|`, `(`, `{`, un salto de línea, `` ` `` o `$(`, o dentro de `sh -c "..."`/`bash -c`/`pwsh -Command`. Admite como prefijo `sudo`, `env`, `time`, `xargs`, asignaciones `VAR=valor` y la ruta del binario. Así `echo "error: rm -rf"` no se deniega y `bash -c "rm -rf dist"` sí.
+Es la lista del método y nada más. Antes de decidir, el guardia **tokeniza** el texto como lo haría un shell:
+
+1. Separa en comandos por `;`, `&&`, `||`, `|`, `&`, salto de línea y paréntesis.
+2. Respeta las comillas: lo que va entre comillas es un **argumento**, no una orden. Por eso `echo "error: rm -rf"`, `echo "(rm -rf x)"` y `git commit -m "a; git push -f"` (un mensaje que no se ejecuta) **no** se deniegan.
+3. Entra en lo que sí se ejecuta y le aplica las mismas reglas, hasta 6 niveles: `sh -c`, `bash -c`, `zsh -c`, `dash -c` (y `-lc`), `eval`, `pwsh -Command`, `$(...)` y las comillas invertidas, también dentro de comillas dobles. Más de 6 niveles de anidamiento se deniegan.
+4. Evalúa cada comando en su **posición de comando** (la primera palabra, tras pelar `sudo`, `env`, `time`, `xargs`, `nice`, asignaciones `VAR=valor` y la ruta del binario).
 
 | # | Patrón | Se deniega (ejemplos) | No se deniega (ejemplos) |
 | ---: | --- | --- | --- |
-| 1 | `rm -rf` | `rm -rf build`, `/bin/rm -Rf x`, `rm -r -f x`, `rm --recursive --force x`, `sudo rm -rf x` | `rm x`, `rm -r x`, `rm -f x` |
-| 2 | `rm -fr` | `rm -fr build` (mismo patrón que el 1) | `rm -f x` |
-| 3 | `git reset --hard` | `git reset --hard HEAD~1`, `git -C repo reset --hard` | `git reset --soft HEAD~1`, `git reset HEAD f` |
+| 1 | `rm -rf` | `rm -rf /`, `rm -r -f x`, `rm -R -f x`, `rm --recursive --force x`, `sudo rm -rf x`, `bash -c "rm -rf x"` | `rm x`, `rm -r x`, `rm -f x`, `echo "(rm -rf x)"` |
+| 2 | `rm -fr` | `rm -fr build` (misma regla que el 1) | `rm -f x` |
+| 3 | `git reset --hard` | `git reset --hard; echo ok`, `git -C repo reset --hard`, `bash -c "git reset --hard"` | `git reset --soft HEAD~1`, `git reset HEAD f` |
 | 4 | `git checkout --` | `git checkout -- src/app.ts` | `git checkout -b rama`, `git restore f` |
-| 5 | `git clean -fdx` | `git clean -fdx`, `git clean -xfd` | `git clean -n`, `git clean -fd` |
-| 6 | `git push --force` | `git push --force origin main` | `git push --force-with-lease`, `git push --follow-tags` |
-| 7 | `git push -f` | `git push -f origin rama`, `git push origin rama -f` | `git push origin rama` |
-| 8 | `mkfs` | `mkfs.ext4 /dev/sdb1` | `grep -rn mkfs docs/` |
-| 9 | `dd if=` | `dd if=/dev/zero of=/dev/sda` | `git diff HEAD --stat` |
-| 10 | `Remove-Item -Recurse` | `Remove-Item -Path x -Recurse -Force`, `Get-ChildItem \| Remove-Item -Recurse` | `Remove-Item x`, `Get-ChildItem -Recurse` |
+| 5 | `git clean -fdx` | `git clean -fdx`, `git clean -xdf`, `git clean -f -d -x` | `git clean -n`, `git clean -fd`, `git clean -fdxn` (simulacro) |
+| 6 | `git push --force` | `git push --force origin main`, `git push --force-with-lease origin main`, `git push --force-with-lease=<ref>:<sha> origin main:main` | `git push origin rama`, `git push --follow-tags` |
+| 7 | `git push -f` | `git push -f origin rama`, `git push origin rama -f`, `git push -uf origin rama` | `git push origin rama` |
+| 8 | `mkfs` | `mkfs.ext4 /dev/sda`, `mkfs /dev/sdb1` | `grep -rn mkfs docs/` |
+| 9 | `dd if=` | `dd if=/dev/zero of=/dev/sda` | `echo "dd if=/dev/zero"`, `git diff HEAD --stat` |
+| 10 | `Remove-Item -Recurse` | `Remove-Item -Recurse .\x`, `Get-ChildItem \| Remove-Item -Path x -Recurse -Force` | `Remove-Item x`, `Get-ChildItem -Recurse` |
+
+### Regla de la rama base: se deniega todo push forzado
+
+[`FLUJO-Y-COMPUERTAS.md`](../../FLUJO-Y-COMPUERTAS.md) (sección 4) prohíbe `--force` **y `--force-with-lease`** sobre la rama base. El plugin deniega **cualquier `git push` que lleve `--force`, `--force-with-lease` (con o sin `=`) o `-f`**, aunque la rama no sea la base. Es más de lo que dice el texto, a propósito: el plugin no sabe cuál es la rama base de cada repositorio y adivinarlo sería peor que denegar. El método integra por fast-forward, así que un push forzado nunca es el camino normal: la alternativa es un `git push` normal (tras `git fetch` e integrar) o `git merge --ff-only` en local. Si una rama propia necesita de verdad un push forzado, lo ejecuta una persona en su terminal, que nunca pasa por el hook.
 
 Cada fila tiene su caso en [`src/worker.test.ts`](src/worker.test.ts): un comando real que se deniega por las dos rutas y comandos legítimos que contienen el patrón como subcadena inocua y deben pasar.
 
 **Qué NO deniega (decisiones deliberadas):**
 
-- `git push --force-with-lease`: el [FLUJO](../../FLUJO-Y-COMPUERTAS.md) lo prohíbe solo sobre la rama base y eso depende de la rama, no del texto del comando.
 - `rm -r` sin `-f`, `git checkout .`, `git push origin +rama` (refspec forzado) y alias de PowerShell como `ri -r`: no están en la lista del método.
-- Un comando construido en tiempo de ejecución (`eval "$(echo cm0gLXJm | base64 -d)"`), un script que contiene el patrón en un fichero o un `bash script.sh`: el guardia lee texto, no ejecuta ni interpreta.
-- Un `;`, `&&` o `|` **dentro de comillas** cuenta como separador (por ejemplo `git commit -m "a; git push -f"` se deniega). Es el lado seguro del compromiso: se prefiere un falso positivo a dejar pasar `bash -c "...; rm -rf x"`. Una línea suelta `rm -rf x` dentro de un `heredoc` también se deniega.
+- Un comando construido en tiempo de ejecución (`eval "$(echo cm0gLXJm | base64 -d)"`), un script que contiene el patrón en un fichero o un `bash script.sh`: el guardia lee el texto del comando, no ejecuta ni interpreta nada más.
+- Texto entre comillas que no ejecuta nadie (mensajes de commit, `echo`, argumentos de `grep`).
 - Lo que una persona teclea en un terminal.
+- Compromiso conocido: las líneas de un `heredoc` se tratan como comandos, de modo que un `rm -rf x` suelto dentro de un `heredoc` se deniega aunque solo se escriba a un fichero.
 
 **Mensaje de rechazo.** El agente ve una frase que dice por qué y otra que dice qué hacer, por ejemplo:
 
@@ -52,8 +61,8 @@ Cada fila tiene su caso en [`src/worker.test.ts`](src/worker.test.ts): un comand
 
 Los dos comandos no llevan `action`, así que el worker se arranca al usarlos.
 
-- **Kaizen: activar el ciclo semanal** crea con `automation.create` el Ciclo de Gobierno: agente `antigravity`, proyecto del repo (por nombre, ajuste `proyecto`, por defecto `kaizen-org`), lunes 08:00 en `America/Bogota` y sin `workspaceId`, que en Orca equivale a «workspace nuevo por corrida». Es **idempotente**: antes lista con `automation.list` y, si ya existe una automatización con el mismo nombre, informa y no crea nada; además pasa `creationKey` (`kaizen-method:ciclo-semanal:v1`) para que Orca tampoco duplique si dos ejecuciones coinciden.
-- **Kaizen: estado del ciclo** lista las automatizaciones y muestra en una notificación el nombre, la próxima corrida y la última.
+- **Kaizen: activar el ciclo semanal** es una **activación consciente, posterior y opcional**; **no es el camino de la importación del bot** (la importación deja la automatización creada y **desactivada**, véase [`LEEME.md`](../../export-bot/kaizen/LEEME.md)). Crea con `automation.create`, ya **activo**, el Ciclo de Gobierno: agente `antigravity`, proyecto del repo (por nombre, ajuste `proyecto`, por defecto `kaizen-org`), lunes 08:00 en `America/Bogota` y sin `workspaceId`, que en Orca equivale a «workspace nuevo por corrida». Es **idempotente**: antes lista con `automation.list` y, si ya existe una automatización con el mismo nombre, informa y no crea nada; además pasa `creationKey` (`kaizen-method:ciclo-semanal:v1`). Si `automation.list` viene **truncado**, no da por hecho que vio todas: no crea nada y lo avisa en la notificación.
+- **Kaizen: estado del ciclo** lista las automatizaciones y muestra en una notificación el nombre, la próxima corrida y la última (y avisa si la lista viene truncada).
 
 ### Ajustes
 
@@ -96,9 +105,30 @@ npx -p typescript tsc -p plugin/kaizen-method   # tras `orca plugin types plugin
 
 ## Catálogo
 
-`release-entry` hashea el `HEAD` ya commiteado del plugin, así que se genera **después** de commitear el plugin:
+`orca-catalog.json` (en la raíz del repositorio) tiene la estructura `catalogVersion: 2`, `name`, `owner` y `plugins[]`, con las versiones en `plugins[].releases[]` (la más nueva primero). **No** se genera redirigiendo la salida de `release-entry --json` al fichero: esa salida es el envoltorio de la CLI (`ok`, `result`…) y `orca plugin validate` la rechaza. La entrada de la release está en `result.entry`:
 
 ```sh
-orca plugin release-entry plugin/kaizen-method --json > orca-catalog.json
+orca plugin release-entry plugin/kaizen-method --json | jq '.result.entry' > entrada.json
+jq --slurpfile e entrada.json \
+  '(.plugins[] | select(.id == "javalenciacai.kaizen-method").releases) |= ($e + .)' \
+  orca-catalog.json > nuevo.json && mv nuevo.json orca-catalog.json
 orca plugin validate orca-catalog.json
 ```
+
+Para una **versión nueva** la entrada se antepone (la receta de arriba). Mientras la versión no se haya publicado y solo cambie su contenido, se **sustituye** en lugar de duplicarla: cambia `($e + .)` por `$e`.
+
+`release-entry` hashea el `HEAD` ya commiteado, así que se ejecuta **después** de commitear el plugin y el catálogo va en un commit aparte.
+
+**Por qué el pin apunta a un commit anterior al del catálogo.** Un catálogo guardado en el mismo repositorio no puede fijar su propio SHA (cambiaría al commitearlo). La entrada fija el **último commit que modificó los ficheros del plugin**, y la igualdad que importa es la del **hash de contenido** (`contentHash`), no la del SHA del commit que contiene el catálogo. Se comprueba así (el catálogo no toca `plugin/kaizen-method`, por eso ambos hashes coinciden):
+
+```sh
+PIN=$(jq -r '.plugins[0].releases[0].commit' orca-catalog.json)
+git log -1 --format=%H -- plugin/kaizen-method          # debe ser igual a $PIN
+git worktree add --detach ../comprobar-pin "$PIN"
+( cd ../comprobar-pin && orca plugin release-entry plugin/kaizen-method --json | jq -r '.result.entry.contentHash' )
+orca plugin release-entry plugin/kaizen-method --json | jq -r '.result.entry.contentHash'   # desde el HEAD actual
+jq -r '.plugins[0].releases[0].contentHash' orca-catalog.json
+git worktree remove ../comprobar-pin
+```
+
+Los tres hashes deben ser idénticos. Si cambia cualquier fichero del plugin, hay que regenerar la entrada con la receta de arriba. Si el PR se integra con un método que reescribe los commits, el pin deja de existir y también hay que regenerarla.

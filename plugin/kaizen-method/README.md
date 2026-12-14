@@ -205,15 +205,40 @@ La tabla, «Qué NO bloqueamos» y el motivo de ejemplo de este README son bloqu
 
 `orca-catalog.json` (en la raíz del repositorio) tiene la estructura `catalogVersion: 2`, `name`, `owner` y `plugins[]`, con las versiones en `plugins[].releases[]` (la más nueva primero). **No** se genera redirigiendo la salida de `release-entry --json` al fichero: esa salida es el envoltorio de la CLI (`ok`, `result`…) y `orca plugin validate` la rechaza. La entrada de la release está en `result.entry`:
 
+Primero, dos funciones de comprobación que se usan en las dos recetas (imprimen cuántas releases tiene el catálogo y cuáles son, y cuentan las versiones repetidas, que **deben ser 0**):
+
 ```sh
+CAT='.plugins[] | select(.id == "javalenciacai.kaizen-method")'
+resumen()    { jq -r "$CAT | \"\(.releases | length) releases: \(.releases | map(.version) | join(\", \"))\"" orca-catalog.json; }
+duplicadas() { jq "[$CAT | .releases | group_by(.version)[] | select(length > 1)] | length" orca-catalog.json; }
 orca plugin release-entry plugin/kaizen-method --json | jq '.result.entry' > entrada.json
-jq --slurpfile e entrada.json \
-  '(.plugins[] | select(.id == "javalenciacai.kaizen-method").releases) |= ($e + .)' \
-  orca-catalog.json > nuevo.json && mv nuevo.json orca-catalog.json
+V=$(jq -r '.version' entrada.json)
+```
+
+**Receta A · AÑADIR una versión nueva** (la entrada se antepone; el número de releases sube en 1):
+
+```sh
+resumen
+jq --slurpfile e entrada.json "($CAT | .releases) |= (\$e + .)" orca-catalog.json > nuevo.json && mv nuevo.json orca-catalog.json
+resumen        # una release más que antes, con $V la primera
+duplicadas     # debe dar 0
 orca plugin validate orca-catalog.json
 ```
 
-Para una **versión nueva** la entrada se antepone (la receta de arriba). Mientras la versión no se haya publicado y solo cambie su contenido, se **sustituye** en lugar de duplicarla: cambia `($e + .)` por `$e`.
+**Receta B · SUSTITUIR la entrada de una versión que ya está en el catálogo** (por ejemplo, si cambia cualquier fichero del plugin antes de publicarlo y hay que regenerar la entrada): se quita **solo** la entrada de esa versión y se antepone la nueva; las demás quedan intactas y el número de releases **no cambia**. **No uses la receta A para esto**: dejaría dos entradas con la misma versión. Tampoco sirve cambiar `($e + .)` por `$e`: esa variante borra **todas** las releases anteriores.
+
+```sh
+resumen        # anotar cuántas hay y cuáles son
+ANTES=$(jq "$CAT | .releases | length" orca-catalog.json)
+jq --slurpfile e entrada.json --arg v "$V" "($CAT | .releases) |= ([\$e[0]] + map(select(.version != \$v)))" orca-catalog.json > nuevo.json && mv nuevo.json orca-catalog.json
+resumen        # las mismas versiones que antes, con la de $V regenerada
+DESPUES=$(jq "$CAT | .releases | length" orca-catalog.json)
+[ "$ANTES" = "$DESPUES" ] && echo "ok: $DESPUES releases" || echo "ERROR: el catálogo pasó de $ANTES a $DESPUES releases"
+duplicadas     # debe dar 0
+orca plugin validate orca-catalog.json
+```
+
+Si `ANTES` y `DESPUES` difieren, o `duplicadas` no da 0, **no hagas commit**: la receta fue destructiva (o la versión no estaba y se añadió en lugar de sustituirse) y el catálogo hay que restaurar con `git checkout orca-catalog.json`.
 
 `release-entry` hashea el `HEAD` ya commiteado, así que se ejecuta **después** de commitear el plugin y el catálogo va en un commit aparte.
 

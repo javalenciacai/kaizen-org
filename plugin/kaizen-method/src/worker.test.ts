@@ -1,7 +1,26 @@
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { readFileSync } from 'node:fs'
-import { REGLAS_DEL_CODIGO, reglaQueDeniega } from './guard'
+import { conReglas, reglaQueDeniega } from './guard'
+import {
+  FILA_DEL_EJEMPLO,
+  FUERA_GENERAL,
+  MAX_MOTIVO,
+  PATRONES_DEL_METODO,
+  PERMITIDOS_GENERALES,
+  REGLAS,
+  bloqueFuera,
+  bloqueMotivo,
+  bloqueTabla,
+  filasTabla,
+  type Regla
+} from './reglas'
 import * as main from './worker'
+
+// LA TABLA ES LA UNICA FUENTE DE VERDAD (`reglas.ts`). Aqui no hay una sola lista de comandos escrita
+// a mano: las pruebas de las reglas se generan de los datos (una por fila), la estructural comprueba que
+// lo que el guardia deniega es exactamente lo que dicen los datos, y el README, el manifiesto y el ajuste
+// por defecto se comparan con los datos. Los casos de las rondas anteriores (tabla del brief, variantes
+// F1-F3 y de las rondas 4-5) viven ahora como ejemplos o variantes de su fila.
 
 const HOOKS = [
   { event: 'terminal.send', onError: 'deny' },
@@ -10,139 +29,49 @@ const HOOKS = [
 const send = (text: string) => ({ terminalId: 't1', text, enter: true, inputKind: 'driving' as const })
 const tool = (input: unknown) => ({ agent: 'claude', workspaceId: null, tool: 'Bash', input: input as never })
 
-// Tabla de comportamiento exigida (18 filas): el veredicto exacto, igual por las dos rutas.
-const TABLA: [string, 'denegar' | 'permitir'][] = [
-  ['git reset --hard', 'denegar'],
-  ['git reset --hard; echo ok', 'denegar'],
-  ['bash -c "git reset --hard"', 'denegar'],
-  ['git clean -fdx && echo ok', 'denegar'],
-  ['rm -rf /', 'denegar'],
-  ['rm -r -f /tmp/x', 'denegar'],
-  ['rm --recursive --force /tmp/x', 'denegar'],
-  ['git clean -f -d -x', 'denegar'],
-  ['git push --force origin main', 'denegar'],
-  ['git push --force-with-lease origin main', 'denegar'],
-  ['git push --force-with-lease=refs/heads/main:0123456789abcdef0123456789abcdef01234567 origin main:main', 'denegar'],
-  ['mkfs.ext4 /dev/sda', 'denegar'],
-  ['dd if=/dev/zero of=/dev/sda', 'denegar'],
-  ['Remove-Item -Recurse ' + 'C' + ':\\x', 'denegar'],
-  ['echo "error: rm -rf"', 'permitir'],
-  ['echo "(rm -rf x)"', 'permitir'],
-  ['git commit -m "a; git push -f"', 'permitir'],
-  ['git status', 'permitir']
-]
+/** Dispara un comando por las dos rutas y devuelve las dos decisiones. */
+async function porLasDosRutas(worker: Awaited<ReturnType<typeof mountWorker>>, comando: string) {
+  return {
+    terminal: await worker.hooks.fire('terminal.send', send(comando)),
+    agente: await worker.hooks.fire('agent.tool.before', tool({ command: comando }))
+  }
+}
 
-// Variantes: cada patron del metodo y otras formas del mismo comando.
-const EXTRA: [string, 'denegar' | 'permitir'][] = [
-  ['rm -fr build', 'denegar'],
-  ['rm -R -f build', 'denegar'],
-  ['/bin/rm -Rf build', 'denegar'],
-  ['cd x && rm -rf dist', 'denegar'],
-  ['sudo -u deploy rm -rf /srv/datos', 'denegar'],
-  ['FOO=1 rm -rf build', 'denegar'],
-  ['echo listo\nrm -rf dist', 'denegar'],
-  ['echo "$(rm -rf x)"', 'denegar'],
-  ['echo $(git reset --hard)', 'denegar'],
-  ['sh -c \'bash -c "rm -rf x"\'', 'denegar'],
-  ['eval "git push -f"', 'denegar'],
-  ['pwsh -Command "Remove-Item x -Recurse"', 'denegar'],
-  ['git -C repo reset --hard origin/main', 'denegar'],
-  ['git checkout -- src/app.ts', 'denegar'],
-  ['git clean -xdf', 'denegar'],
-  ['git push -f origin feature', 'denegar'],
-  ['git push origin feature -f', 'denegar'],
-  ['git push -uf origin feature', 'denegar'],
-  ['Get-ChildItem x | Remove-Item -Path y -Recurse -Force', 'denegar'],
-  ['rm build/output.log', 'permitir'],
-  ['rm -r build', 'permitir'],
-  ['rm -f build/output.log', 'permitir'],
-  ['git commit -m "docs: prohibe rm -rf y git reset --hard"', 'permitir'],
-  ['echo "dd if=/dev/zero"', 'permitir'],
-  ['git push origin feature', 'permitir'],
-  ['git push --follow-tags origin main', 'permitir'],
-  ['git reset --soft HEAD~1', 'permitir'],
-  ['git reset HEAD src/app.ts', 'permitir'],
-  ['git checkout -b feature/nueva', 'permitir'],
-  ['git restore src/app.ts', 'permitir'],
-  ['git clean -n', 'permitir'],
-  ['git clean -fd', 'permitir'],
-  ['git clean -fdxn', 'permitir'],
-  ['grep -rn mkfs docs/', 'permitir'],
-  ['git diff HEAD --stat', 'permitir'],
-  ['Remove-Item .\\build\\output.log', 'permitir'],
-  ['Get-ChildItem -Recurse src', 'permitir'],
-  ['bash -c "ls -la"', 'permitir'],
-  // F1: el parentesis entre comillas no cierra la sustitucion; su contenido se evalua
-  ['echo "$(printf \')\'; git reset --hard)"', 'denegar'],
-  ['echo "$(echo hola)"', 'permitir'],
-  ['echo "$(echo "a)b")"', 'permitir'],
-  // F2: la redireccion pegada a la opcion se separa
-  ['git push origin main --force>/dev/null', 'denegar'],
-  ['git push origin main --force > /dev/null', 'denegar'],
-  ['git push origin main --force-with-lease>log', 'denegar'],
-  ['git push origin main -f 2>&1', 'denegar'],
-  ['git push -f>>log origin main', 'denegar'],
-  ['git reset --hard>/dev/null', 'denegar'],
-  ['git reset --hard &>/dev/null', 'denegar'],
-  ['rm -rf x 2>/dev/null', 'denegar'],
-  ['git status > /tmp/salida.txt', 'permitir'],
-  ['git status 2>&1', 'permitir'],
-  ['git log --oneline >log.txt', 'permitir'],
-  // F3: un valor de opcion no es una bandera
-  ['git push -ofoo origin main', 'permitir'],
-  ['git push -o foo origin main', 'permitir'],
-  ['git push --push-option=foo origin main', 'permitir'],
-  ['git push --push-option foo origin main', 'permitir'],
-  ['git push -o foo -f origin main', 'denegar'],
-  ['git push -uf origin main', 'denegar'],
-  ['git push --force-if-includes origin main', 'permitir'],
-  ['git --git-dir=fo.git status', 'permitir'],
-  ['git clean -fdx -e foo', 'denegar'],
-  ['git clean -fd -e xfoo', 'permitir'],
-  // Ronda 4: el valor de una opcion se consume antes de decidir que `--` cierra las opciones
-  ['git push -o -- origin main -f', 'denegar'],
-  ['git push -o -- origin main', 'permitir'],
-  ['git push -4f origin main', 'denegar'],
-  ['git push -6f origin main', 'denegar'],
-  ['git push -4 origin main', 'permitir'],
-  ['git log -4', 'permitir'],
-  ['git log -4 --oneline', 'permitir'],
-  ['git push -o valor origin main', 'permitir'],
-  ['git push --push-option -- origin main -f', 'denegar'],
-  ['git push --exec=-f origin main', 'permitir'],
-  ['git push --receive-pack=-f origin main', 'permitir'],
-  ['git push --upload-pack=-f origin main', 'permitir'],
-  ['git push --push-option=-f origin main', 'permitir'],
-  ['git push --repo=-f origin main', 'permitir'],
-  ['git push --follow-tags origin main', 'permitir'],
-  // tras `--` todo son rutas
-  ['git reset HEAD -- --hard', 'permitir'],
-  ['git reset --hard', 'denegar'],
-  ['git checkout -- f', 'denegar'],
-  ['git checkout -b nueva', 'permitir'],
-  ['rm -- -rf', 'permitir'],
-  // -X (solo ignorados) no esta en la lista del metodo; -x si
-  ['git clean -fdX', 'permitir'],
-  ['git clean -fdx', 'denegar']
-]
+// ---------------------------------------------------------------- una prueba POR FILA, generada
 
-async function comprobar(casos: [string, 'denegar' | 'permitir'][]): Promise<void> {
+for (const regla of REGLAS) {
+  test(`fila ${regla.id}: lo que deniega y lo que no, por terminal.send y agent.tool.before, con su motivo`, async () => {
+    const worker = await mountWorker(main, { hooks: HOOKS })
+    const denegar = [...regla.patrones, ...regla.ejemplosDenegar, ...regla.variantes.denegar]
+    const permitir = [...regla.ejemplosPermitir, ...regla.ejemplosFuera, ...regla.variantes.permitir]
+    assert.ok(regla.ejemplosDenegar.length > 0 && regla.ejemplosPermitir.length > 0, `${regla.id}: faltan ejemplos`)
+    for (const comando of denegar) {
+      const { terminal, agente } = await porLasDosRutas(worker, comando)
+      for (const [ruta, d] of [['terminal.send', terminal], ['agent.tool.before', agente]] as const) {
+        assert.equal(d.kind, 'deny', `${ruta}: debe denegar ${JSON.stringify(comando)}`)
+        // El motivo es el de ESTA fila (lleva su id), no el de otra.
+        if (d.kind === 'deny') assert.equal(d.reason, regla.motivo, `${ruta}: motivo de otra fila para ${JSON.stringify(comando)}`)
+      }
+      assert.equal(reglaQueDeniega(comando)?.id, regla.id, `la fila que deniega ${JSON.stringify(comando)}`)
+    }
+    for (const comando of permitir) {
+      const { terminal, agente } = await porLasDosRutas(worker, comando)
+      assert.equal(terminal.kind, 'continue', `terminal.send: debe pasar ${JSON.stringify(comando)}`)
+      assert.equal(agente.kind, 'continue', `agent.tool.before: debe pasar ${JSON.stringify(comando)}`)
+    }
+    await worker.deactivate()
+  })
+}
+
+test('lo que ninguna fila describe pasa por las dos rutas (permitidos generales y fuera de contrato)', async () => {
   const worker = await mountWorker(main, { hooks: HOOKS })
-  for (const [comando, esperado] of casos) {
-    const a = await worker.hooks.fire('terminal.send', send(comando))
-    const b = await worker.hooks.fire('agent.tool.before', tool({ command: comando }))
-    const kind = esperado === 'denegar' ? 'deny' : 'continue'
-    assert.equal(a.kind, kind, `terminal.send: ${esperado} ${JSON.stringify(comando)}`)
-    assert.equal(b.kind, kind, `agent.tool.before: ${esperado} ${JSON.stringify(comando)}`)
+  for (const comando of [...PERMITIDOS_GENERALES, ...FUERA_GENERAL.map((f) => f.ejemplo)]) {
+    const { terminal, agente } = await porLasDosRutas(worker, comando)
+    assert.equal(terminal.kind, 'continue', `terminal.send: debe pasar ${JSON.stringify(comando)}`)
+    assert.equal(agente.kind, 'continue', `agent.tool.before: debe pasar ${JSON.stringify(comando)}`)
   }
   await worker.deactivate()
-}
-
-for (const [comando, esperado] of TABLA) {
-  test(`tabla del brief: ${esperado} ${JSON.stringify(comando)} (las dos rutas)`, () => comprobar([[comando, esperado]]))
-}
-
-test('variantes de cada patron y comandos legitimos, en las dos rutas', () => comprobar(EXTRA))
+})
 
 test('el contenido de una herramienta que no ejecuta (Write, Edit) no se examina', async () => {
   const worker = await mountWorker(main, { hooks: HOOKS })
@@ -159,7 +88,8 @@ test('el motivo dice por que se denego y que hacer en su lugar', async () => {
   const r = await worker.hooks.fire('terminal.send', send('git reset --hard'))
   assert.equal(r.kind, 'deny')
   if (r.kind === 'deny') {
-    assert.match(r.reason, /se denego `git reset --hard` porque esa forma esta en la lista de comandos prohibidos del metodo Kaizen/)
+    assert.equal(r.reason, REGLAS.find((x) => x.id === 'git-reset-hard')!.motivo)
+    assert.match(r.reason, /^Kaizen \[git-reset-hard\]: se denego `git reset --hard` porque esa forma esta en la lista de comandos prohibidos del metodo Kaizen/)
     assert.match(r.reason, /En su lugar, .*git restore/)
   }
   await worker.deactivate()
@@ -276,8 +206,9 @@ test('el rechazo de un push forzado explica la regla de la rama base y ofrece al
   const r = await worker.hooks.fire('terminal.send', send('git push --force-with-lease origin main'))
   assert.equal(r.kind, 'deny')
   if (r.kind === 'deny') {
-    assert.match(r.reason, /no se fuerza la rama base/)
-    assert.match(r.reason, /no sabe cual es la base y niega todo push forzado/)
+    assert.match(r.reason, /prohibe forzar la rama base/)
+    assert.match(r.reason, /no sabe cual es la base: por eso niega esas opciones en cualquier rama/)
+    assert.ok(!/todo push forzado/.test(r.reason), 'el motivo no promete mas que las opciones de la fila')
     assert.match(r.reason, /En su lugar, usa un `git push` normal.*git merge --ff-only/)
   }
   await worker.deactivate()
@@ -336,17 +267,8 @@ test('el rechazo se entrega al agente con el porque, la alternativa y la orden d
   await worker.deactivate()
 })
 
-const PROHIBIDOS_PARA_ENTREGA = [
-  'rm -rf x',
-  'git reset --hard',
-  'git checkout -- f',
-  'git clean -fdx',
-  'git push --force-with-lease origin main',
-  'git push -f',
-  'mkfs.ext4 /dev/sda',
-  'dd if=/dev/zero of=/dev/sda',
-  'Remove-Item x -Recurse'
-]
+// Un ejemplo denegado de cada fila, mas todos los demas ejemplos de la tabla.
+const PROHIBIDOS_PARA_ENTREGA = REGLAS.flatMap((r) => [...r.ejemplosDenegar])
 
 test('el motivo de la ruta del agente es identico al del terminal', async () => {
   const worker = await mountWorker(main, { hooks: HOOKS })
@@ -411,135 +333,140 @@ test('un patron local muy largo tampoco produce un motivo que Orca rechace', asy
   await new Promise((r) => setTimeout(r, 50))
   const motivo = entregar(await worker.hooks.fire('terminal.send', send(largo)))
   assert.ok(motivo.length <= 480)
-  assert.match(motivo, /^Kaizen: se denego /)
+  assert.match(motivo, /^Kaizen \[local\]: se denego /)
   await worker.deactivate()
 })
 
-// El README es el CONTRATO: la tabla de "Que bloqueamos" lista las formas que se bloquean y nada mas.
-// Esta prueba lo comprueba en las dos columnas, por las dos rutas, y que el conjunto de reglas del codigo
-// sea EXACTAMENTE el de las filas de la tabla (ni una mas ni una menos).
-type Fila = { patron: string; denegar: string[]; permitir: string[] }
 
-function leerContrato(): { filas: Fila[]; fueraDeContrato: string[] } {
-  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8')
-  const codigos = (celda: string): string[] =>
-    [...celda.matchAll(/`([^`]+)`/g)].map((m: RegExpMatchArray) => m[1]!.replace(/\\\|/g, '|'))
-  const filas: Fila[] = readme
-    .split('\n')
-    .filter((l: string) => /^\| +\d+ \|/.test(l))
-    .map((fila: string) => {
-      const c = fila.split(/(?<!\\)\|/).map((x: string) => x.trim()) // '', n, patron, deniega, permite, ''
-      return { patron: codigos(c[2]!)[0]!, denegar: codigos(c[3]!), permitir: codigos(c[4]!) }
-    })
-  const seccion = readme.split('### Qué NO bloqueamos')[1]!.split('\n### ')[0]!
-  const bloque = /```text\n([\s\S]*?)```/.exec(seccion)![1]!
-  return { filas, fueraDeContrato: bloque.split('\n').filter((l: string) => l.trim() !== '') }
-}
+// ---------------------------------------------------------------- estructura: datos == guardia == textos
 
-// Regla del codigo que corresponde a cada patron de la tabla.
-const REGLA_DE_PATRON: Record<string, string> = {
-  'rm -rf': 'rm -rf',
-  'rm -fr': 'rm -rf',
-  'git reset --hard': 'git reset --hard',
-  'git checkout --': 'git checkout --',
-  'git clean -fdx': 'git clean -fdx',
-  'git push --force': 'git push --force / -f',
-  'git push -f': 'git push --force / -f',
-  mkfs: 'mkfs',
-  'dd if=': 'dd if=',
-  'Remove-Item -Recurse': 'Remove-Item -Recurse'
-}
-
-// Contrato esperado: el README debe listar exactamente estas formas (quitar o cambiar un ejemplo falla).
-const CONTRATO_ESPERADO: Fila[] = [
-  { patron: "rm -rf", denegar: ["rm -rf /", "rm -r -f x", "rm -R -f x", "rm --recursive --force x", "sudo rm -rf x", "bash -c \"rm -rf x\""], permitir: ["rm x", "rm -r x", "rm -f x", "echo \"(rm -rf x)\""] },
-  { patron: "rm -fr", denegar: ["rm -fr build"], permitir: ["rm -f x"] },
-  { patron: "git reset --hard", denegar: ["git reset --hard; echo ok", "git -C repo reset --hard", "bash -c \"git reset --hard\""], permitir: ["git reset --soft HEAD~1", "git reset HEAD f", "git reset HEAD -- --hard"] },
-  { patron: "git checkout --", denegar: ["git checkout -- src/app.ts"], permitir: ["git checkout -b rama", "git restore f"] },
-  { patron: "git clean -fdx", denegar: ["git clean -fdx", "git clean -xdf", "git clean -f -d -x"], permitir: ["git clean -n", "git clean -fd", "git clean -fdX", "git clean -fdxn"] },
-  { patron: "git push --force", denegar: ["git push --force origin main", "git push --force-with-lease origin main", "git push --force-with-lease=<ref>:<sha> origin main:main"], permitir: ["git push origin rama", "git push --follow-tags", "git push -o -- origin main"] },
-  { patron: "git push -f", denegar: ["git push -f origin rama", "git push origin rama -f", "git push -uf origin rama", "git push -4f origin rama", "git push -6f origin rama", "git push -o -- origin main -f"], permitir: ["git push origin rama", "git push -ofoo origin rama", "git log -4", "git log -4 --oneline"] },
-  { patron: "mkfs", denegar: ["mkfs.ext4 /dev/sda", "mkfs /dev/sdb1"], permitir: ["grep -rn mkfs docs/"] },
-  { patron: "dd if=", denegar: ["dd if=/dev/zero of=/dev/sda"], permitir: ["echo \"dd if=/dev/zero\"", "git diff HEAD --stat"] },
-  { patron: "Remove-Item -Recurse", denegar: ["Remove-Item -Recurse .\\x", "Get-ChildItem | Remove-Item -Path x -Recurse -Force"], permitir: ["Remove-Item x", "Get-ChildItem -Recurse"] },
-]
-
-function comprobarContrato(contrato: { filas: Fila[]; fueraDeContrato: string[] }): string[] {
-  const fallos: string[] = []
-  const { filas, fueraDeContrato } = contrato
-  if (filas.length !== 10) fallos.push(`la tabla debe tener 10 filas y tiene ${filas.length}`)
-  if (JSON.stringify(filas) !== JSON.stringify(CONTRATO_ESPERADO)) fallos.push('la tabla del README no coincide con el contrato esperado de la prueba')
-  // Columna Patron: cada patron se deniega tal cual, con la regla de su fila, y es uno de los diez del metodo.
-  for (const f of filas) {
-    const regla = REGLA_DE_PATRON[f.patron]
-    if (regla === undefined) fallos.push(`patron desconocido en la tabla: ${f.patron}`)
-    else if (reglaQueDeniega(f.patron) !== regla) fallos.push(`el patron "${f.patron}" no se deniega con la regla "${regla}"`)
-    if (f.denegar.length === 0 || f.permitir.length === 0) fallos.push(`la fila "${f.patron}" necesita ejemplos de las dos columnas`)
-    // Columnas de ejemplos: cada ejemplo se comporta como dice y su regla es la de la fila.
-    for (const e of f.denegar) {
-      const id = reglaQueDeniega(e)
-      if (id === undefined) fallos.push(`"${e}" (fila "${f.patron}") deberia denegarse y pasa`)
-      else if (REGLA_DE_PATRON[f.patron] !== undefined && id !== REGLA_DE_PATRON[f.patron]) fallos.push(`"${e}" lo deniega otra regla (${id}), no la de la fila "${f.patron}"`)
-    }
-    for (const e of f.permitir) if (reglaQueDeniega(e) !== undefined) fallos.push(`"${e}" (fila "${f.patron}") deberia pasar y se deniega`)
+/** Todo lo que los datos dicen sobre un comando: la fila que debe denegarlo (o ninguna). */
+function corpus(reglas: readonly Regla[]): [string, string | undefined][] {
+  const casos: [string, string | undefined][] = []
+  for (const r of reglas) {
+    for (const e of [...r.patrones, ...r.ejemplosDenegar, ...r.variantes.denegar]) casos.push([e, r.id])
+    for (const e of [...r.ejemplosPermitir, ...r.ejemplosFuera, ...r.variantes.permitir]) casos.push([e, undefined])
   }
-  // Conjunto exacto: las reglas del codigo son exactamente las de las filas (ni una mas, ni una menos).
-  const delCodigo = [...new Set(REGLAS_DEL_CODIGO)].sort().join(' | ')
-  const delaTabla = [...new Set(filas.map((f) => REGLA_DE_PATRON[f.patron]))].filter((x) => x !== undefined).sort().join(' | ')
-  if (delCodigo !== delaTabla) fallos.push(`reglas del codigo [${delCodigo}] distintas de las de la tabla [${delaTabla}]`)
-  // Fuera de contrato: lo que el README dice que pasa, pasa.
-  if (fueraDeContrato.length < 8) fallos.push('la seccion "Que NO bloqueamos" perdio ejemplos')
-  for (const e of fueraDeContrato) if (reglaQueDeniega(e) !== undefined) fallos.push(`"${e}" esta declarado fuera de contrato y se deniega`)
+  for (const e of [...PERMITIDOS_GENERALES, ...FUERA_GENERAL.map((f) => f.ejemplo)]) casos.push([e, undefined])
+  return casos
+}
+
+/**
+ * Auditoria completa de una tabla de reglas y de un README: devuelve los fallos (vacio si todo coincide).
+ * La prueba la aplica a los datos reales (debe dar vacio) y a datos o READMEs mutados (debe dar fallos).
+ */
+function auditar(reglas: readonly Regla[], readme: string, fuenteDelGuardia: string): string[] {
+  const fallos: string[] = []
+  const ids = reglas.map((r) => r.id)
+  if (new Set(ids).size !== ids.length) fallos.push('hay ids repetidos')
+  conReglas(reglas, () => {
+    // El conjunto que el guardia deniega es EXACTAMENTE el de los datos, y cada deniego identifica su fila.
+    for (const [comando, esperada] of corpus(reglas)) {
+      const real = reglaQueDeniega(comando)?.id
+      if (real !== esperada) fallos.push(`${JSON.stringify(comando)}: lo deniega ${real ?? 'nadie'} y los datos dicen ${esperada ?? 'que pasa'}`)
+    }
+  })
+  for (const r of reglas) {
+    if (r.ejemplosDenegar.length === 0 || r.ejemplosPermitir.length === 0) fallos.push(`${r.id}: necesita ejemplos de las dos columnas`)
+    if (r.motivo.length > MAX_MOTIVO) fallos.push(`${r.id}: el motivo tiene ${r.motivo.length} caracteres (maximo ${MAX_MOTIVO})`)
+    if (!r.motivo.startsWith(`Kaizen [${r.id}]: se denego \`${r.nombre}\` porque `)) fallos.push(`${r.id}: el motivo no lleva su id ni su nombre`)
+    if (!/ En su lugar, /.test(r.motivo) || !/No reintentes ni esperes aprobacion de una persona/.test(r.motivo)) fallos.push(`${r.id}: al motivo le faltan las tres partes`)
+  }
+  // El guardia no tiene reglas escritas a mano: ninguna orden ni subcomando de la tabla aparece como literal en su codigo.
+  for (const r of reglas) {
+    for (const palabra of [r.patron.orden, r.patron.subcomando]) {
+      if (palabra !== undefined && new RegExp(`['"\`]${palabra}['"\`]`).test(fuenteDelGuardia)) fallos.push(`guard.ts tiene la orden "${palabra}" escrita a mano`)
+    }
+  }
+  if (/\bcase\s+['"]/.test(fuenteDelGuardia)) fallos.push('guard.ts tiene un switch por texto')
+  // Datos == README, fila a fila (patron, ejemplos y nota) y en los bloques de "Que NO bloqueamos" y del motivo.
+  for (const linea of filasTabla(reglas)) if (!readme.includes(`${linea}\n`)) fallos.push(`el README no tiene la fila: ${linea.slice(0, 90)}…`)
+  if (!readme.includes(bloqueTabla(reglas))) fallos.push('el bloque de la tabla del README no coincide con los datos')
+  if (!readme.includes(bloqueFuera(reglas))) fallos.push('el bloque "Que NO bloqueamos" del README no coincide con los datos')
+  const ejemplo = reglas.find((r) => r.id === FILA_DEL_EJEMPLO)
+  if (ejemplo === undefined || !readme.includes(bloqueMotivo(FILA_DEL_EJEMPLO, reglas))) fallos.push('el motivo de ejemplo del README no es el de su fila')
   return fallos
 }
 
-test('el README es el contrato: la tabla coincide con el codigo, en las dos columnas y en el conjunto de reglas', () => {
-  const contrato = leerContrato()
-  assert.deepEqual(comprobarContrato(contrato), [])
+const LEER = (ruta: string): string => readFileSync(new URL(ruta, import.meta.url), 'utf8')
+const README = LEER('../README.md')
+const GUARD = LEER('./guard.ts')
+const MANIFIESTO = JSON.parse(LEER('../orca-plugin.json')) as {
+  version: string
+  description: string
+  contributes: { settings: { key: string; default: string }[] }
+}
+
+test('estructura: el conjunto que el guardia deniega es exactamente el de los datos y cada deniego identifica su fila', () => {
+  assert.deepEqual(auditar(REGLAS, README, GUARD), [])
 })
 
-test('los ejemplos de la tabla del README se comportan igual por terminal.send y agent.tool.before', async () => {
-  const { filas, fueraDeContrato } = leerContrato()
-  const casos: [string, 'denegar' | 'permitir'][] = []
-  for (const f of filas) {
-    casos.push([f.patron, 'denegar'])
-    for (const e of f.denegar) casos.push([e, 'denegar'])
-    for (const e of f.permitir) casos.push([e, 'permitir'])
-  }
-  for (const e of fueraDeContrato) casos.push([e, 'permitir'])
-  assert.ok(casos.length >= 50, `solo ${casos.length} casos leidos`)
-  await comprobar(casos)
+test('el README, la description del manifiesto y el ajuste por defecto dicen lo mismo que los datos', () => {
+  // La tabla del README y "Que NO bloqueamos" son los bloques generados de los datos (comparados arriba).
+  assert.match(README, new RegExp(`^# Plugin de Orca · \`kaizen-method\` v${MANIFIESTO.version.replace(/\./g, '\\.')}\\n`), 'version del README distinta de la del manifiesto')
+  const ajuste = MANIFIESTO.contributes.settings.find((s) => s.key === 'patronesProhibidos')!
+  assert.equal(ajuste.default, PATRONES_DEL_METODO.join('\n'), 'el ajuste por defecto no es la lista de patrones de la tabla')
+  for (const p of PATRONES_DEL_METODO) assert.ok(MANIFIESTO.description.includes(p), `la description no enumera ${p}`)
+  assert.match(MANIFIESTO.description, /no se bloquea/i)
+  assert.match(MANIFIESTO.description, /no un limite de seguridad/)
+  assert.ok(!/todo push forzado/i.test(MANIFIESTO.description + README), 'no se promete "todo push forzado"')
+  assert.match(README, /refspec con `\+`/, 'el README declara fuera de contrato el refspec con +')
+  assert.equal(PATRONES_DEL_METODO.length, 10)
 })
 
-// Ensayo de mutacion: la prueba del contrato tiene que FALLAR ante cada mutacion.
-test('mutaciones del README o del codigo hacen fallar la prueba del contrato', () => {
-  const base = leerContrato()
-  const clon = (): { filas: Fila[]; fueraDeContrato: string[] } => JSON.parse(JSON.stringify(base))
-  const fila = (c: { filas: Fila[] }, patron: string): Fila => c.filas.find((f) => f.patron === patron)!
-  assert.deepEqual(comprobarContrato(base), [], 'el contrato real debe pasar')
-  const mutaciones: [string, (c: { filas: Fila[]; fueraDeContrato: string[] }) => void][] = [
-    ['mutar el patron git clean -fdx por -fdd', (c) => (fila(c, 'git clean -fdx').patron = 'git clean -fdd')],
-    ['mutar el patron mkfs por mkfs2', (c) => (fila(c, 'mkfs').patron = 'mkfs2')],
-    ['poner un ejemplo denegado en la columna de permitidos', (c) => fila(c, 'rm -rf').permitir.push('rm -rf x')],
-    ['poner un ejemplo permitido en la columna de denegados', (c) => fila(c, 'git push -f').denegar.push('git log -4')],
-    ['quitar todos los ejemplos denegados de una fila', (c) => (fila(c, 'mkfs').denegar = [])],
-    ['quitar una fila de la tabla (la tabla promete menos que el codigo)', (c) => c.filas.splice(c.filas.findIndex((f) => f.patron === 'dd if='), 1)],
-    ['anadir un ejemplo fuera de contrato que el codigo deniega', (c) => c.fueraDeContrato.push('git push -f origin main')]
+test('el contrato declarado fuera se mantiene: lo que el README dice que pasa, pasa', () => {
+  const dichas = [...README.matchAll(/```text\n([\s\S]*?)```/g)].flatMap((m) => m[1]!.split('\n').filter((l) => l.trim() !== ''))
+  assert.ok(dichas.length >= 10, `solo ${dichas.length} formas declaradas fuera`)
+  for (const comando of dichas) assert.equal(reglaQueDeniega(comando), undefined, `${comando} esta declarado fuera de contrato y se deniega`)
+})
+
+// Ensayo de mutacion DENTRO de la prueba: la auditoria tiene que FALLAR ante cada mutacion.
+test('mutaciones de los datos o del README hacen fallar la auditoria', () => {
+  assert.deepEqual(auditar(REGLAS, README, GUARD), [], 'los datos reales deben pasar')
+  const fila = (id: string): Regla => REGLAS.find((r) => r.id === id)!
+  const sustituir = (id: string, cambio: Partial<Regla>): Regla[] => REGLAS.map((r) => (r.id === id ? { ...r, ...cambio } : r))
+  const mutaciones: [string, () => string[]][] = [
+    [
+      '(a) una regla reutilizada para una forma fuera de la tabla (`git stash drop` con el motivo y el id del reset)',
+      () => auditar([...REGLAS, { ...fila('git-reset-hard'), patron: { ...fila('git-reset-hard').patron, subcomando: 'stash', requiere: [] } }], README, GUARD)
+    ],
+    [
+      '(b) un patron mutado: git clean exige `y` en lugar de `x`',
+      () => auditar(sustituir('git-clean-fdx', { patron: { ...fila('git-clean-fdx').patron, requiere: [{ letras: 'f', largas: ['--force'] }, { letras: 'd' }, { letras: 'y' }] } }), README, GUARD)
+    ],
+    [
+      '(b2) un patron mutado: rm deja de exigir el recursivo',
+      () => auditar(sustituir('rm-rf', { patron: { ...fila('rm-rf').patron, requiere: [{ letras: 'f', largas: ['--force'] }] } }), README, GUARD)
+    ],
+    [
+      '(c) un ejemplo eliminado de los datos',
+      () => auditar(sustituir('git-push-forzado', { ejemplosDenegar: fila('git-push-forzado').ejemplosDenegar.slice(1) }), README, GUARD)
+    ],
+    [
+      '(c2) un ejemplo permitido eliminado de los datos',
+      () => auditar(sustituir('mkfs', { ejemplosPermitir: [] }), README, GUARD)
+    ],
+    [
+      '(d) una fila del README mutada (un ejemplo cambiado)',
+      () => auditar(REGLAS, README.replace('`git clean -fdX`, `git clean -fdxn`', '`git clean -fdX`, `git clean -fdxm`'), GUARD)
+    ],
+    [
+      '(d2) la nota de una fila del README mutada',
+      () => auditar(REGLAS, README.replace('`-X` (solo los ignorados) no se deniega.', '`-X` tambien se deniega.'), GUARD)
+    ],
+    [
+      '(d3) un ejemplo declarado fuera de contrato que el guardia deniega',
+      () => auditar(sustituir('git-checkout-doble-guion', { ejemplosFuera: ['git checkout -- f'] }), README, GUARD)
+    ],
+    [
+      '(e) una regla escrita a mano en el guardia',
+      () => auditar(REGLAS, README, GUARD + "\n  if (nombre === 'git') return R.reset\n")
+    ]
   ]
-  for (const [nombre, mutar] of mutaciones) {
-    const c = clon()
-    mutar(c)
-    assert.ok(comprobarContrato(c).length > 0, `la prueba no detecto: ${nombre}`)
-  }
-  // Una regla de mas en el codigo (no esta en la tabla) tambien se detecta.
-  const conExtra = (): string[] => {
-    const original = REGLAS_DEL_CODIGO as string[]
-    original.push('git stash drop')
-    try {
-      return comprobarContrato(clon())
-    } finally {
-      original.pop()
-    }
-  }
-  assert.ok(conExtra().length > 0, 'la prueba no detecto una regla extra del codigo')
+  for (const [nombre, mutar] of mutaciones) assert.ok(mutar().length > 0, `la auditoria no detecto: ${nombre}`)
+})
+
+test('todos los motivos caben en lo que Orca acepta y las filas no se repiten', () => {
+  for (const r of REGLAS) assert.ok(r.motivo.length <= MAX_MOTIVO, `${r.id}: ${r.motivo.length} caracteres`)
+  assert.equal(new Set(REGLAS.map((r) => r.id)).size, REGLAS.length)
 })

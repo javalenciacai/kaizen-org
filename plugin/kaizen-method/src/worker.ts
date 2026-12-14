@@ -24,20 +24,20 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.settings.onDidChange(() => void cargarExtras())
 
   orca.hooks.on('terminal.send', (event) => {
-    const motivo = evaluar(event.text, extras)
-    if (motivo !== undefined) {
-      orca.log(`terminal.send denegado en ${event.terminalId}`)
-      return { deny: motivo }
+    const veredicto = evaluar(event.text, extras)
+    if (veredicto !== undefined) {
+      orca.log(`terminal.send denegado en ${event.terminalId} (regla ${veredicto.id})`)
+      return { deny: veredicto.motivo }
     }
     return undefined
   })
 
   orca.hooks.on('agent.tool.before', (event) => {
     for (const comando of comandosDeHerramienta(event.input)) {
-      const motivo = evaluar(comando, extras)
-      if (motivo !== undefined) {
-        orca.log(`agent.tool.before denegado (${event.agent}, ${event.tool})`)
-        return { deny: motivo }
+      const veredicto = evaluar(comando, extras)
+      if (veredicto !== undefined) {
+        orca.log(`agent.tool.before denegado (${event.agent}, ${event.tool}; regla ${veredicto.id})`)
+        return { deny: veredicto.motivo }
       }
     }
     return undefined

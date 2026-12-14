@@ -1,83 +1,18 @@
-// Logica pura del guardia: sin importar `orca`, para probarla sola.
+// Motor del guardia: sin reglas escritas a mano.
 //
-// El texto se tokeniza como lo haria un shell antes de decidir: se separa en comandos
-// (`;`, `&&`, `||`, `|`, `&`, salto de linea, parentesis), se respetan las comillas y se
-// evalua cada comando en su posicion de comando. Una cadena entre comillas es un argumento,
-// salvo cuando la ejecuta un interprete (`sh -c`, `eval`, `pwsh -Command`) o una sustitucion
-// (`$(...)`, comillas invertidas): ahi se entra y se aplican las mismas reglas.
+// Las reglas son DATOS (`reglas.ts`, la tabla del contrato). Este modulo solo sabe:
+//   1. tokenizar el texto como lo haria un shell (comandos, comillas, redirecciones, sustituciones),
+//   2. entrar en lo que un interprete ejecuta (`sh -c`, `eval`, `pwsh -Command`) o una sustitucion,
+//   3. despachar cada orden contra las filas de la tabla con un unico algoritmo generico.
+// Cada deniego devuelve la fila que lo produjo (`id` y `motivo` salen de ella). No hay ningun
+// `switch` por orden ni por subcomando: una forma que la tabla no describe no puede denegarse.
 
-export type Regla = { id: string; porque: string; alternativa: string }
+import { MAX_MOTIVO, PATRONES_DEL_METODO, REGLAS, type Condicion, type Regla } from './reglas'
 
-const PORQUE_GENERAL =
-  'esa forma esta en la lista de comandos prohibidos del metodo Kaizen (plantillas/brief.md y FLUJO-Y-COMPUERTAS.md, seccion 4)'
+export { MAX_MOTIVO, PATRONES_DEL_METODO }
 
-const R = {
-  rm: {
-    id: 'rm -rf',
-    porque: PORQUE_GENERAL,
-    alternativa:
-      'borra solo archivos concretos con `rm <ruta>` o mueve la carpeta fuera del repo, y si hace falta una eliminacion recursiva pidesela al Owner'
-  },
-  reset: {
-    id: 'git reset --hard',
-    porque: PORQUE_GENERAL,
-    alternativa: 'descarta un archivo con `git restore <archivo>` o aparta los cambios con `git stash push -u -m <etiqueta>`'
-  },
-  checkout: {
-    id: 'git checkout --',
-    porque: PORQUE_GENERAL,
-    alternativa: 'descarta un archivo con `git restore <archivo>` o aparta los cambios con `git stash push -u -m <etiqueta>`'
-  },
-  clean: {
-    id: 'git clean -fdx',
-    porque: PORQUE_GENERAL,
-    alternativa: 'mira primero con `git clean -n` y borra solo los archivos concretos que sobran'
-  },
-  push: {
-    id: 'git push --force / -f',
-    porque:
-      'esa forma esta en la lista de comandos prohibidos del metodo Kaizen (FLUJO-Y-COMPUERTAS.md, seccion 4: no se fuerza la rama base); el plugin no sabe cual es la base y niega todo push forzado',
-    alternativa:
-      'usa un `git push` normal (tras `git fetch` e integrar los cambios remotos) o integra en local con `git merge --ff-only`'
-  },
-  mkfs: {
-    id: 'mkfs',
-    porque: PORQUE_GENERAL,
-    alternativa: 'no formatees dispositivos desde un agente: escala la tarea al Owner'
-  },
-  dd: {
-    id: 'dd if=',
-    porque: PORQUE_GENERAL,
-    alternativa: 'no leas ni escribas dispositivos con `dd` desde un agente; para copiar archivos usa `cp`'
-  },
-  remove: {
-    id: 'Remove-Item -Recurse',
-    porque: PORQUE_GENERAL,
-    alternativa: 'elimina elementos concretos con `Remove-Item <ruta>` sin `-Recurse` y pide al Owner cualquier borrado recursivo'
-  }
-} as const satisfies Record<string, Regla>
-
-/** Identificadores de las reglas que el codigo puede aplicar: deben coincidir con las filas de la tabla del README. */
-export const REGLAS_DEL_CODIGO: readonly string[] = Object.values(R).map((r) => r.id)
-
-/** Identificador de la regla que deniega `comando`, o `undefined` si pasa (sin patrones locales). */
-export function reglaQueDeniega(comando: string): string | undefined {
-  return evaluarComando(comando, 0)?.id
-}
-
-/** Los diez patrones del metodo, tal como los lista el README (para documentacion y pruebas). */
-export const PATRONES_DEL_METODO = [
-  'rm -rf',
-  'rm -fr',
-  'git reset --hard',
-  'git checkout --',
-  'git clean -fdx',
-  'git push --force',
-  'git push -f',
-  'mkfs',
-  'dd if=',
-  'Remove-Item -Recurse'
-] as const
+/** Lo que devuelve un deniego: la fila (o `local:<patron>`) y el texto exacto para el agente. */
+export type Veredicto = { id: string; motivo: string }
 
 const CANONICAS = new Set(PATRONES_DEL_METODO.map(normaliza))
 
@@ -94,19 +29,14 @@ export function extrasDelAjuste(valor: unknown): string[] {
     .filter((l) => l !== '' && !l.startsWith('#') && !CANONICAS.has(l))
 }
 
-/** Orca rechaza un motivo de mas de 500 caracteres y entonces el agente solo ve un fallo opaco: se mantiene muy por debajo. */
-export const MAX_MOTIVO = 480
-
-export function motivo(id: string, porque: string, alternativa: string): string {
-  const texto = textoMotivo(id.length > 60 ? `${id.slice(0, 57)}...` : id, porque, alternativa)
-  return texto.length <= MAX_MOTIVO ? texto : `${texto.slice(0, MAX_MOTIVO - 3)}...`
-}
-
-function textoMotivo(id: string, porque: string, alternativa: string): string {
-  return (
-    `Kaizen: se denego \`${id}\` porque ${porque}. En su lugar, ${alternativa}. ` +
+/** Motivo de un patron local del usuario (los del metodo llevan el suyo en la tabla). */
+export function motivoLocal(patron: string): string {
+  const id = patron.length > 60 ? `${patron.slice(0, 57)}...` : patron
+  const texto =
+    `Kaizen [local]: se denego \`${id}\` porque un ajuste local de esta maquina lo prohibe. ` +
+    'En su lugar, reescribe el comando sin ese fragmento o pide al Owner que lo ejecute. ' +
     'No reintentes ni esperes aprobacion de una persona: reescribe el comando con esa alternativa y continua.'
-  )
+  return texto.length <= MAX_MOTIVO ? texto : `${texto.slice(0, MAX_MOTIVO - 3)}...`
 }
 
 // ---------------------------------------------------------------- tokenizador
@@ -264,6 +194,8 @@ export function tokenizar(texto: string): Orden[] {
 // ------------------------------------------------------------ posicion de comando
 
 const BASH_LIKE = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'ash', 'fish'])
+// Opciones del interprete que toman el argumento siguiente como valor (no son la cadena a ejecutar).
+const BASH_OPCION_CON_VALOR = new Set(['--rcfile', '--init-file'])
 const POWERSHELL = new Set(['pwsh', 'powershell', 'pwsh.exe', 'powershell.exe'])
 // Envoltorios que ejecutan lo que va detras: se pelan hasta llegar a la orden real.
 const ENVOLTORIOS = new Set(['sudo', 'doas', 'nohup', 'time', 'exec', 'command', 'builtin', 'xargs', 'env', 'nice', 'ionice', 'stdbuf', 'timeout', 'setsid', 'then', 'do', 'else', 'elif', 'if', 'while', 'until', '!', '{', '}'])
@@ -302,18 +234,16 @@ function pelar(palabras: string[]): string[] {
   return palabras.slice(i)
 }
 
+type Opciones = { letras: string; largas: string[]; dobleGuion: boolean }
+
 /**
- * Lee las opciones de un subcomando distinguiendo banderas de valores. El valor de una opcion
+ * Lee las opciones de una orden distinguiendo banderas de valores. El valor de una opcion
  * (`-ofoo`, `-o foo`, `--push-option foo`) se consume ANTES de decidir si `--` cierra la lista:
  * en `-o -- origin main -f` el valor de `-o` es `--` y el `-f` sigue siendo una bandera.
  * Tras un `--` que cierra las opciones todo son rutas y no se analiza mas.
  * Devuelve las letras de banderas sueltas, los nombres de las largas (sin `=valor`) y si hubo `--`.
  */
-function leerOpciones(
-  args: string[],
-  cortaConValor: ReadonlySet<string>,
-  largaConValor: ReadonlySet<string>
-): { letras: string; largas: string[]; dobleGuion: boolean } {
+function leerOpciones(args: string[], cortaConValor: ReadonlySet<string>, largaConValor: ReadonlySet<string>): Opciones {
   let letras = ''
   const largas: string[] = []
   for (let i = 0; i < args.length; i++) {
@@ -338,45 +268,77 @@ function leerOpciones(
   return { letras, largas, dobleGuion: false }
 }
 
-function evaluarRm(args: string[]): Regla | undefined {
-  const { letras, largas } = leerOpciones(args, new Set(), new Set())
-  const recursivo = /[rR]/.test(letras) || largas.includes('--recursive')
-  const forzado = /f/.test(letras) || largas.includes('--force')
-  return recursivo && forzado ? R.rm : undefined
+function cumple(c: Condicion, opc: Opciones, args: readonly string[]): boolean {
+  if (c.letras !== undefined && [...c.letras].some((l) => opc.letras.includes(l))) return true
+  if (c.largas?.some((l) => opc.largas.includes(l))) return true
+  if (c.dobleGuion && opc.dobleGuion) return true
+  const prefijo = c.argumentoCon
+  if (prefijo !== undefined && args.some((a) => a.startsWith(prefijo))) return true
+  const p = c.parametro
+  if (p !== undefined) {
+    // Parametro de PowerShell o abreviatura suya, con o sin `:valor`, sin distinguir mayusculas.
+    return args.some((a) => {
+      if (!a.startsWith('-')) return false
+      const nombre = a.slice(1).split(':')[0]!.toLowerCase()
+      return nombre.length >= p.minimo && p.nombre.startsWith(nombre)
+    })
+  }
+  return false
 }
 
-const PUSH_CORTA_VALOR = new Set(['o'])
-const PUSH_LARGA_VALOR = new Set(['--push-option', '--repo', '--receive-pack', '--exec'])
-const CHECKOUT_CORTA_VALOR = new Set(['b', 'B'])
-const CHECKOUT_LARGA_VALOR = new Set(['--orphan', '--conflict', '--pathspec-from-file'])
-const CLEAN_CORTA_VALOR = new Set(['e'])
-const CLEAN_LARGA_VALOR = new Set(['--exclude'])
-
-const GIT_FLAG_CON_VALOR = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--exec-path', '--super-prefix', '--config-env'])
-
-function evaluarGit(args: string[]): Regla | undefined {
-  let i = 0
-  while (i < args.length && args[i]!.startsWith('-')) i += GIT_FLAG_CON_VALOR.has(args[i]!) ? 2 : 1
-  const sub = args[i]
-  const resto = args.slice(i + 1)
-  switch (sub) {
-    case 'reset':
-      return leerOpciones(resto, new Set(), new Set()).largas.includes('--hard') ? R.reset : undefined
-    case 'checkout':
-      return leerOpciones(resto, CHECKOUT_CORTA_VALOR, CHECKOUT_LARGA_VALOR).dobleGuion ? R.checkout : undefined
-    case 'clean': {
-      const { letras, largas } = leerOpciones(resto, CLEAN_CORTA_VALOR, CLEAN_LARGA_VALOR)
-      if (largas.includes('--dry-run') || /n/.test(letras)) return undefined
-      const f = /f/.test(letras) || largas.includes('--force')
-      return f && /d/.test(letras) && /x/.test(letras) ? R.clean : undefined
-    }
-    case 'push': {
-      const { letras, largas } = leerOpciones(resto, PUSH_CORTA_VALOR, PUSH_LARGA_VALOR)
-      return largas.includes('--force') || largas.includes('--force-with-lease') || /f/.test(letras) ? R.push : undefined
-    }
-    default:
-      return undefined
+/** Aplica UNA fila a una orden ya pelada: el mismo algoritmo para todas. */
+function aplica(regla: Regla, nombre: string, args: string[]): boolean {
+  const p = regla.patron
+  const coincide = nombre === p.orden || (p.sufijoConPunto === true && nombre.startsWith(`${p.orden}.`))
+  if (!coincide) return false
+  let resto = args
+  if (p.subcomando !== undefined) {
+    let i = 0
+    const globales = new Set(p.globalesConValor ?? [])
+    while (i < args.length && args[i]!.startsWith('-')) i += globales.has(args[i]!) ? 2 : 1
+    if (args[i] !== p.subcomando) return false
+    resto = args.slice(i + 1)
   }
+  const opc = leerOpciones(resto, new Set(p.cortaConValor ?? ''), new Set(p.largaConValor ?? []))
+  if (p.salvo?.some((c) => cumple(c, opc, resto))) return false
+  return p.requiere.every((c) => cumple(c, opc, resto))
+}
+
+/**
+ * Cadena que ejecuta un interprete tipo `sh`. Solo se leen las OPCIONES del interprete: se para en el
+ * primer argumento que no es una opcion (el script) porque lo que sigue es del script, no del interprete.
+ */
+function cadenaDeShell(args: string[]): string | undefined {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!
+    if (a === '--' || !/^[-+]/.test(a)) return undefined // fin de opciones o nombre de script
+    if (BASH_OPCION_CON_VALOR.has(a)) {
+      i++
+      continue
+    }
+    if (/^-[A-Za-z]+$/.test(a)) {
+      if (a.includes('c')) return args[i + 1] // `-c`, `-lc`: la cadena que sigue se ejecuta
+      if (/[oO]$/.test(a)) i++ // `-o nombre`, `-O opcion`: toman valor
+    } else if (/^\+[oO]$/.test(a)) i++
+  }
+  return undefined
+}
+
+// Opciones de PowerShell que toman valor: su argumento no es la orden.
+const PS_CON_VALOR = new Set(['-executionpolicy', '-ep', '-windowstyle', '-w', '-workingdirectory', '-wd', '-inputformat', '-outputformat', '-configurationname', '-version', '-psconsolefile'])
+
+/** Cadena que ejecuta `pwsh -Command ...`; `-File` y cualquier argumento posicional son del script. */
+function cadenaDePowerShell(args: string[]): string | undefined {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!.toLowerCase()
+    if (/^-(c|co|com|comm|comma|comman|command)$/.test(a)) return args.slice(i + 1).join(' ')
+    if (!a.startsWith('-')) return undefined
+    if (PS_CON_VALOR.has(a) || a === '-file' || a === '-f') {
+      if (a === '-file' || a === '-f') return undefined
+      i++
+    }
+  }
+  return undefined
 }
 
 function evaluarOrden(orden: Orden, prof: number): Regla | undefined {
@@ -388,27 +350,16 @@ function evaluarOrden(orden: Orden, prof: number): Regla | undefined {
   if (p.length === 0) return undefined
   const nombre = base(p[0]!).toLowerCase()
   const args = p.slice(1)
-  if (nombre === 'rm') return evaluarRm(args)
-  if (nombre === 'git') return evaluarGit(args)
-  if (/^mkfs(\..+)?$/.test(nombre)) return R.mkfs
-  if (nombre === 'dd') return args.some((a) => a.startsWith('if=')) ? R.dd : undefined
-  if (nombre === 'remove-item') {
-    return args.some((a) => /^-r(e(c(u(r(se?)?)?)?)?)?(:.*)?$/i.test(a)) ? R.remove : undefined
-  }
+  const regla = reglasActivas.find((r) => aplica(r, nombre, args))
+  if (regla) return regla
   if (nombre === 'eval') return evaluarComando(args.join(' '), prof + 1)
   if (BASH_LIKE.has(nombre)) {
-    // `sh -c "..."`, `bash -lc "..."`: la cadena que sigue a la opcion con `c` se ejecuta.
-    for (let i = 0; i < args.length; i++) {
-      const a = args[i]!
-      if (/^-[A-Za-z]*c[A-Za-z]*$/.test(a) && args[i + 1] !== undefined) return evaluarComando(args[i + 1]!, prof + 1)
-    }
-    return undefined
+    const cadena = cadenaDeShell(args)
+    return cadena === undefined ? undefined : evaluarComando(cadena, prof + 1)
   }
   if (POWERSHELL.has(nombre)) {
-    for (let i = 0; i < args.length; i++) {
-      if (/^-(c|co|com|comm|comma|comman|command)$/i.test(args[i]!)) return evaluarComando(args.slice(i + 1).join(' '), prof + 1)
-    }
-    return undefined
+    const cadena = cadenaDePowerShell(args)
+    return cadena === undefined ? undefined : evaluarComando(cadena, prof + 1)
   }
   return undefined
 }
@@ -423,19 +374,32 @@ function evaluarComando(texto: string, prof: number): Regla | undefined {
   return undefined
 }
 
-/** Devuelve el motivo de rechazo o `undefined` si el comando puede pasar. Sincrono: decide antes de cualquier espera. */
-export function evaluar(comando: string, extras: readonly string[] = []): string | undefined {
+// El guardia usa las filas de la tabla; `conReglas` permite a las pruebas ensayar tablas mutadas.
+let reglasActivas: readonly Regla[] = REGLAS
+
+/** Ejecuta `fn` con otra tabla de reglas (solo para pruebas de mutacion). */
+export function conReglas<T>(reglas: readonly Regla[], fn: () => T): T {
+  const anteriores = reglasActivas
+  reglasActivas = reglas
+  try {
+    return fn()
+  } finally {
+    reglasActivas = anteriores
+  }
+}
+
+/** Fila de la tabla que deniega `comando`, o `undefined` si pasa (sin patrones locales). */
+export function reglaQueDeniega(comando: string): Regla | undefined {
+  return evaluarComando(comando, 0)
+}
+
+/** Veredicto de rechazo (fila + motivo) o `undefined` si el comando puede pasar. Sincrono: decide antes de cualquier espera. */
+export function evaluar(comando: string, extras: readonly string[] = []): Veredicto | undefined {
   const regla = evaluarComando(comando, 0)
-  if (regla) return motivo(regla.id, regla.porque, regla.alternativa)
+  if (regla) return { id: regla.id, motivo: regla.motivo }
   const bajo = comando.toLowerCase()
   for (const extra of extras) {
-    if (bajo.includes(extra)) {
-      return motivo(
-        extra,
-        'un ajuste local de esta maquina lo prohibe',
-        'reescribe el comando sin ese fragmento o pide al Owner que lo ejecute'
-      )
-    }
+    if (bajo.includes(extra)) return { id: `local:${extra}`, motivo: motivoLocal(extra) }
   }
   return undefined
 }

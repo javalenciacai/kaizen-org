@@ -1,4 +1,4 @@
-# Plugin de Orca · `kaizen-method` v0.1.3
+# Plugin de Orca · `kaizen-method` v0.2.0
 
 Convierte en máquina una parte de las reglas del método que hoy son prosa. [`plantillas/brief.md`](../../plantillas/brief.md) prohíbe `rm -rf`, `git reset --hard`, `git checkout --`, `Remove-Item -Recurse` y `push --force`, y la sección 4 de [`FLUJO-Y-COMPUERTAS.md`](../../FLUJO-Y-COMPUERTAS.md) prohíbe forzar el push sobre la rama base. Un documento no impide nada; un hook sí.
 
@@ -21,20 +21,20 @@ Requiere Orca `>=1.4.276`. El plugin es `trusted-worker`: ejecuta código en la 
 
 ### Qué bloqueamos
 
-La tabla es **el contrato completo**: se bloquean estas formas y solo estas (más, en cada máquina, las líneas que la persona añada en el ajuste `patronesProhibidos`, que son decisión suya). La prueba `los ejemplos de la tabla del README…` de [`src/worker.test.ts`](src/worker.test.ts) lee esta tabla y comprueba, en las dos rutas, que cada ejemplo de las dos columnas se comporta como dice, que cada patrón se deniega tal cual y que el conjunto de reglas del código es exactamente el de las filas: ni una más ni una menos.
+La tabla es **el contrato completo**: se bloquean estas formas y solo estas (más, en cada máquina, las líneas que la persona añada en el ajuste `patronesProhibidos`, que son decisión suya). **La tabla es la única fuente de verdad:** es generada de los datos de [`src/reglas.ts`](src/reglas.ts), de los que también se derivan el guardia (no tiene ninguna regla escrita a mano), el motivo de cada rechazo y las pruebas. Cada fila lleva un `id` que aparece en el rechazo. [`src/worker.test.ts`](src/worker.test.ts) genera una prueba por fila, comprueba que lo que el guardia deniega es exactamente lo que dicen los datos y que este README contiene, tal cual, el texto que los datos generan (patrones, ejemplos y notas); si dejan de coincidir, la prueba falla.
 
-| # | Patrón | Se deniega (ejemplos) | No se deniega (ejemplos) |
-| ---: | --- | --- | --- |
-| 1 | `rm -rf` | `rm -rf /`, `rm -r -f x`, `rm -R -f x`, `rm --recursive --force x`, `sudo rm -rf x`, `bash -c "rm -rf x"` | `rm x`, `rm -r x`, `rm -f x`, `echo "(rm -rf x)"` |
-| 2 | `rm -fr` | `rm -fr build` (misma regla que el 1) | `rm -f x` |
-| 3 | `git reset --hard` | `git reset --hard; echo ok`, `git -C repo reset --hard`, `bash -c "git reset --hard"` | `git reset --soft HEAD~1`, `git reset HEAD f`, `git reset HEAD -- --hard` |
-| 4 | `git checkout --` | `git checkout -- src/app.ts` | `git checkout -b rama`, `git restore f` |
-| 5 | `git clean -fdx` | `git clean -fdx`, `git clean -xdf`, `git clean -f -d -x` | `git clean -n`, `git clean -fd`, `git clean -fdX`, `git clean -fdxn` |
-| 6 | `git push --force` | `git push --force origin main`, `git push --force-with-lease origin main`, `git push --force-with-lease=<ref>:<sha> origin main:main` | `git push origin rama`, `git push --follow-tags`, `git push -o -- origin main` |
-| 7 | `git push -f` | `git push -f origin rama`, `git push origin rama -f`, `git push -uf origin rama`, `git push -4f origin rama`, `git push -6f origin rama`, `git push -o -- origin main -f` | `git push origin rama`, `git push -ofoo origin rama`, `git log -4`, `git log -4 --oneline` |
-| 8 | `mkfs` | `mkfs.ext4 /dev/sda`, `mkfs /dev/sdb1` | `grep -rn mkfs docs/` |
-| 9 | `dd if=` | `dd if=/dev/zero of=/dev/sda` | `echo "dd if=/dev/zero"`, `git diff HEAD --stat` |
-| 10 | `Remove-Item -Recurse` | `Remove-Item -Recurse .\x`, `Get-ChildItem \| Remove-Item -Path x -Recurse -Force` | `Remove-Item x`, `Get-ChildItem -Recurse` |
+<!-- reglas:tabla:inicio -->
+| # | Patrones | Se deniega (ejemplos) | No se deniega (ejemplos) | Alcance y límite |
+| ---: | --- | --- | --- | --- |
+| 1 | `rm -rf`, `rm -fr` | `rm -rf /`, `rm -fr build`, `rm -r -f x`, `rm -R -f x`, `rm --recursive --force x`, `sudo rm -rf x`, `bash -c "rm -rf x"` | `rm x`, `rm -r x`, `rm -f x`, `echo "(rm -rf x)"`, `bash script.sh -c "rm -rf x"` | Recursivo (`-r`, `-R`, `--recursive`) y forzado (`-f`, `--force`) a la vez, en cualquier orden y repartidos en varias opciones. `rm -r` solo o `rm -f` solo no se deniegan. El `-c` que sigue al nombre de un script (`bash script.sh -c ...`) es un argumento del script, no del intérprete, y no se analiza. |
+| 2 | `git reset --hard` | `git reset --hard; echo ok`, `git -C repo reset --hard`, `bash -c "git reset --hard"` | `git reset --soft HEAD~1`, `git reset HEAD f`, `git reset HEAD -- --hard` | `git reset` con `--hard`, con o sin opciones globales de `git` delante (`-C dir`). Tras un `--` que cierra las opciones todo son rutas. |
+| 3 | `git checkout --` | `git checkout -- src/app.ts` | `git checkout -b rama`, `git restore f` | Solo la forma con `--` (descartar archivos). `git checkout .` y las demás formas no se deniegan. |
+| 4 | `git clean -fdx` | `git clean -fdx`, `git clean -xdf`, `git clean -f -d -x` | `git clean -n`, `git clean -fd`, `git clean -fdX`, `git clean -fdxn` | `f` (o `--force`), `d` y `x` minúscula, sin `-n`/`--dry-run`. `-X` (solo los ignorados) no se deniega. |
+| 5 | `git push --force`, `git push -f` | `git push --force origin main`, `git push --force-with-lease origin main`, `git push --force-with-lease=main:abc123 origin main:main`, `git push -f origin rama`, `git push origin rama -f`, `git push -uf origin rama`, `git push -4f origin rama`, `git push -6f origin rama`, `git push -o -- origin main -f` | `git push origin rama`, `git push --follow-tags`, `git push -o -- origin main`, `git push -ofoo origin rama`, `git log -4`, `git log -4 --oneline` | Las opciones `--force`, `--force-with-lease` (con o sin `=valor`) y `-f` (suelta o dentro de un grupo, también `-4f` y `-6f`), **en cualquier rama**: el plugin no sabe cuál es la base de cada repositorio. La forma de refspec con `+` (`git push origin +rama`) y `--force-if-includes` **no** están en la fila: quedan fuera de contrato y pasan. |
+| 6 | `mkfs` | `mkfs.ext4 /dev/sda`, `mkfs /dev/sdb1` | `grep -rn mkfs docs/` | `mkfs` y `mkfs.<tipo>` como orden; el nombre en un argumento no cuenta. |
+| 7 | `dd if=` | `dd if=/dev/zero of=/dev/sda` | `echo "dd if=/dev/zero"`, `git diff HEAD --stat` | `dd` con un argumento `if=`. |
+| 8 | `Remove-Item -Recurse` | `Remove-Item -Recurse .\x`, `Get-ChildItem \| Remove-Item -Path x -Recurse -Force` | `Remove-Item x`, `Get-ChildItem -Recurse` | `Remove-Item` con `-Recurse` o su abreviatura (`-r`, `-rec`…). Los alias (`ri`, `del`) y las demás órdenes de PowerShell no se cubren. |
+<!-- reglas:tabla:fin -->
 
 Cómo se leen las formas de la tabla (esto describe el análisis, no amplía el contrato):
 
@@ -42,39 +42,56 @@ Cómo se leen las formas de la tabla (esto describe el análisis, no amplía el 
 2. Lo que va entre comillas es un **argumento**, no una orden (`echo "error: rm -rf"` y `git commit -m "a; git push -f"` pasan), salvo lo que se ejecuta de verdad: `sh -c`, `bash -c`, `zsh -c`, `dash -c` (y `-lc`), `eval`, `pwsh -Command`, `$(...)` y las comillas invertidas, también dentro de comillas dobles, hasta 6 niveles. El paréntesis de una sustitución que está entre comillas o escapado no la cierra.
 3. Las **redirecciones** (`>`, `>>`, `2>`, `2>&1`, `<`, `&>`) se separan del argumento al que van pegadas: `git push --force>/dev/null` es `--force` más una redirección.
 4. Se distinguen **banderas de valores**: en `git push -ofoo` el `foo` es un valor (`-o` es `--push-option`); lo mismo con `--push-option`, `--repo`, `--receive-pack`, `--exec` y `git clean -e`. El valor de una opción se consume **antes** de decidir que `--` cierra las opciones, y tras un `--` que sí las cierra todo son rutas. Un grupo de banderas cortas que **empieza por un dígito** (`-4f`) sigue siendo un grupo de banderas: `git push -4f` fuerza la actualización, así que se deniega, igual que `-6f`.
-5. Detalle de las reglas: `rm` con recursivo (`-r`, `-R`, `--recursive`) **y** forzado (`-f`, `--force`); `git clean` con `f` (o `--force`), `d` y `x` minúscula, sin `-n`/`--dry-run`; `git push` con `--force`, `--force-with-lease` (con o sin `=valor`) o `-f`; `mkfs` y `mkfs.<tipo>`; `dd` con un argumento `if=`; `Remove-Item` con `-Recurse` (o su abreviatura `-r`/`-rec`…).
+5. El alcance exacto de cada fila (qué opciones cuentan y cuáles no) es la última columna de la tabla; no hay más reglas que las de la tabla.
 
-**Regla de la rama base: se deniega todo push forzado.** `FLUJO-Y-COMPUERTAS.md` (sección 4) prohíbe `--force` **y `--force-with-lease`** sobre la rama base. El plugin deniega cualquier `git push` forzado, aunque la rama no sea la base: no sabe cuál es la base de cada repositorio y adivinarlo sería peor. La alternativa es un `git push` normal (tras `git fetch` e integrar) o `git merge --ff-only` en local; si una rama propia necesita de verdad un push forzado, lo ejecuta una persona en su terminal, que nunca pasa por el hook.
+**Push forzado: la promesa son las opciones de la fila.** `FLUJO-Y-COMPUERTAS.md` (sección 4) prohíbe forzar el push sobre la rama base. El plugin no sabe cuál es la base de cada repositorio, así que deniega las **opciones** `--force`, `--force-with-lease` (con o sin `=valor`) y `-f` de `git push` **en cualquier rama**. **No** promete bloquear cualquier forma de forzar un push: la forma de refspec con `+` (`git push origin +rama`) y `--force-if-includes` quedan **fuera de contrato** y pasan (véase abajo). La alternativa es un `git push` normal (tras `git fetch` e integrar) o `git merge --ff-only` en local; si una rama propia necesita de verdad un push forzado, lo ejecuta una persona en su terminal, que nunca pasa por el hook.
 
 ### Qué NO bloqueamos
 
-Sin eufemismos: **cualquier escritura que no esté en la tabla anterior puede pasar**, y entre las que sí están, un shell ofrece formas exóticas que este análisis no reconoce. Estas pasan hoy (la prueba comprueba que siguen pasando, para que esta lista no mienta):
+Sin eufemismos: **cualquier escritura que no esté en la tabla anterior puede pasar**, y entre las que sí están, un shell ofrece formas exóticas que este análisis no reconoce. Esta sección también se genera de los datos (campos `ejemplosFuera` de cada fila y `FUERA_GENERAL`) y la prueba comprueba que todo lo que lista sigue pasando, para que no mienta:
 
+<!-- reglas:fuera:inicio -->
 ```text
 rm -r build
+git checkout .
 git clean -fdX
 git push --force-if-includes origin main
-git checkout .
 git push origin +main
 ri -r build
 find . -delete
 git branch -D rama
+git stash drop
 eval "$(echo cm0gLXJm | base64 -d)"
 cmd=rm; $cmd -rf x
 sh -c "$(printf 'rm -%s x' rf)"
 ```
 
-Además no se bloquea: los equivalentes de PowerShell que no figuran en la tabla (alias como `ri` o `del`), las opciones de `rm`, `git clean` o `git push` en formas que la tabla no enumera, un script cuyo contenido tiene el patrón (`bash script.sh`), más de 6 niveles de anidamiento de intérpretes (no se analizan), el contenido de `Write` o `Edit`, y todo lo que una persona teclea en un terminal. Un `rm -rf x` suelto dentro de un `heredoc` sí se deniega (las líneas del `heredoc` se tratan como comandos) aunque solo se escriba a un fichero: es un falso positivo conocido.
+- Fila `rm-rf`: `rm -r build`. Recursivo (`-r`, `-R`, `--recursive`) y forzado (`-f`, `--force`) a la vez, en cualquier orden y repartidos en varias opciones. `rm -r` solo o `rm -f` solo no se deniegan. El `-c` que sigue al nombre de un script (`bash script.sh -c ...`) es un argumento del script, no del intérprete, y no se analiza.
+- Fila `git-checkout-doble-guion`: `git checkout .`. Solo la forma con `--` (descartar archivos). `git checkout .` y las demás formas no se deniegan.
+- Fila `git-clean-fdx`: `git clean -fdX`. `f` (o `--force`), `d` y `x` minúscula, sin `-n`/`--dry-run`. `-X` (solo los ignorados) no se deniega.
+- Fila `git-push-forzado`: `git push --force-if-includes origin main`, `git push origin +main`. Las opciones `--force`, `--force-with-lease` (con o sin `=valor`) y `-f` (suelta o dentro de un grupo, también `-4f` y `-6f`), **en cualquier rama**: el plugin no sabe cuál es la base de cada repositorio. La forma de refspec con `+` (`git push origin +rama`) y `--force-if-includes` **no** están en la fila: quedan fuera de contrato y pasan.
+- `ri -r build`: un alias de PowerShell no es `Remove-Item`.
+- `find . -delete`: borra sin `rm`.
+- `git branch -D rama`: otras órdenes destructivas de `git` no están en la tabla.
+- `git stash drop`: descarta un stash; no está en la tabla.
+- `eval "$(echo cm0gLXJm | base64 -d)"`: una orden construida en tiempo de ejecución no se puede leer.
+- `cmd=rm; $cmd -rf x`: una orden que sale de una variable no se resuelve.
+- `sh -c "$(printf 'rm -%s x' rf)"`: una cadena armada por otra orden no se evalúa.
+<!-- reglas:fuera:fin -->
+
+Además no se bloquea: los equivalentes de PowerShell que no figuran en la tabla (alias como `ri` o `del`), las opciones de `rm`, `git clean` o `git push` en formas que la tabla no enumera (por ejemplo, el refspec con `+`), un script cuyo contenido tiene el patrón (`bash script.sh`; sus argumentos, como el `-c` de `bash script.sh -c "rm -rf x"`, son del script y no se analizan), más de 6 niveles de anidamiento de intérpretes (no se analizan), el contenido de `Write` o `Edit`, y todo lo que una persona teclea en un terminal. Un `rm -rf x` suelto dentro de un `heredoc` sí se deniega (las líneas del `heredoc` se tratan como comandos) aunque solo se escriba a un fichero: es un falso positivo conocido.
 
 **Esto es un veto contra accidentes, no un límite de seguridad.** No impide que alguien o algo que quiera borrar datos lo consiga. Un veto que produce falsa confianza es peor que no tener veto: por eso se declara aquí lo que no cubre, y los mensajes de rechazo solo afirman que *esa forma* está en la lista, nunca que lo peligroso esté bloqueado.
 
 ### Por qué así
 
-El contrato es finito a propósito, para que sea **verificable**: una lista cerrada de formas, cada una con su prueba, se puede comprobar entera; «cualquier comando destructivo» no, porque cada rareza de shell sería un hueco nuevo. Ampliar el contrato exige ampliar la tabla y sus pruebas, y la prueba falla si el código y la tabla dejan de coincidir.
+El contrato es finito a propósito, para que sea **verificable**: una lista cerrada de formas, cada una con su prueba, se puede comprobar entera; «cualquier comando destructivo» no, porque cada rareza de shell sería un hueco nuevo. Ampliar el contrato exige añadir una fila a los datos con sus ejemplos y regenerar el README (véase [Desarrollo](#desarrollo)); como el guardia, las pruebas y los textos se derivan de esa fila, no pueden desincronizarse: si se toca uno sin tocar los demás, la prueba falla.
 
-**Mensaje de rechazo.** Un rechazo que el agente no ve se confunde con un cuelgue (esto se razonó a partir de lo observado en el arnés de trabajo, no se midió con un agente vivo): el agente se queda esperando a una persona. Por eso el motivo está escrito como una instrucción: dice por qué, qué hacer en su lugar y que no hay que esperar ni reintentar. Orca **rechaza un motivo de más de 500 caracteres** (el agente vería solo «worker failed and denies on error», sin instrucciones), así que el plugin lo mantiene en 480 como máximo y las pruebas lo comprueban para cada patrón y por las dos rutas. Por ejemplo:
+**Mensaje de rechazo.** Un rechazo que el agente no ve se confunde con un cuelgue (esto se razonó a partir de lo observado en el arnés de trabajo, no se midió con un agente vivo): el agente se queda esperando a una persona. Por eso el motivo está escrito como una instrucción: dice por qué, qué hacer en su lugar y que no hay que esperar ni reintentar. Orca **rechaza un motivo de más de 500 caracteres** (el agente vería solo «worker failed and denies on error», sin instrucciones), así que el plugin lo mantiene en 480 como máximo y las pruebas lo comprueban para cada patrón y por las dos rutas. Cada fila tiene su texto en los datos, con su `id`. Por ejemplo, el de la fila `git-reset-hard`:
 
-> Kaizen: se denegó `git reset --hard` porque esa forma está en la lista de comandos prohibidos del método Kaizen (plantillas/brief.md y FLUJO-Y-COMPUERTAS.md, sección 4). En su lugar, descarta un archivo con `git restore <archivo>` o aparta los cambios con `git stash push -u -m <etiqueta>`. No reintentes ni esperes aprobación de una persona: reescribe el comando con esa alternativa y continúa.
+<!-- reglas:motivo:inicio -->
+> Kaizen [git-reset-hard]: se denego `git reset --hard` porque esa forma esta en la lista de comandos prohibidos del metodo Kaizen (plantillas/brief.md y FLUJO-Y-COMPUERTAS.md, seccion 4). En su lugar, descarta un archivo con `git restore <archivo>` o aparta los cambios con `git stash push -u -m <etiqueta>`. No reintentes ni esperes aprobacion de una persona: reescribe el comando con esa alternativa y continua.
+<!-- reglas:motivo:fin -->
 
 ### Comandos de la paleta
 
@@ -133,6 +150,8 @@ npx -p typescript tsc -p plugin/kaizen-method   # tras `orca plugin types plugin
 ```
 
 `orca plugin types` escribe `.orca/types/`, que está ignorado por Git.
+
+La tabla, «Qué NO bloqueamos» y el motivo de ejemplo de este README son bloques entre marcas `<!-- reglas:… -->` generados de `src/reglas.ts`. Tras cambiar una fila, imprime los bloques con `node --experimental-strip-types -e "import('./src/reglas.ts').then((m) => console.log(m.bloqueTabla()))"` (y `bloqueFuera`, `bloqueMotivo('git-reset-hard')`) y pégalos en su sitio; la prueba `estructura…` falla mientras no coincidan.
 
 ## Catálogo
 

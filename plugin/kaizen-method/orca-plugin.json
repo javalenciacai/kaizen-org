@@ -1,0 +1,69 @@
+{
+  "manifestVersion": 2,
+  "id": "kaizen-method",
+  "name": "Kaizen Method",
+  "version": "0.1.0",
+  "description": "Convierte en maquina las reglas del metodo Kaizen: deniega los comandos destructivos que el metodo prohibe y activa el Ciclo de Gobierno semanal.",
+  "engines": {
+    "orca": ">=1.4.276"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "capabilities": [
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "automation:read"
+    },
+    {
+      "kind": "automation:write"
+    },
+    {
+      "kind": "settings:own"
+    },
+    {
+      "kind": "notifications:show"
+    }
+  ],
+  "contributes": {
+    "hooks": [
+      {
+        "event": "terminal.send",
+        "onError": "deny"
+      },
+      {
+        "event": "agent.tool.before",
+        "onError": "deny"
+      }
+    ],
+    "commands": [
+      {
+        "id": "kaizen.activarCiclo",
+        "title": "Kaizen: activar el ciclo semanal"
+      },
+      {
+        "id": "kaizen.estadoCiclo",
+        "title": "Kaizen: estado del ciclo"
+      }
+    ],
+    "settings": [
+      {
+        "key": "patronesProhibidos",
+        "title": "Patrones prohibidos",
+        "description": "Uno por linea. La lista del metodo siempre manda y no se puede quitar: las lineas que repiten un patron del metodo se ignoran y las demas se anaden como texto literal (sin distinguir mayusculas) en cualquier parte del comando.",
+        "type": "string",
+        "multiline": true,
+        "default": "rm -rf\nrm -fr\ngit reset --hard\ngit checkout --\ngit clean -fdx\ngit push --force\ngit push -f\nmkfs\ndd if=\nRemove-Item -Recurse"
+      },
+      {
+        "key": "proyecto",
+        "title": "Proyecto del repo",
+        "description": "Nombre del proyecto de Orca sobre el que corre el Ciclo de Gobierno semanal.",
+        "type": "string",
+        "default": "kaizen-org"
+      }
+    ]
+  }
+}

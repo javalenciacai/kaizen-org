@@ -6,10 +6,13 @@ never relies on OS-specific kernel filesystems or Unix-only stdlib modules).
 
 Checks: UTF-8 validity, zero CR bytes, zero UTF-8 BOM, CONSTITUCION.md
 length, canonical verdict line, public repository boundary (files + full git
-log patches) and relative Markdown links. The optional `--evidencia <ruta>`
-flag also validates a delivery evidence file with the complementary
-`scripts/check_evidencia.py`; without that flag the default semantics do not
-change.
+log patches) and relative Markdown links. Optional flags keep default semantics
+unchanged when omitted:
+  - `--evidencia <ruta>`: validates a delivery evidence file via `check_evidencia.py`.
+  - `--check-ff <base> <head>`: verifies strict fast-forward (`merge-base --is-ancestor`),
+    linear history (no merge commits) and public boundary across `<base>..<head>`.
+  - `--check-text <ruta>`: checks UTF-8/LF/no-BOM and public boundary on an external
+    text file (e.g. a PR description before publishing).
 """
 
 from __future__ import annotations
@@ -242,6 +245,87 @@ def check_markdown_links(
     return checked, violations
 
 
+def scan_text_bytes(source_label: str, raw_bytes: bytes) -> List[str]:
+    """Valida higiene UTF-8/LF/sin BOM y frontera publica sobre bytes de texto."""
+    violations: List[str] = []
+    if b"\r" in raw_bytes:
+        violations.append(f"[hygiene:crlf] {source_label} contains CR (\\r) bytes")
+    violations.extend(scan_bom(source_label, raw_bytes))
+    try:
+        text = raw_bytes.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        violations.append(f"[hygiene:utf8] {source_label} is not valid UTF-8: {exc}")
+        return violations
+    violations.extend(scan_boundary_text(source_label, text))
+    return violations
+
+
+def find_merge_commits(rev_list_parents_text: str) -> List[str]:
+    """Devuelve los commits con mas de un padre en la salida de `git rev-list --parents`."""
+    merges: List[str] = []
+    for line in rev_list_parents_text.splitlines():
+        parts = line.split()
+        if len(parts) > 2:
+            merges.append(parts[0])
+    return merges
+
+
+def check_text_file(text_path: Path) -> List[str]:
+    """Verifica higiene y frontera publica sobre un fichero externo (p. ej. cuerpo de PR)."""
+    if not text_path.exists():
+        return [f"[text:missing] {text_path} does not exist"]
+    if not text_path.is_file():
+        return [f"[text:not_file] {text_path} is not a file"]
+    return scan_text_bytes(str(text_path), text_path.read_bytes())
+
+
+def check_fast_forward(repo_root: Path, base_ref: str, head_ref: str) -> List[str]:
+    """Verifica precondicion fast-forward, historia lineal y frontera en `<base>..<head>`."""
+    violations: List[str] = []
+    try:
+        base_sha = run_git(repo_root, ["rev-parse", "--verify", f"{base_ref}^{{commit}}"]).decode("utf-8").strip()
+    except RuntimeError as exc:
+        return [f"[ff:base] invalid base ref {base_ref!r}: {exc}"]
+    try:
+        head_sha = run_git(repo_root, ["rev-parse", "--verify", f"{head_ref}^{{commit}}"]).decode("utf-8").strip()
+    except RuntimeError as exc:
+        return [f"[ff:head] invalid head ref {head_ref!r}: {exc}"]
+
+    anc = subprocess.run(
+        ["git", "merge-base", "--is-ancestor", base_sha, head_sha],
+        cwd=str(repo_root),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=False,
+    )
+    if anc.returncode != 0:
+        violations.append(
+            f"[ff:not_ancestor] {base_ref} ({base_sha}) is not an ancestor of "
+            f"{head_ref} ({head_sha}); rebase and revalidate instead of force-pushing"
+        )
+        return violations
+
+    commit_range = f"{base_sha}..{head_sha}"
+    parents_out = run_git(repo_root, ["rev-list", "--parents", commit_range]).decode("utf-8")
+    for merge_sha in find_merge_commits(parents_out):
+        violations.append(
+            f"[ff:merge_commit] commit {merge_sha} in {commit_range} has multiple parents"
+        )
+
+    log_raw = run_git(
+        repo_root,
+        ["log", "--format=%H%n%an <%ae>%n%cn <%ce>%n%B", commit_range],
+    )
+    violations.extend(
+        scan_boundary_text("ff-commits", log_raw.decode("utf-8", errors="replace"))
+    )
+    patches_raw = run_git(repo_root, ["log", "-p", commit_range])
+    violations.extend(
+        scan_boundary_text("ff-patches", patches_raw.decode("utf-8", errors="replace"))
+    )
+    return violations
+
+
 def run_in_memory_tests() -> None:
     synthetic_samples: List[Tuple[str, str]] = [
         ("orca_internal_handle", "struct" + "worker_" + "abcdef01"),
@@ -282,6 +366,42 @@ def run_in_memory_tests() -> None:
             "In-memory test failed: utf8_bom reported on a file without BOM"
         )
 
+    # Texto externo (p. ej. cuerpo de PR): detecta CRLF, BOM y correos/rutas/UUIDs.
+    clean_pr_body = b"PR limpio con cambio acotado en FLUJO-Y-COMPUERTAS.md.\n"
+    if scan_text_bytes("synthetic-pr-body", clean_pr_body):
+        raise AssertionError(
+            "In-memory test failed: clean synthetic PR body reported violations"
+        )
+    dirty_pr_body = (
+        UTF8_BOM
+        + ("Autor: user" + "@example.com\r\n").encode("utf-8")
+    )
+    dirty_violations = scan_text_bytes("synthetic-pr-body", dirty_pr_body)
+    for expected in ("[hygiene:crlf]", "[hygiene:bom]", "[boundary:personal_email]"):
+        if not any(expected in v for v in dirty_violations):
+            raise AssertionError(
+                f"In-memory test failed: {expected} not detected in synthetic PR body"
+            )
+
+    # Historia lineal fast-forward: detecta commits con >1 padre y acepta commits lineales.
+    linear_parents = (
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n"
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n"
+    )
+    if find_merge_commits(linear_parents):
+        raise AssertionError(
+            "In-memory test failed: linear history flagged as containing merge commits"
+        )
+    merge_parents = (
+        "cccccccccccccccccccccccccccccccccccccccc "
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa "
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n"
+    )
+    if find_merge_commits(merge_parents) != ["cccccccccccccccccccccccccccccccccccccccc"]:
+        raise AssertionError(
+            "In-memory test failed: multi-parent commit not detected in rev-list output"
+        )
+
 
 def cargar_modulo_evidencia():
     """Carga el verificador complementario de evidencia de entrega."""
@@ -303,9 +423,31 @@ def ruta_evidencia_desde_argv(argv: List[str]) -> Optional[str]:
     return None
 
 
+def ruta_texto_desde_argv(argv: List[str]) -> Optional[str]:
+    """Extrae la ruta de `--check-text <ruta>` si el flag esta presente."""
+    for indice, arg in enumerate(argv):
+        if arg == "--check-text":
+            if indice + 1 >= len(argv):
+                raise ValueError("--check-text requiere una ruta de fichero")
+            return argv[indice + 1]
+    return None
+
+
+def refs_ff_desde_argv(argv: List[str]) -> Optional[Tuple[str, str]]:
+    """Extrae `<base> <head>` de `--check-ff <base> <head>` si esta presente."""
+    for indice, arg in enumerate(argv):
+        if arg == "--check-ff":
+            if indice + 2 >= len(argv):
+                raise ValueError("--check-ff requiere <base-ref> <head-ref>")
+            return argv[indice + 1], argv[indice + 2]
+    return None
+
+
 def main() -> int:
     try:
         ruta_evidencia = ruta_evidencia_desde_argv(sys.argv)
+        ruta_texto = ruta_texto_desde_argv(sys.argv)
+        refs_ff = refs_ff_desde_argv(sys.argv)
     except ValueError as exc:
         print(f"FAIL: {exc}", file=sys.stderr)
         return 1
@@ -315,7 +457,29 @@ def main() -> int:
         if "--test" in sys.argv:
             print("PASS: in-memory unit tests verified boundary detection for synthetic samples.")
             return 0
+        if ruta_texto is not None:
+            text_violations = check_text_file(Path(ruta_texto))
+            if text_violations:
+                print(f"FAIL: check_kaizen --check-text found {len(text_violations)} violation(s):")
+                for item in text_violations:
+                    print(f"  - {item}")
+                return 1
+            print(f"PASS: check_kaizen --check-text verified {ruta_texto} (UTF-8/LF/no BOM, 0 boundary violations).")
+            return 0
         repo_root = get_repo_root()
+        if refs_ff is not None:
+            base_ref, head_ref = refs_ff
+            ff_violations = check_fast_forward(repo_root, base_ref, head_ref)
+            if ff_violations:
+                print(f"FAIL: check_kaizen --check-ff found {len(ff_violations)} violation(s):")
+                for item in ff_violations:
+                    print(f"  - {item}")
+                return 1
+            print(
+                f"PASS: check_kaizen --check-ff verified strict fast-forward, linear history "
+                f"and public boundary for {base_ref}..{head_ref}."
+            )
+            return 0
         tracked_files = list_tracked_files(repo_root)
     except Exception as exc:
         print(f"FAIL: {exc}", file=sys.stderr)

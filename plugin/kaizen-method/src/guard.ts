@@ -241,18 +241,27 @@ type Opciones = { letras: string; largas: string[]; dobleGuion: boolean }
  * (`-ofoo`, `-o foo`, `--push-option foo`) se consume ANTES de decidir si `--` cierra la lista:
  * en `-o -- origin main -f` el valor de `-o` es `--` y el `-f` sigue siendo una bandera.
  * Tras un `--` que cierra las opciones todo son rutas y no se analiza mas.
- * Devuelve las letras de banderas sueltas, los nombres de las largas (sin `=valor`) y si hubo `--`.
+ * Devuelve las letras de banderas sueltas, los nombres de las largas (sin `=valor` cuando la fila declara que la opcion lo admite) y si hubo `--`.
  */
-function leerOpciones(args: string[], cortaConValor: ReadonlySet<string>, largaConValor: ReadonlySet<string>): Opciones {
+function leerOpciones(
+  args: string[],
+  cortaConValor: ReadonlySet<string>,
+  largaConValor: ReadonlySet<string>,
+  largaConIgual: ReadonlySet<string>
+): Opciones {
   let letras = ''
   const largas: string[] = []
   for (let i = 0; i < args.length; i++) {
     const a = args[i]!
     if (a === '--') return { letras, largas, dobleGuion: true }
     if (a.startsWith('--')) {
-      const nombre = a.split('=')[0]!
-      largas.push(nombre)
-      if (largaConValor.has(nombre) && !a.includes('=')) i++ // su valor es el argumento siguiente, sea cual sea
+      // `--x=valor` es la opcion `--x` solo si la fila declara que `--x` admite valor; si no, es OTRA opcion
+      // (`--force=false` no es `--force`) y se guarda entera, sin coincidir con ninguna condicion de la fila.
+      const igual = a.indexOf('=')
+      const nombre = igual === -1 ? a : a.slice(0, igual)
+      const admiteValor = largaConValor.has(nombre) || largaConIgual.has(nombre)
+      largas.push(igual === -1 || admiteValor ? nombre : a)
+      if (largaConValor.has(nombre) && igual === -1) i++ // su valor es el argumento siguiente, sea cual sea
     } else if (/^-[0-9A-Za-z]/.test(a)) {
       // Un grupo de banderas cortas que empieza por digito (`-4f`) sigue siendo un grupo de banderas.
       for (let k = 1; k < a.length; k++) {
@@ -279,8 +288,10 @@ function cumple(c: Condicion, opc: Opciones, args: readonly string[]): boolean {
     // Parametro de PowerShell o abreviatura suya, con o sin `:valor`, sin distinguir mayusculas.
     return args.some((a) => {
       if (!a.startsWith('-')) return false
-      const nombre = a.slice(1).split(':')[0]!.toLowerCase()
-      return nombre.length >= p.minimo && p.nombre.startsWith(nombre)
+      const [nombre, ...valor] = a.slice(1).split(':')
+      if (valor.join(':').toLowerCase() === '$false') return false // `-Recurse:$false` apaga el parametro
+      const n = nombre!.toLowerCase()
+      return n.length >= p.minimo && p.nombre.startsWith(n)
     })
   }
   return false
@@ -299,7 +310,7 @@ function aplica(regla: Regla, nombre: string, args: string[]): boolean {
     if (args[i] !== p.subcomando) return false
     resto = args.slice(i + 1)
   }
-  const opc = leerOpciones(resto, new Set(p.cortaConValor ?? ''), new Set(p.largaConValor ?? []))
+  const opc = leerOpciones(resto, new Set(p.cortaConValor ?? ''), new Set(p.largaConValor ?? []), new Set(p.largaConIgual ?? []))
   if (p.salvo?.some((c) => cumple(c, opc, resto))) return false
   return p.requiere.every((c) => cumple(c, opc, resto))
 }

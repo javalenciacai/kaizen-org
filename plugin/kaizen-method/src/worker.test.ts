@@ -1,5 +1,5 @@
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { conReglas, reglaQueDeniega } from './guard'
 import {
   FILA_DEL_EJEMPLO,
@@ -8,9 +8,13 @@ import {
   PATRONES_DEL_METODO,
   PERMITIDOS_GENERALES,
   REGLAS,
+  ajustePorDefecto,
+  bloqueDetalle,
   bloqueFuera,
   bloqueMotivo,
   bloqueTabla,
+  columnasDeFila,
+  descripcionManifiesto,
   filasTabla,
   type Regla
 } from './reglas'
@@ -338,6 +342,7 @@ test('un patron local muy largo tampoco produce un motivo que Orca rechace', asy
 })
 
 
+
 // ---------------------------------------------------------------- estructura: datos == guardia == textos
 
 /** Todo lo que los datos dicen sobre un comando: la fila que debe denegarlo (o ninguna). */
@@ -351,11 +356,159 @@ function corpus(reglas: readonly Regla[]): [string, string | undefined][] {
   return casos
 }
 
+// ---- La invariante "lo que se deniega es exactamente lo que declara la tabla" se comprueba SOBRE EL CODIGO,
+// ---- no sobre una lista de entradas: se lee el fuente de `src/` (menos el modulo de datos) y se exige que no
+// ---- contenga ninguna regla propia, ni escrita como literal de orden ni como indice o busqueda sobre la tabla.
+
+type Fuente = { nombre: string; texto: string }
+
 /**
- * Auditoria completa de una tabla de reglas y de un README: devuelve los fallos (vacio si todo coincide).
- * La prueba la aplica a los datos reales (debe dar vacio) y a datos o READMEs mutados (debe dar fallos).
+ * Literales de cadena de un fuente TypeScript: comillas simples, dobles y plantillas (con sus `${...}` anidados).
+ * Se salta los comentarios y las expresiones regulares (que pueden llevar comillas dentro).
  */
-function auditar(reglas: readonly Regla[], readme: string, fuenteDelGuardia: string): string[] {
+function literales(src: string): string[] {
+  const salida: string[] = []
+  let i = 0
+  const ANTES_DE_REGEX = new Set(['', '(', ',', '=', ':', '[', '!', '&', '|', '?', '{', ';', '+', '-', '*', '%', '<', '>', '~', '^'])
+  const leerPlantilla = (): void => {
+    i++ // la comilla invertida de apertura
+    let texto = ''
+    while (i < src.length && src[i] !== '`') {
+      if (src[i] === '\\') {
+        texto += src[i + 1] ?? ''
+        i += 2
+      } else if (src[i] === '$' && src[i + 1] === '{') {
+        i += 2
+        texto += '${}'
+        escanear(true)
+      } else texto += src[i++]
+    }
+    i++
+    salida.push(texto)
+  }
+  const escanear = (enInterpolacion: boolean): void => {
+    let previo = '' // ultimo caracter que no es espacio
+    let llaves = 0
+    while (i < src.length) {
+      const c = src[i]!
+      if (c === '/' && src[i + 1] === '/') {
+        while (i < src.length && src[i] !== '\n') i++
+      } else if (c === '/' && src[i + 1] === '*') {
+        const fin = src.indexOf('*/', i + 2)
+        i = fin === -1 ? src.length : fin + 2
+      } else if (c === "'" || c === '"') {
+        let texto = ''
+        i++
+        while (i < src.length && src[i] !== c) {
+          if (src[i] === '\\') {
+            texto += src[i + 1] ?? ''
+            i += 2
+          } else texto += src[i++]
+        }
+        i++
+        salida.push(texto)
+        previo = c
+      } else if (c === '`') {
+        leerPlantilla()
+        previo = '`'
+      } else if (c === '/' && (ANTES_DE_REGEX.has(previo) || /(?:^|[^\w$])(?:return|typeof|case|of|in)\s*$/.test(src.slice(Math.max(0, i - 12), i)))) {
+        // Expresion regular: hasta la `/` que la cierra (fuera de una clase `[...]`), mas sus banderas.
+        let clase = false
+        i++
+        while (i < src.length && (clase || src[i] !== '/')) {
+          if (src[i] === '\\') i++
+          else if (src[i] === '[') clase = true
+          else if (src[i] === ']') clase = false
+          i++
+        }
+        i++
+        while (i < src.length && /[a-z]/.test(src[i]!)) i++
+        previo = 'x'
+      } else {
+        if (enInterpolacion) {
+          if (c === '{') llaves++
+          else if (c === '}') {
+            if (llaves === 0) {
+              i++
+              return
+            }
+            llaves--
+          }
+        }
+        if (!/\s/.test(c)) previo = c
+        i++
+      }
+    }
+  }
+  escanear(false)
+  return salida
+}
+
+// Ordenes de uso corriente que un literal con espacios puede nombrar; se suman las ordenes de la tabla.
+const ORDENES_CORRIENTES = ['git', 'rm', 'mkfs', 'dd', 'sudo', 'doas', 'bash', 'sh', 'zsh', 'pwsh', 'powershell', 'kubectl', 'docker', 'chmod', 'chown', 'mv', 'cp', 'curl', 'wget', 'npm', 'npx', 'kill', 'pkill', 'shutdown', 'reboot', 'rmdir', 'find', 'truncate', 'shred', 'remove-item']
+
+/**
+ * Un literal "parece una orden" si tiene espacios y EMPIEZA (o continua tras `;`, `&&`, `|`, `$(`) con una orden conocida
+ * o con la de una fila, o con una palabra en minusculas seguida de una opcion (`xyz -f`). La prosa (los mensajes y el
+ * prompt del ciclo) no empieza asi, aunque cite comandos entre comillas invertidas.
+ */
+function pareceOrden(literal: string, reglas: readonly Regla[]): boolean {
+  if (!/\s/.test(literal.trim())) return false
+  const nombres = [...new Set([...ORDENES_CORRIENTES, ...reglas.map((r) => r.patron.orden)])]
+  const inicio = '(?:^|[;&|(`]\\s*|\\$\\(\\s*)(?:[A-Za-z_]\\w*=\\S*\\s+)*(?:sudo\\s+)?'
+  const orden = new RegExp(`${inicio}(?:${nombres.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})(?:\\.\\w+)?(?=\\s+\\S)`, 'i')
+  return orden.test(literal.trim()) || /^[a-z][\w.-]*\s+--?[A-Za-z]/.test(literal.trim())
+}
+
+/**
+ * Auditoria del CODIGO (fuentes de `src/` salvo la tabla y las pruebas). Devuelve los fallos (vacio si no hay reglas propias):
+ *  1. ningun literal que parezca una orden y no sea exactamente un patron de la tabla;
+ *  2. ningun `switch` ni `case` por texto;
+ *  3. ninguna orden, subcomando ni opcion de la tabla escrita como literal;
+ *  4. toda regla que se aplica sale de la tabla: `REGLAS` solo se importa y se asigna a `reglasActivas`, y la unica
+ *     consulta es `reglasActivas.find(...)` (sin indices, sin busquedas por id, sin copias con otro nombre).
+ */
+function auditarCodigo(reglas: readonly Regla[], fuentes: readonly Fuente[]): string[] {
+  const fallos: string[] = []
+  const patrones = new Set(reglas.flatMap((r) => r.patrones))
+  const palabrasDeLaTabla = new Set<string>()
+  for (const r of reglas) {
+    for (const x of [r.patron.orden, r.patron.subcomando]) if (x !== undefined) palabrasDeLaTabla.add(x)
+    for (const c of [...r.patron.requiere, ...(r.patron.salvo ?? [])]) for (const l of c.largas ?? []) palabrasDeLaTabla.add(l)
+  }
+  if (!fuentes.some((f) => f.nombre === 'guard.ts')) fallos.push('no se leyo guard.ts')
+  for (const f of fuentes) {
+    for (const lit of literales(f.texto)) {
+      if (pareceOrden(lit, reglas) && !patrones.has(lit)) fallos.push(`${f.nombre}: el literal ${JSON.stringify(lit)} parece una orden y no esta en los datos`)
+      if (palabrasDeLaTabla.has(lit)) fallos.push(`${f.nombre}: "${lit}" (orden, subcomando u opcion de la tabla) escrito a mano`)
+    }
+    if (/\bswitch\s*\(/.test(f.texto) || /\bcase\s+['"`]/.test(f.texto)) fallos.push(`${f.nombre}: tiene un switch por texto`)
+    const usos = f.texto.match(/\bREGLAS\b/g)?.length ?? 0
+    if (f.nombre === 'guard.ts') {
+      const importa = /^import \{[^}]*\bREGLAS\b[^}]*\} from '\.\/reglas'$/m.test(f.texto)
+      const asigna = /^let reglasActivas: readonly Regla\[\] = REGLAS$/m.test(f.texto)
+      if (!importa || !asigna || usos !== 2) fallos.push(`guard.ts: REGLAS aparece ${usos} veces y solo debe importarse y asignarse a reglasActivas`)
+      const resto = f.texto
+        .replace('let reglasActivas: readonly Regla[] = REGLAS', '')
+        .replace('const anteriores = reglasActivas', '')
+        .replace('reglasActivas = reglas', '')
+        .replace('reglasActivas = anteriores', '')
+      const consultas = resto.match(/\breglasActivas\b/g) ?? []
+      if (consultas.length !== 1 || !/\breglasActivas\.find\(\(r\) => aplica\(r, nombre, args\)\)/.test(resto)) {
+        fallos.push(`guard.ts: la tabla activa se usa de otra forma que reglasActivas.find((r) => aplica(r, nombre, args)) (${consultas.length} usos)`)
+      }
+    } else if (usos > 0) fallos.push(`${f.nombre}: usa REGLAS y solo el guardia puede aplicar la tabla`)
+  }
+  return fallos
+}
+
+/**
+ * Auditoria completa de una tabla, un README, un manifiesto y las fuentes: devuelve los fallos (vacio si todo coincide).
+ * La prueba la aplica a los datos reales (debe dar vacio) y a datos, textos o fuentes mutados (debe dar fallos).
+ */
+type Manifiesto = { description: string; ajuste: string }
+
+function auditar(reglas: readonly Regla[], readme: string, fuentes: readonly Fuente[], manifiesto: Manifiesto): string[] {
   const fallos: string[] = []
   const ids = reglas.map((r) => r.id)
   if (new Set(ids).size !== ids.length) fallos.push('hay ids repetidos')
@@ -372,40 +525,72 @@ function auditar(reglas: readonly Regla[], readme: string, fuenteDelGuardia: str
     if (!r.motivo.startsWith(`Kaizen [${r.id}]: se denego \`${r.nombre}\` porque `)) fallos.push(`${r.id}: el motivo no lleva su id ni su nombre`)
     if (!/ En su lugar, /.test(r.motivo) || !/No reintentes ni esperes aprobacion de una persona/.test(r.motivo)) fallos.push(`${r.id}: al motivo le faltan las tres partes`)
   }
-  // El guardia no tiene reglas escritas a mano: ninguna orden ni subcomando de la tabla aparece como literal en su codigo.
-  for (const r of reglas) {
-    for (const palabra of [r.patron.orden, r.patron.subcomando]) {
-      if (palabra !== undefined && new RegExp(`['"\`]${palabra}['"\`]`).test(fuenteDelGuardia)) fallos.push(`guard.ts tiene la orden "${palabra}" escrita a mano`)
-    }
-  }
-  if (/\bcase\s+['"]/.test(fuenteDelGuardia)) fallos.push('guard.ts tiene un switch por texto')
-  // Datos == README, fila a fila (patron, ejemplos y nota) y en los bloques de "Que NO bloqueamos" y del motivo.
-  for (const linea of filasTabla(reglas)) if (!readme.includes(`${linea}\n`)) fallos.push(`el README no tiene la fila: ${linea.slice(0, 90)}…`)
+  fallos.push(...auditarCodigo(reglas, fuentes))
+  // Datos == README en las CINCO columnas de cada fila: patron, ejemplos y nota (tabla), variantes y motivo (detalle).
+  const lineas = filasTabla(reglas)
+  reglas.forEach((r, i) => {
+    const c = columnasDeFila(r)
+    const linea = lineas[i]!
+    if (!readme.includes(`${linea}\n`)) fallos.push(`${r.id}: la fila de la tabla del README no coincide con los datos`)
+    if (!linea.includes(`| ${c.patron} |`) || !readme.includes(`| ${c.patron} | ${c.ejemplos} | ${c.nota} |`)) fallos.push(`${r.id}: el README no tiene sus columnas patron, ejemplos y nota`)
+    if (!readme.includes(`- **Fila ${i + 1} · \`${r.id}\`**\n  - Variantes que se deniegan: ${c.variantes.denegar}\n  - Variantes que no se deniegan: ${c.variantes.permitir}\n`)) fallos.push(`${r.id}: las variantes del README no coinciden con los datos`)
+    if (!readme.includes(`  - Motivo que recibe el agente: ${c.motivo}\n`)) fallos.push(`${r.id}: el motivo del README no coincide con los datos`)
+  })
   if (!readme.includes(bloqueTabla(reglas))) fallos.push('el bloque de la tabla del README no coincide con los datos')
+  if (!readme.includes(bloqueDetalle(reglas))) fallos.push('el bloque de variantes y motivos del README no coincide con los datos')
   if (!readme.includes(bloqueFuera(reglas))) fallos.push('el bloque "Que NO bloqueamos" del README no coincide con los datos')
   const ejemplo = reglas.find((r) => r.id === FILA_DEL_EJEMPLO)
   if (ejemplo === undefined || !readme.includes(bloqueMotivo(FILA_DEL_EJEMPLO, reglas))) fallos.push('el motivo de ejemplo del README no es el de su fila')
+  // Manifiesto y ajuste: se derivan de los datos y se comparan tal cual (la description y el valor por defecto enteros).
+  if (manifiesto.description !== descripcionManifiesto(reglas)) fallos.push('la description del manifiesto no es la derivada de los datos')
+  if (manifiesto.ajuste !== ajustePorDefecto(reglas)) fallos.push('el valor por defecto del ajuste no es el derivado de los datos')
   return fallos
 }
 
 const LEER = (ruta: string): string => readFileSync(new URL(ruta, import.meta.url), 'utf8')
 const README = LEER('../README.md')
-const GUARD = LEER('./guard.ts')
+const FUENTES: Fuente[] = readdirSync(new URL('./', import.meta.url))
+  .filter((n) => n.endsWith('.ts') && !n.endsWith('.test.ts') && !n.endsWith('.d.ts') && n !== 'reglas.ts')
+  .sort()
+  .map((nombre) => ({ nombre, texto: LEER(`./${nombre}`) }))
+const GUARD = FUENTES.find((f) => f.nombre === 'guard.ts')!
 const MANIFIESTO = JSON.parse(LEER('../orca-plugin.json')) as {
   version: string
   description: string
   contributes: { settings: { key: string; default: string }[] }
 }
+const AJUSTE = MANIFIESTO.contributes.settings.find((s) => s.key === 'patronesProhibidos')!
+const DEL_MANIFIESTO: Manifiesto = { description: MANIFIESTO.description, ajuste: AJUSTE.default }
+/** Las mismas fuentes con `guard.ts` (u otro fichero) cambiado: para el ensayo de mutacion. */
+const conFuente = (nombre: string, cambio: (t: string) => string): Fuente[] => FUENTES.map((f) => (f.nombre === nombre ? { ...f, texto: cambio(f.texto) } : f))
 
-test('estructura: el conjunto que el guardia deniega es exactamente el de los datos y cada deniego identifica su fila', () => {
-  assert.deepEqual(auditar(REGLAS, README, GUARD), [])
+test('estructura: el conjunto que el guardia deniega es exactamente el de los datos y el codigo no tiene reglas propias', () => {
+  assert.ok(FUENTES.length >= 3, `solo se leyeron ${FUENTES.map((f) => f.nombre).join(', ')}`)
+  assert.deepEqual(auditar(REGLAS, README, FUENTES, DEL_MANIFIESTO), [])
+})
+
+test('sin tabla el guardia no deniega nada: no hay ninguna regla propia que sobreviva', () => {
+  conReglas([], () => {
+    for (const [comando] of corpus(REGLAS)) assert.equal(reglaQueDeniega(comando), undefined, `${comando} se deniega sin ninguna fila`)
+  })
+})
+
+test('el escaner de literales ve las cadenas y se salta comentarios y expresiones regulares', () => {
+  const fuente = [
+    "const a = 'git stash clear' // 'comentado'",
+    '/* "tambien comentado" */',
+    'const re = /["\'`]x/g',
+    'const b = `dos ${"uno"} y ${`anidada ${1}`}`',
+    'const c = a / 2 + "fin"',
+    "const d = 'con \\' escape'"
+  ].join('\n')
+  assert.deepEqual(literales(fuente), ['git stash clear', 'uno', 'anidada ${}', 'dos ${} y ${}', 'fin', "con ' escape"])
 })
 
 test('el README, la description del manifiesto y el ajuste por defecto dicen lo mismo que los datos', () => {
-  // La tabla del README y "Que NO bloqueamos" son los bloques generados de los datos (comparados arriba).
   assert.match(README, new RegExp(`^# Plugin de Orca · \`kaizen-method\` v${MANIFIESTO.version.replace(/\./g, '\\.')}\\n`), 'version del README distinta de la del manifiesto')
-  const ajuste = MANIFIESTO.contributes.settings.find((s) => s.key === 'patronesProhibidos')!
-  assert.equal(ajuste.default, PATRONES_DEL_METODO.join('\n'), 'el ajuste por defecto no es la lista de patrones de la tabla')
+  assert.equal(AJUSTE.default, PATRONES_DEL_METODO.join('\n'), 'el ajuste por defecto no es la lista de patrones de la tabla')
+  assert.equal(MANIFIESTO.description, descripcionManifiesto(REGLAS))
   for (const p of PATRONES_DEL_METODO) assert.ok(MANIFIESTO.description.includes(p), `la description no enumera ${p}`)
   assert.match(MANIFIESTO.description, /no se bloquea/i)
   assert.match(MANIFIESTO.description, /no un limite de seguridad/)
@@ -421,47 +606,49 @@ test('el contrato declarado fuera se mantiene: lo que el README dice que pasa, p
 })
 
 // Ensayo de mutacion DENTRO de la prueba: la auditoria tiene que FALLAR ante cada mutacion.
-test('mutaciones de los datos o del README hacen fallar la auditoria', () => {
-  assert.deepEqual(auditar(REGLAS, README, GUARD), [], 'los datos reales deben pasar')
+test('mutaciones de los datos, de los textos o del codigo hacen fallar la auditoria', () => {
+  assert.deepEqual(auditar(REGLAS, README, FUENTES, DEL_MANIFIESTO), [], 'los datos reales deben pasar')
   const fila = (id: string): Regla => REGLAS.find((r) => r.id === id)!
   const sustituir = (id: string, cambio: Partial<Regla>): Regla[] => REGLAS.map((r) => (r.id === id ? { ...r, ...cambio } : r))
+  const A = (reglas: readonly Regla[] = REGLAS, readme = README, fuentes: readonly Fuente[] = FUENTES, man = DEL_MANIFIESTO): string[] => auditar(reglas, readme, fuentes, man)
+  const unica = (texto: string, de: string, a: string): string => {
+    assert.equal(texto.split(de).length - 1, 1, `la mutacion necesita que "${de.slice(0, 50)}" aparezca una vez`)
+    return texto.replace(de, a)
+  }
   const mutaciones: [string, () => string[]][] = [
-    [
-      '(a) una regla reutilizada para una forma fuera de la tabla (`git stash drop` con el motivo y el id del reset)',
-      () => auditar([...REGLAS, { ...fila('git-reset-hard'), patron: { ...fila('git-reset-hard').patron, subcomando: 'stash', requiere: [] } }], README, GUARD)
-    ],
-    [
-      '(b) un patron mutado: git clean exige `y` en lugar de `x`',
-      () => auditar(sustituir('git-clean-fdx', { patron: { ...fila('git-clean-fdx').patron, requiere: [{ letras: 'f', largas: ['--force'] }, { letras: 'd' }, { letras: 'y' }] } }), README, GUARD)
-    ],
-    [
-      '(b2) un patron mutado: rm deja de exigir el recursivo',
-      () => auditar(sustituir('rm-rf', { patron: { ...fila('rm-rf').patron, requiere: [{ letras: 'f', largas: ['--force'] }] } }), README, GUARD)
-    ],
-    [
-      '(c) un ejemplo eliminado de los datos',
-      () => auditar(sustituir('git-push-forzado', { ejemplosDenegar: fila('git-push-forzado').ejemplosDenegar.slice(1) }), README, GUARD)
-    ],
-    [
-      '(c2) un ejemplo permitido eliminado de los datos',
-      () => auditar(sustituir('mkfs', { ejemplosPermitir: [] }), README, GUARD)
-    ],
-    [
-      '(d) una fila del README mutada (un ejemplo cambiado)',
-      () => auditar(REGLAS, README.replace('`git clean -fdX`, `git clean -fdxn`', '`git clean -fdX`, `git clean -fdxm`'), GUARD)
-    ],
-    [
-      '(d2) la nota de una fila del README mutada',
-      () => auditar(REGLAS, README.replace('`-X` (solo los ignorados) no se deniega.', '`-X` tambien se deniega.'), GUARD)
-    ],
-    [
-      '(d3) un ejemplo declarado fuera de contrato que el guardia deniega',
-      () => auditar(sustituir('git-checkout-doble-guion', { ejemplosFuera: ['git checkout -- f'] }), README, GUARD)
-    ],
-    [
-      '(e) una regla escrita a mano en el guardia',
-      () => auditar(REGLAS, README, GUARD + "\n  if (nombre === 'git') return R.reset\n")
-    ]
+    // ---- el codigo (la invariante sobre el fuente: la reutilizacion de una fila para otra forma no se cuela)
+    ["(a1) `git stash clear` reutilizando la fila de reset (la mutacion del juez)", () => A(REGLAS, README, conFuente('guard.ts', (t) => `${t}\n  if (p.join(' ') === 'git stash clear') return REGLAS[1]\n`))],
+    ["(a2) `git stash drop` (declarado fuera de contrato) reutilizando la fila de reset", () => A(REGLAS, README, conFuente('guard.ts', (t) => `${t}\n  if (p.join(' ') === 'git stash drop') return REGLAS[1]\n`))],
+    ['(a3) la misma forma con otro nombre y otra comilla', () => A(REGLAS, README, conFuente('guard.ts', (t) => `${t}\nconst otraCosa = ["git stash clear"]\n`))],
+    ['(a4) la misma forma en una plantilla', () => A(REGLAS, README, conFuente('guard.ts', (t) => `${t}\nconst x = \`git stash clear\`\n`))],
+    ['(a5) una orden con opcion escrita en otro fichero del plugin', () => A(REGLAS, README, conFuente('worker.ts', (t) => `${t}\nconst y = "rm -rf /"\n`))],
+    ['(a6) una fila reutilizada sin ningun literal de orden (`REGLAS[1]`)', () => A(REGLAS, README, conFuente('guard.ts', (t) => `${t}\nfunction extra(): Regla { return REGLAS[1]! }\n`))],
+    ['(a7) una fila reutilizada con otro nombre (`reglasActivas[1]`)', () => A(REGLAS, README, conFuente('guard.ts', (t) => `${t}\nconst reset = reglasActivas[1]\n`))],
+    ['(a8) una busqueda por id sobre la tabla', () => A(REGLAS, README, conFuente('guard.ts', (t) => unica(t, 'reglasActivas.find((r) => aplica(r, nombre, args))', "reglasActivas.find((r) => r.id === 'git-reset-hard')")))],
+    ['(a9) un switch por subcomando', () => A(REGLAS, README, conFuente('guard.ts', (t) => `${t}\nfunction f(s: string) { switch (s) { case 'stash': return 1 } }\n`))],
+    ['(a10) un subcomando de la tabla escrito a mano', () => A(REGLAS, README, conFuente('guard.ts', (t) => `${t}\nconst s = 'reset'\n`))],
+    ['(a11) una fila usada desde otro fichero', () => A(REGLAS, README, conFuente('worker.ts', (t) => `${t}\nconst z = REGLAS\n`))],
+    // ---- los datos y su ejecucion
+    ['(b) un patron mutado: git clean exige `y` en lugar de `x`', () => A(sustituir('git-clean-fdx', { patron: { ...fila('git-clean-fdx').patron, requiere: [{ letras: 'f', largas: ['--force'] }, { letras: 'd' }, { letras: 'y' }] } }))],
+    ['(b2) un patron mutado: rm deja de exigir el recursivo', () => A(sustituir('rm-rf', { patron: { ...fila('rm-rf').patron, requiere: [{ letras: 'f', largas: ['--force'] }] } }))],
+    ['(b3) una regla reutilizada en la tabla para `git stash drop` con el motivo y el id del reset', () => A([...REGLAS, { ...fila('git-reset-hard'), patron: { ...fila('git-reset-hard').patron, subcomando: 'stash', requiere: [] } }])],
+    ['(b4) la fila de push deja de declarar el valor de `--force-with-lease`', () => A(sustituir('git-push-forzado', { patron: { ...fila('git-push-forzado').patron, largaConIgual: undefined } }))],
+    ['(c) un ejemplo eliminado de los datos', () => A(sustituir('git-push-forzado', { ejemplosDenegar: fila('git-push-forzado').ejemplosDenegar.slice(1) }))],
+    ['(c2) un ejemplo permitido eliminado de los datos', () => A(sustituir('mkfs', { ejemplosPermitir: [] }))],
+    ['(c3) un ejemplo declarado fuera de contrato que el guardia deniega', () => A(sustituir('git-checkout-doble-guion', { ejemplosFuera: ['git checkout -- f'] }))],
+    // ---- el README, el manifiesto y el ajuste: las cinco columnas
+    ['(d) un ejemplo del README mutado', () => A(REGLAS, unica(README, '`git clean -fdX`, `git clean -fdxn`', '`git clean -fdX`, `git clean -fdxm`'))],
+    ['(d2) la nota del README mutada', () => A(REGLAS, unica(README, '`-X` (solo los ignorados) no se deniega. |', '`-X` tambien se deniega. |'))],
+    ['(d3) un patron del README mutado', () => A(REGLAS, unica(README, '| 4 | `git clean -fdx` |', '| 4 | `git clean -fdy` |'))],
+    ['(v1) una variante que se deniega mutada en el README', () => A(REGLAS, unica(README, '`git clean -fdx -e foo`', '`git clean -fdx -e fooo`'))],
+    ['(v2) una variante que no se deniega mutada en el README', () => A(REGLAS, unica(README, '`git clean -fd -e xfoo`', '`git clean -fd -e xfooo`'))],
+    ['(v3) una variante mutada en los datos', () => A(sustituir('git-clean-fdx', { variantes: { ...fila('git-clean-fdx').variantes, permitir: ['git clean -fd -e xfoo2'] } }))],
+    ['(m1) el motivo mutado en el README', () => A(REGLAS, unica(README, 'no formatees dispositivos desde un agente', 'no formatees dispositivos'))],
+    ['(m2) el motivo mutado en los datos', () => A(sustituir('dd-if', { motivo: `${fila('dd-if').motivo} Extra.` }))],
+    ['(m3) el motivo mutado en el bloque de ejemplo del README', () => A(REGLAS, unica(README, 'aparta los cambios con `git stash push -u -m <etiqueta>`. No reintentes ni esperes aprobacion de una persona: reescribe el comando con esa alternativa y continua.\n<!-- reglas:motivo:fin -->', 'aparta los cambios.\n<!-- reglas:motivo:fin -->'))],
+    ['(s1) la description del manifiesto con una forma cambiada', () => A(REGLAS, README, FUENTES, { ...DEL_MANIFIESTO, description: unica(DEL_MANIFIESTO.description, 'git push -f,', 'git push -f origin,') })],
+    ['(s2) la description del manifiesto promete mas', () => A(REGLAS, README, FUENTES, { ...DEL_MANIFIESTO, description: DEL_MANIFIESTO.description.replace('Deniega', 'Deniega todo push forzado y') })],
+    ['(s3) el valor por defecto del ajuste con un patron de mas', () => A(REGLAS, README, FUENTES, { ...DEL_MANIFIESTO, ajuste: `${DEL_MANIFIESTO.ajuste}\ngit stash clear` })]
   ]
   for (const [nombre, mutar] of mutaciones) assert.ok(mutar().length > 0, `la auditoria no detecto: ${nombre}`)
 })
@@ -469,4 +656,71 @@ test('mutaciones de los datos o del README hacen fallar la auditoria', () => {
 test('todos los motivos caben en lo que Orca acepta y las filas no se repiten', () => {
   for (const r of REGLAS) assert.ok(r.motivo.length <= MAX_MOTIVO, `${r.id}: ${r.motivo.length} caracteres`)
   assert.equal(new Set(REGLAS.map((r) => r.id)).size, REGLAS.length)
+})
+
+// ---------------------------------------------------------------- solo se deniega lo declarado
+
+test('`=valor` depende de lo que declara la fila: `--force=false` no es `--force`, `--force-with-lease=...` si lo es', async () => {
+  const worker = await mountWorker(main, { hooks: HOOKS })
+  const casos: [string, 'deny' | 'continue'][] = [
+    ['git push --force=false', 'continue'],
+    ['git push --force=false origin main', 'continue'],
+    ['git reset --hard=false', 'continue'],
+    ['git push --force', 'deny'],
+    ['git push --force-with-lease=refs/heads/main:abc origin main:main', 'deny'],
+    ['git push --force-with-lease origin main', 'deny'],
+    ['git push --force-with-lease=', 'deny'],
+    ['git reset --hard', 'deny'],
+    ['bash -c "git reset --hard=false"', 'continue'],
+    ['bash -c "git push --force=false"', 'continue'],
+    ['bash -c "git push --force-with-lease=x:y origin main"', 'deny']
+  ]
+  for (const [comando, esperado] of casos) {
+    const { terminal, agente } = await porLasDosRutas(worker, comando)
+    assert.equal(terminal.kind, esperado, `terminal.send: ${comando}`)
+    assert.equal(agente.kind, esperado, `agent.tool.before: ${comando}`)
+  }
+  await worker.deactivate()
+})
+
+// Formas CERCANAS a las de la tabla que la tabla NO declara: tienen que pasar. Es el corpus propio de esta ronda
+// (no se tuvo el del juez); cada sonda es una forma que ninguna fila enumera.
+const SONDAS_NO_DECLARADAS: string[] = [
+  // push
+  'git push --force=false origin main', 'git push --force=true origin main', 'git push --force= origin main', 'git push --forced origin main',
+  'git push --force-if-includes origin main', 'git push --force-if-includes=x origin main', 'git push --no-force origin main',
+  'git push --force-with-leasex origin main', 'git push origin +main', 'git push origin +HEAD:main', 'git push --follow-tags origin main',
+  'git push --tags', 'git push --delete origin rama', 'git push -d origin rama', 'git push --set-upstream origin rama', 'git push -u origin rama',
+  'git push -n origin rama', 'git push --dry-run origin rama', 'git push --atomic origin rama', 'git push --no-verify origin rama',
+  'git push --signed=if-asked origin rama', 'git push --recurse-submodules=on-demand origin rama', 'git push --exec=-f origin main',
+  'git push --receive-pack=-f origin main', 'git push --repo=-f origin main', 'git push --push-option=-f origin main', 'git push -o -f origin main',
+  'git push -o-f origin main', 'git push --mirror origin', 'git push --prune origin', 'git push origin HEAD:refs/heads/f',
+  // otras ordenes de git con la letra o la opcion
+  'git remote add -f origin url', 'git fetch -f origin', 'git pull -f', 'git commit -m "push -f"', 'git log --force', 'git tag -f v1', 'git branch -f rama HEAD',
+  'git submodule update -f', 'git stash push -f', 'git stash clear', 'git stash drop',
+  // reset
+  'git reset --hard=false', 'git reset --hard=true', 'git reset --hard=', 'git reset --hardx', 'git reset --no-hard', 'git reset --soft HEAD~1',
+  'git reset --mixed HEAD', 'git reset --keep HEAD~1', 'git reset --merge', 'git reset HEAD -- --hard', 'git reset -- --hard', 'git reset -q HEAD',
+  'git reset-hard', 'git restore --source=HEAD f',
+  // rm
+  'rm -r x', 'rm -f x', 'rm --force x', 'rm --recursive x', 'rm -r --force=x y', 'rm -- -rf', 'rm -d x', 'rm -i -r x', 'rm -rI x', 'rmdir -p x',
+  // clean
+  'git clean -fd', 'git clean -fdX', 'git clean -fdxn', 'git clean --dry-run -fdx', 'git clean -d -x', 'git clean -fx', 'git clean -fd -e x', 'git clean -n -fdx',
+  // checkout
+  'git checkout .', 'git checkout main', 'git checkout -b x', 'git checkout -B x', 'git checkout --orphan x', 'git checkout --conflict=merge f', 'git checkout HEAD f',
+  // mkfs, dd, Remove-Item
+  'grep mkfs file', 'echo mkfs.ext4 /dev/x', 'mkfsx /dev/x', 'dd of=x', 'dd iflag=direct of=x', 'echo dd if=x', 'ddrescue if=x out',
+  'Remove-Item x', 'Remove-Item x -Recurse:$false', 'Remove-Item x -Force', 'Get-ChildItem -Recurse', 'Remove-Item -Path x'
+]
+
+test('ninguna forma que la tabla no declara se deniega (sondas cercanas a cada fila)', async () => {
+  const worker = await mountWorker(main, { hooks: HOOKS })
+  assert.ok(SONDAS_NO_DECLARADAS.length >= 73, `solo ${SONDAS_NO_DECLARADAS.length} sondas`)
+  assert.equal(new Set(SONDAS_NO_DECLARADAS).size, SONDAS_NO_DECLARADAS.length, 'sondas repetidas')
+  for (const comando of SONDAS_NO_DECLARADAS) {
+    const { terminal, agente } = await porLasDosRutas(worker, comando)
+    assert.equal(terminal.kind, 'continue', `terminal.send: debe pasar ${JSON.stringify(comando)}`)
+    assert.equal(agente.kind, 'continue', `agent.tool.before: debe pasar ${JSON.stringify(comando)}`)
+  }
+  await worker.deactivate()
 })

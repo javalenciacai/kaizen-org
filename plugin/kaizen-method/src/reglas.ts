@@ -14,7 +14,7 @@
 export type Condicion = {
   /** Alguna de estas letras como bandera corta (en un grupo `-rf` cuentan sus letras; el valor de una opcion no es bandera). */
   letras?: string
-  /** Alguna de estas opciones largas (sin `=valor`). */
+  /** Alguna de estas opciones largas, sin `=valor` salvo que la fila declare que la opcion admite valor (`largaConIgual`, `largaConValor`). */
   largas?: readonly string[]
   /** Hubo un `--` que cierra las opciones. */
   dobleGuion?: true
@@ -36,8 +36,14 @@ export type Patron = {
   globalesConValor?: readonly string[]
   /** Letras de opciones cortas que toman valor (`-o foo`, `-ofoo`). */
   cortaConValor?: string
-  /** Opciones largas que toman valor (`--push-option foo`). */
+  /** Opciones largas que toman el argumento siguiente como valor (`--push-option foo`); tambien admiten `--push-option=foo`. */
   largaConValor?: readonly string[]
+  /**
+   * Opciones largas que admiten un valor SOLO con `=` (`--force-with-lease=ref:sha`) y no consumen el argumento siguiente.
+   * Una opcion larga que la fila no declara en esta lista ni en `largaConValor` no admite `=valor`: `--force=false` es
+   * otra opcion distinta de `--force` y no cuenta.
+   */
+  largaConIgual?: readonly string[]
   /** TODAS estas condiciones deben cumplirse. */
   requiere: readonly Condicion[]
   /** Si se cumple CUALQUIERA de estas, la fila no se aplica. */
@@ -137,7 +143,7 @@ export const REGLAS: readonly Regla[] = [
     patrones: ['git reset --hard'],
     patron: { orden: 'git', subcomando: 'reset', globalesConValor: GIT_GLOBALES, requiere: [{ largas: ['--hard'] }] },
     ejemplosDenegar: ['git reset --hard; echo ok', 'git -C repo reset --hard', 'bash -c "git reset --hard"'],
-    ejemplosPermitir: ['git reset --soft HEAD~1', 'git reset HEAD f', 'git reset HEAD -- --hard'],
+    ejemplosPermitir: ['git reset --soft HEAD~1', 'git reset HEAD f', 'git reset HEAD -- --hard', 'git reset --hard=false'],
     ejemplosFuera: [],
     variantes: {
       denegar: [
@@ -148,9 +154,9 @@ export const REGLAS: readonly Regla[] = [
         'git reset --hard &>/dev/null',
         'echo "$(printf \')\'; git reset --hard)"'
       ],
-      permitir: ['git reset HEAD src/app.ts', 'sh script.sh -c "git reset --hard"']
+      permitir: ['git reset HEAD src/app.ts', 'sh script.sh -c "git reset --hard"', 'git reset --hard=true', 'git reset --hardx']
     },
-    nota: '`git reset` con `--hard`, con o sin opciones globales de `git` delante (`-C dir`). Tras un `--` que cierra las opciones todo son rutas.',
+    nota: '`git reset` con `--hard`, con o sin opciones globales de `git` delante (`-C dir`). `--hard` no admite valor: `--hard=false` es otra opción y no se deniega. Tras un `--` que cierra las opciones todo son rutas.',
     motivo: motivoDe(
       'git-reset-hard',
       'git reset --hard',
@@ -223,12 +229,14 @@ export const REGLAS: readonly Regla[] = [
       globalesConValor: GIT_GLOBALES,
       cortaConValor: 'o',
       largaConValor: ['--push-option', '--repo', '--receive-pack', '--exec'],
+      largaConIgual: ['--force-with-lease'],
       requiere: [{ letras: 'f', largas: ['--force', '--force-with-lease'] }]
     },
     ejemplosDenegar: [
       'git push --force origin main',
       'git push --force-with-lease origin main',
       'git push --force-with-lease=main:abc123 origin main:main',
+      'git push --force-with-lease=refs/heads/main:abc origin main:main',
       'git push -f origin rama',
       'git push origin rama -f',
       'git push -uf origin rama',
@@ -236,7 +244,15 @@ export const REGLAS: readonly Regla[] = [
       'git push -6f origin rama',
       'git push -o -- origin main -f'
     ],
-    ejemplosPermitir: ['git push origin rama', 'git push --follow-tags', 'git push -o -- origin main', 'git push -ofoo origin rama', 'git log -4', 'git log -4 --oneline'],
+    ejemplosPermitir: [
+      'git push origin rama',
+      'git push --follow-tags',
+      'git push -o -- origin main',
+      'git push -ofoo origin rama',
+      'git push --force=false origin main',
+      'git log -4',
+      'git log -4 --oneline'
+    ],
     ejemplosFuera: ['git push --force-if-includes origin main', 'git push origin +main'],
     variantes: {
       denegar: [
@@ -270,11 +286,16 @@ export const REGLAS: readonly Regla[] = [
         'git push --receive-pack=-f origin main',
         'git push --upload-pack=-f origin main',
         'git push --push-option=-f origin main',
-        'git push --repo=-f origin main'
+        'git push --repo=-f origin main',
+        'git push --force=false origin main',
+        'git push --force=true origin main',
+        'git push --forced origin main',
+        'git push --force-if-includes=x origin main',
+        'git push --no-force origin main'
       ]
     },
     nota:
-      'Las opciones `--force`, `--force-with-lease` (con o sin `=valor`) y `-f` (suelta o dentro de un grupo, también `-4f` y `-6f`), **en cualquier rama**: el plugin no sabe cuál es la base de cada repositorio. La forma de refspec con `+` (`git push origin +rama`) y `--force-if-includes` **no** están en la fila: quedan fuera de contrato y pasan.',
+      'Las opciones `--force`, `--force-with-lease` (con o sin `=valor`) y `-f` (suelta o dentro de un grupo, también `-4f` y `-6f`), **en cualquier rama**: el plugin no sabe cuál es la base de cada repositorio. Solo `--force-with-lease` admite `=valor` (la fila lo declara): `--force=false` no es `--force` y no se deniega. La forma de refspec con `+` (`git push origin +rama`) y `--force-if-includes` **no** están en la fila: quedan fuera de contrato y pasan.',
     motivo: motivoDe(
       'git-push-forzado',
       'git push --force / -f',
@@ -325,11 +346,12 @@ export const REGLAS: readonly Regla[] = [
         'pwsh -Command "Remove-Item x -Recurse"',
         'Get-ChildItem x | Remove-Item -Path y -Recurse -Force',
         'Remove-Item x -r',
-        'Remove-Item x -Rec'
+        'Remove-Item x -Rec',
+        'Remove-Item x -Recurse:$true'
       ],
-      permitir: ['Remove-Item .\\build\\output.log', 'Get-ChildItem -Recurse src', 'pwsh -File script.ps1 -Command "Remove-Item x -Recurse"']
+      permitir: ['Remove-Item .\\build\\output.log', 'Remove-Item x -Recurse:$false', 'Get-ChildItem -Recurse src', 'pwsh -File script.ps1 -Command "Remove-Item x -Recurse"']
     },
-    nota: '`Remove-Item` con `-Recurse` o su abreviatura (`-r`, `-rec`…). Los alias (`ri`, `del`) y las demás órdenes de PowerShell no se cubren.',
+    nota: '`Remove-Item` con `-Recurse` o su abreviatura (`-r`, `-rec`…); `-Recurse:$false` lo apaga y no se deniega. Los alias (`ri`, `del`) y las demás órdenes de PowerShell no se cubren.',
     motivo: motivoDe(
       'remove-item-recurse',
       'Remove-Item -Recurse',
@@ -374,10 +396,12 @@ export const PATRONES_DEL_METODO: readonly string[] = REGLAS.flatMap((r) => r.pa
 
 export const MARCA_TABLA = ['<!-- reglas:tabla:inicio -->', '<!-- reglas:tabla:fin -->'] as const
 export const MARCA_FUERA = ['<!-- reglas:fuera:inicio -->', '<!-- reglas:fuera:fin -->'] as const
+export const MARCA_DETALLE = ['<!-- reglas:detalle:inicio -->', '<!-- reglas:detalle:fin -->'] as const
 export const MARCA_MOTIVO = ['<!-- reglas:motivo:inicio -->', '<!-- reglas:motivo:fin -->'] as const
 
+// En los textos la unidad de Windows se muestra como `<unidad>:` (el README no lleva una ruta absoluta literal).
 const celda = (ejemplos: readonly string[]): string =>
-  ejemplos.length === 0 ? '—' : ejemplos.map((e) => `\`${e.replace(/\|/g, '\\|')}\``).join(', ')
+  ejemplos.length === 0 ? '—' : ejemplos.map((e) => `\`${e.split(UNIDAD).join('<unidad>:\\x').replace(/\|/g, '\\|').replace(/\n/g, '\\n')}\``).join(', ')
 
 /** Las lineas de la tabla del README: una por regla, en el orden de REGLAS. */
 export function filasTabla(reglas: readonly Regla[] = REGLAS): string[] {
@@ -385,6 +409,54 @@ export function filasTabla(reglas: readonly Regla[] = REGLAS): string[] {
     (r, i) =>
       `| ${i + 1} | ${celda(r.patrones)} | ${celda(r.ejemplosDenegar)} | ${celda(r.ejemplosPermitir)} | ${r.nota} |`
   )
+}
+
+/**
+ * Las CINCO columnas de una fila tal como las muestran las superficies de texto (README, manifiesto y ajuste):
+ * patron, ejemplos, variantes, nota y motivo. Es la unica proyeccion que se compara: nada de una fila queda fuera.
+ */
+export function columnasDeFila(r: Regla): {
+  patron: string
+  ejemplos: string
+  variantes: { denegar: string; permitir: string }
+  nota: string
+  motivo: string
+} {
+  return {
+    patron: celda(r.patrones),
+    ejemplos: `${celda(r.ejemplosDenegar)} | ${celda(r.ejemplosPermitir)}`,
+    variantes: { denegar: celda(r.variantes.denegar), permitir: celda(r.variantes.permitir) },
+    nota: r.nota,
+    motivo: r.motivo
+  }
+}
+
+/** Lineas de detalle del README: por cada fila, sus variantes (las que se deniegan y las que no) y su motivo exacto. */
+export function lineasDetalle(reglas: readonly Regla[] = REGLAS): string[] {
+  return reglas.flatMap((r, i) => [
+    `- **Fila ${i + 1} · \`${r.id}\`**`,
+    `  - Variantes que se deniegan: ${celda(r.variantes.denegar)}`,
+    `  - Variantes que no se deniegan: ${celda(r.variantes.permitir)}`,
+    `  - Motivo que recibe el agente: ${r.motivo}`
+  ])
+}
+
+/** Bloque del README con las variantes y el motivo de cada fila (marcas incluidas). */
+export function bloqueDetalle(reglas: readonly Regla[] = REGLAS): string {
+  return [MARCA_DETALLE[0], ...lineasDetalle(reglas), MARCA_DETALLE[1]].join('\n')
+}
+
+/** `description` del manifiesto: enumera los patrones de las filas (derivada de los datos, se compara tal cual). */
+export function descripcionManifiesto(reglas: readonly Regla[] = REGLAS): string {
+  return (
+    `Deniega las formas enumeradas en la tabla de su README (${reglas.flatMap((r) => r.patrones).join(', ')}) y activa el Ciclo de Gobierno semanal. ` +
+    'Lo que no esta en esa tabla no se bloquea: es un veto contra accidentes, no un limite de seguridad.'
+  )
+}
+
+/** Valor por defecto del ajuste `patronesProhibidos`: los patrones de las filas, uno por linea. */
+export function ajustePorDefecto(reglas: readonly Regla[] = REGLAS): string {
+  return reglas.flatMap((r) => r.patrones).join('\n')
 }
 
 /** Bloque del README con la tabla de "Que bloqueamos" (marcas incluidas). */

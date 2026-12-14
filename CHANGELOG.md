@@ -2,9 +2,18 @@
 
 Registro de versiones del Manual Corporativo de `kaizen-org`. El detalle de cada decisión vive en [decisiones/INDICE.md](decisiones/INDICE.md).
 
-## Sin publicar
+## v0.5.1 · 2026-12-14 · Ciclo de Gobierno Kaizen #1 y Capa 4 sin datos de proyecto
 
-- Por decisión del Owner del 2026-12-13, la [Capa 4](MEMORIA-Y-CONTEXTO.md) reserva la memoria del bot para reglas, aprendizajes y punteros. El perfil propuesto de Kaizen y su tarjeta consultan las fricciones en los Items.
+### Añadido
+- Precondición obligatoria de fast-forward (`git merge-base --is-ancestor`, prohibido `--force` / `--force-with-lease` sobre la rama base) y auditoría de frontera en descripciones de PR en [FLUJO-Y-COMPUERTAS.md](FLUJO-Y-COMPUERTAS.md) (§4) y [KAIZEN.md](KAIZEN.md) (regla 6).
+- Flags opcionales `--check-ff <base> <head>` y `--check-text <ruta>` en [scripts/check_kaizen.py](scripts/check_kaizen.py), cubiertos por pruebas unitarias en `--test` sin alterar la semántica por defecto.
+- Convención y primera nota de usuario final en [release-notes/README.md](release-notes/README.md) y [release-notes/2026-12-14-kaizen-org-v0.5.1.md](release-notes/2026-12-14-kaizen-org-v0.5.1.md).
+- Especificación y tarjeta condensada de `bot:Kaizen` en [perfiles-propuestos/kaizen-SOUL.md](perfiles-propuestos/kaizen-SOUL.md) y [perfiles-propuestos/kaizen-SOUL-tarjeta.md](perfiles-propuestos/kaizen-SOUL-tarjeta.md).
+
+### Cambiado
+- Por decisión del Owner del `2026-12-13`, [CONSTITUCION.md](CONSTITUCION.md) (regla 4) y la [Capa 4](MEMORIA-Y-CONTEXTO.md) reservan la memoria del bot para reglas, aprendizajes y punteros, nunca datos de proyecto.
+- [plantillas/brief.md](plantillas/brief.md) (≤ 45 líneas) añade rutas/capas del dato en alcance, frontera de seguridad en el cuerpo del PR, prohibición explícita de comandos destructivos o con prompt interactivo y reconciliación por unión si la base avanza ([KAIZEN.md](KAIZEN.md), regla 7).
+- [README.md](README.md) actualiza el conteo de casos sintéticos de [scripts/check_evidencia.py](scripts/check_evidencia.py) (`1` válido y `17` inválidos), documenta los nuevos flags e indexa `release-notes/` y los perfiles de `Kaizen`.
 
 ## v0.5.0 · 2026-12-10 · Vía Directa ([ADR 0005](decisiones/0005-via-directa-v05.md))
 

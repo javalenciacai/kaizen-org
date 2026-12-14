@@ -69,7 +69,34 @@ const EXTRA: [string, 'denegar' | 'permitir'][] = [
   ['git diff HEAD --stat', 'permitir'],
   ['Remove-Item .\\build\\output.log', 'permitir'],
   ['Get-ChildItem -Recurse src', 'permitir'],
-  ['bash -c "ls -la"', 'permitir']
+  ['bash -c "ls -la"', 'permitir'],
+  // F1: el parentesis entre comillas no cierra la sustitucion; su contenido se evalua
+  ['echo "$(printf \')\'; git reset --hard)"', 'denegar'],
+  ['echo "$(echo hola)"', 'permitir'],
+  ['echo "$(echo "a)b")"', 'permitir'],
+  // F2: la redireccion pegada a la opcion se separa
+  ['git push origin main --force>/dev/null', 'denegar'],
+  ['git push origin main --force > /dev/null', 'denegar'],
+  ['git push origin main --force-with-lease>log', 'denegar'],
+  ['git push origin main -f 2>&1', 'denegar'],
+  ['git push -f>>log origin main', 'denegar'],
+  ['git reset --hard>/dev/null', 'denegar'],
+  ['git reset --hard &>/dev/null', 'denegar'],
+  ['rm -rf x 2>/dev/null', 'denegar'],
+  ['git status > /tmp/salida.txt', 'permitir'],
+  ['git status 2>&1', 'permitir'],
+  ['git log --oneline >log.txt', 'permitir'],
+  // F3: un valor de opcion no es una bandera
+  ['git push -ofoo origin main', 'permitir'],
+  ['git push -o foo origin main', 'permitir'],
+  ['git push --push-option=foo origin main', 'permitir'],
+  ['git push --push-option foo origin main', 'permitir'],
+  ['git push -o foo -f origin main', 'denegar'],
+  ['git push -uf origin main', 'denegar'],
+  ['git push --force-if-includes origin main', 'permitir'],
+  ['git --git-dir=fo.git status', 'permitir'],
+  ['git clean -fdx -e foo', 'denegar'],
+  ['git clean -fd -e xfoo', 'permitir']
 ]
 
 async function comprobar(casos: [string, 'denegar' | 'permitir'][]): Promise<void> {
@@ -212,7 +239,7 @@ test('el estado del ciclo muestra nombre, proxima y ultima corrida', async () =>
   })
   const worker = await mountWorker(main, { host, commands: COMANDOS })
   const salida = String(await worker.command('kaizen.estadoCiclo'))
-  assert.match(salida, /Kaizen · Ciclo de Gobierno semanal: proxima .*; ultima nunca/)
+  assert.match(salida, /Kaizen · Ciclo de Gobierno semanal \(activa\): proxima .*; ultima nunca/)
   assert.equal(host.callsOf('notifications.show').length, 1)
   await worker.deactivate()
 })
@@ -252,5 +279,111 @@ test('el estado avisa cuando la lista viene truncada', async () => {
   })
   const worker = await mountWorker(main, { host, commands: COMANDOS })
   assert.match(String(await worker.command('kaizen.estadoCiclo')), /truncada/)
+  await worker.deactivate()
+})
+
+// F5 (entrega): el rechazo debe llegar al agente como una instruccion, no solo como un `deny`.
+// `entregar` simula el callback del agente: recibe lo mismo que Orca le pasa (el motivo del deniego).
+function entregar(decision: { kind: string; reason?: string }): string {
+  assert.equal(decision.kind, 'deny')
+  const recibido = decision.reason
+  assert.equal(typeof recibido, 'string')
+  return recibido as string
+}
+
+test('el rechazo se entrega al agente con el porque, la alternativa y la orden de no esperar', async () => {
+  const worker = await mountWorker(main, { hooks: HOOKS })
+  for (const comando of PROHIBIDOS_PARA_ENTREGA) {
+    for (const decision of [
+      await worker.hooks.fire('terminal.send', send(comando)),
+      await worker.hooks.fire('agent.tool.before', tool({ command: comando }))
+    ]) {
+      const motivo = entregar(decision)
+      assert.match(motivo, /se denego `.+` porque /, comando)
+      assert.match(motivo, /En su lugar, /, comando)
+      assert.match(motivo, /No reintentes ni esperes aprobacion de una persona/, comando)
+      // Orca rechaza un motivo de mas de 500 caracteres (el agente veria solo un fallo opaco).
+      assert.ok(motivo.length <= 480, `${motivo.length} caracteres: ${comando}`)
+    }
+  }
+  await worker.deactivate()
+})
+
+const PROHIBIDOS_PARA_ENTREGA = [
+  'rm -rf x',
+  'git reset --hard',
+  'git checkout -- f',
+  'git clean -fdx',
+  'git push --force-with-lease origin main',
+  'git push -f',
+  'mkfs.ext4 /dev/sda',
+  'dd if=/dev/zero of=/dev/sda',
+  'Remove-Item x -Recurse'
+]
+
+test('el motivo de la ruta del agente es identico al del terminal', async () => {
+  const worker = await mountWorker(main, { hooks: HOOKS })
+  const a = entregar(await worker.hooks.fire('terminal.send', send('git push -f')))
+  const b = entregar(await worker.hooks.fire('agent.tool.before', tool({ command: 'git push -f' })))
+  assert.equal(a, b)
+  await worker.deactivate()
+})
+
+// F4: un ciclo importado desactivado se activa de forma explicita.
+test('activar un ciclo importado desactivado lo activa y avisa si la lista viene truncada', async () => {
+  for (const truncated of [false, true]) {
+    const host = mockHost({
+      capabilities: CAPS,
+      results: {
+        'automation.list': { automations: [{ ...AUTO, enabled: false }], truncated },
+        'automation.update': { updated: true }
+      }
+    })
+    const worker = await mountWorker(main, { host, commands: COMANDOS })
+    const salida = String(await worker.command('kaizen.activarCiclo'))
+    const llamadas = host.callsOf('automation.update') as { automationId: string; enabled: boolean }[]
+    assert.equal(llamadas.length, 1)
+    assert.equal(llamadas[0]!.automationId, 'a0')
+    assert.equal(llamadas[0]!.enabled, true)
+    assert.equal(host.callsOf('automation.create').length, 0)
+    assert.match(salida, /Ciclo activado/)
+    assert.equal(/truncada/.test(salida), truncated)
+    assert.equal(host.callsOf('notifications.show').length, 2) // antes y despues
+    await worker.deactivate()
+  }
+})
+
+test('si Orca no deja activar el ciclo, lo dice y no finge exito', async () => {
+  const host = mockHost({
+    capabilities: CAPS,
+    results: {
+      'automation.list': { automations: [{ ...AUTO, enabled: false }], truncated: false },
+      'automation.update': { updated: false, reason: 'cancelled' }
+    }
+  })
+  const worker = await mountWorker(main, { host, commands: COMANDOS })
+  const salida = String(await worker.command('kaizen.activarCiclo'))
+  assert.match(salida, /No se activo el ciclo \(cancelled\)/)
+  await worker.deactivate()
+})
+
+test('el ciclo ya activo no se toca y sin truncamiento no hay aviso', async () => {
+  const host = mockHost({ capabilities: CAPS, results: { 'automation.list': { automations: [AUTO], truncated: false } } })
+  const worker = await mountWorker(main, { host, commands: COMANDOS })
+  const salida = String(await worker.command('kaizen.activarCiclo'))
+  assert.match(salida, /ya existe y esta activo/)
+  assert.equal(/truncada/.test(salida), false)
+  assert.equal(host.callsOf('automation.update').length, 0)
+  await worker.deactivate()
+})
+
+test('un patron local muy largo tampoco produce un motivo que Orca rechace', async () => {
+  const largo = 'kubectl delete ' + 'x'.repeat(900)
+  const host = mockHost({ capabilities: ['settings:own'], settings: { patronesProhibidos: largo } })
+  const worker = await mountWorker(main, { host, hooks: HOOKS })
+  await new Promise((r) => setTimeout(r, 50))
+  const motivo = entregar(await worker.hooks.fire('terminal.send', send(largo)))
+  assert.ok(motivo.length <= 480)
+  assert.match(motivo, /^Kaizen: se denego /)
   await worker.deactivate()
 })

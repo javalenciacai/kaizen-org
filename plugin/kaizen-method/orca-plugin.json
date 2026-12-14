@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "kaizen-method",
   "name": "Kaizen Method",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Convierte en maquina las reglas del metodo Kaizen: deniega los comandos destructivos que el metodo prohibe y activa el Ciclo de Gobierno semanal.",
   "engines": {
     "orca": ">=1.4.276"

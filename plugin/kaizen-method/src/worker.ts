@@ -51,9 +51,29 @@ export default function activate(orca: OrcaWorkerApi): void {
       return body
     }
     const { automations, truncated } = await orca.host.call('automation.list', {})
-    const existente = automations.find((a) => a.name === CICLO_NOMBRE)
-    if (existente) {
-      return aviso(`El ciclo ya existe (${existente.enabled ? 'activo' : 'desactivado'}); no se crea un duplicado.`)
+    const avisoLista = truncated
+      ? ' Aviso: la lista de automatizaciones viene truncada; puede haber copias que no se ven.'
+      : ''
+    const iguales = automations.filter((a) => a.name === CICLO_NOMBRE)
+    if (iguales.some((a) => a.enabled)) {
+      return aviso(`El ciclo ya existe y esta activo; no se crea un duplicado.${avisoLista}`)
+    }
+    const desactivada = iguales[0]
+    if (desactivada) {
+      // Ciclo importado en pausa: esta activacion es la decision explicita del Owner.
+      await orca.host.call('notifications.show', {
+        title: 'Kaizen: ciclo semanal',
+        body: 'El ciclo existe desactivado. Se va a ACTIVAR (lunes 08:00 America/Bogota); si no es lo que quieres, desactivalo en Automatizaciones.'
+      })
+      const { updated, reason } = await orca.host.call('automation.update', {
+        automationId: desactivada.id,
+        enabled: true
+      })
+      return aviso(
+        updated
+          ? `Ciclo activado: corre los lunes a las 08:00 (${CICLO_ZONA}).${avisoLista}`
+          : `No se activo el ciclo (${reason ?? 'sin motivo'}); sigue desactivado. Habilitalo en Automatizaciones.${avisoLista}`
+      )
     }
     if (truncated) {
       return aviso(
@@ -86,7 +106,9 @@ export default function activate(orca: OrcaWorkerApi): void {
     const lineas =
       automations.length === 0
         ? ['No hay automatizaciones.']
-        : automations.map((a) => `${a.name}: proxima ${fecha(a.nextRunAt)}; ultima ${fecha(a.lastRunAt)}`)
+        : automations.map(
+            (a) => `${a.name} (${a.enabled ? 'activa' : 'desactivada'}): proxima ${fecha(a.nextRunAt)}; ultima ${fecha(a.lastRunAt)}`
+          )
     if (truncated) lineas.push('Aviso: la lista viene truncada; hay mas automatizaciones de las que se muestran.')
     const cuerpo = lineas.join('\n')
     await orca.host.call('notifications.show', { title: 'Kaizen: estado del ciclo', body: cuerpo })

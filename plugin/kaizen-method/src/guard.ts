@@ -36,7 +36,7 @@ const R = {
   push: {
     id: 'git push --force / --force-with-lease / -f',
     porque:
-      'el metodo integra por fast-forward y forzar un push puede reescribir la rama base, lo que FLUJO-Y-COMPUERTAS.md (seccion 4) prohibe con --force y con --force-with-lease; el plugin no sabe cual es la rama base de cada repo y por eso deniega todo push forzado',
+      'el metodo integra por fast-forward y prohibe forzar la rama base (FLUJO-Y-COMPUERTAS.md, seccion 4); el plugin no sabe cual es la rama base y deniega todo push forzado',
     alternativa:
       'usa un `git push` normal (tras `git fetch` e integrar los cambios remotos) o integra en local con `git merge --ff-only`'
   },
@@ -86,8 +86,19 @@ export function extrasDelAjuste(valor: unknown): string[] {
     .filter((l) => l !== '' && !l.startsWith('#') && !CANONICAS.has(l))
 }
 
+/** Orca rechaza un motivo de mas de 500 caracteres y entonces el agente solo ve un fallo opaco: se mantiene muy por debajo. */
+export const MAX_MOTIVO = 480
+
 export function motivo(id: string, porque: string, alternativa: string): string {
-  return `Kaizen: se denego \`${id}\` porque ${porque}. En su lugar, ${alternativa}.`
+  const texto = textoMotivo(id.length > 60 ? `${id.slice(0, 57)}...` : id, porque, alternativa)
+  return texto.length <= MAX_MOTIVO ? texto : `${texto.slice(0, MAX_MOTIVO - 3)}...`
+}
+
+function textoMotivo(id: string, porque: string, alternativa: string): string {
+  return (
+    `Kaizen: se denego \`${id}\` porque ${porque}. En su lugar, ${alternativa}. ` +
+    'No reintentes ni esperes aprobacion de una persona: reescribe el comando con esa alternativa y continua.'
+  )
 }
 
 // ---------------------------------------------------------------- tokenizador
@@ -97,17 +108,37 @@ const MAX_PROFUNDIDAD = 6
 /** Una orden: sus palabras ya sin comillas, y los trozos que hay que evaluar por ejecutarse (`$(...)`, comillas invertidas). */
 type Orden = { palabras: string[]; sustituciones: string[] }
 
-/** Devuelve el contenido de `$(...)` que empieza en `i` (apunta a `$`) y la posicion tras el `)`. */
+/**
+ * Devuelve el contenido de `$(...)` que empieza en `i` (apunta a `$`) y la posicion tras el `)`.
+ * Un parentesis entre comillas, escapado o dentro de una sustitucion anidada no cierra.
+ */
 function leerSustitucion(s: string, i: number): { texto: string; fin: number } {
   let prof = 0
   for (let j = i + 1; j < s.length; j++) {
-    if (s[j] === '(') prof++
-    else if (s[j] === ')') {
+    const c = s[j]!
+    if (c === '\\') j++
+    else if (c === "'") {
+      const cierre = s.indexOf("'", j + 1)
+      j = cierre === -1 ? s.length : cierre
+    } else if (c === '"') {
+      j = saltarDobles(s, j)
+    } else if (c === '(') prof++
+    else if (c === ')') {
       prof--
       if (prof === 0) return { texto: s.slice(i + 2, j), fin: j + 1 }
     }
   }
   return { texto: s.slice(i + 2), fin: s.length }
+}
+
+/** Dado `j` en una comilla doble de apertura, devuelve la posicion de la comilla de cierre (saltando `$(...)` y escapes). */
+function saltarDobles(s: string, j: number): number {
+  for (let k = j + 1; k < s.length; k++) {
+    if (s[k] === '\\') k++
+    else if (s[k] === '$' && s[k + 1] === '(') k = leerSustitucion(s, k).fin - 1
+    else if (s[k] === '"') return k
+  }
+  return s.length
 }
 
 /** Sustituciones ejecutables dentro de un texto entre comillas dobles. */
@@ -137,13 +168,18 @@ export function tokenizar(texto: string): Orden[] {
   let sustituciones: string[] = []
   let palabra = ''
   let hayPalabra = false
+  let descartarSiguiente = false // el objetivo de una redireccion no es un argumento
   const cerrarPalabra = (): void => {
-    if (hayPalabra) palabras.push(palabra)
+    if (hayPalabra) {
+      if (descartarSiguiente) descartarSiguiente = false
+      else palabras.push(palabra)
+    }
     palabra = ''
     hayPalabra = false
   }
   const cerrarOrden = (): void => {
     cerrarPalabra()
+    descartarSiguiente = false
     if (palabras.length > 0 || sustituciones.length > 0) ordenes.push({ palabras, sustituciones })
     palabras = []
     sustituciones = []
@@ -157,14 +193,8 @@ export function tokenizar(texto: string): Orden[] {
       hayPalabra = true
       i = fin === -1 ? texto.length : fin + 1
     } else if (c === '"') {
-      let j = i + 1
-      let cuerpo = ''
-      while (j < texto.length && texto[j] !== '"') {
-        if (texto[j] === '\\' && j + 1 < texto.length) {
-          cuerpo += texto[j] + texto[j + 1]
-          j += 2
-        } else cuerpo += texto[j++]
-      }
+      const j = saltarDobles(texto, i)
+      const cuerpo = texto.slice(i + 1, j)
       sustituciones.push(...sustitucionesEnDobles(cuerpo))
       palabra += cuerpo.replace(/\\(["\\$`])/g, '$1')
       hayPalabra = true
@@ -187,6 +217,15 @@ export function tokenizar(texto: string): Orden[] {
       cerrarPalabra()
       sustituciones.push(dentro)
       i = fin
+    } else if (c === '<' || c === '>') {
+      // Redireccion: `>`, `>>`, `2>`, `2>&1`, `<`, `<<`: se separa del argumento al que va pegada.
+      if (hayPalabra && /^\d+$/.test(palabra)) {
+        palabra = ''
+        hayPalabra = false // el descriptor (`2` en `2>`) es parte de la redireccion
+      } else cerrarPalabra()
+      i++
+      while (i < texto.length && (texto[i] === c || texto[i] === '&' || texto[i] === '|')) i++
+      descartarSiguiente = true
     } else if (c === ' ' || c === '\t') {
       cerrarPalabra()
       i++
@@ -194,6 +233,14 @@ export function tokenizar(texto: string): Orden[] {
       const fin = texto.indexOf('\n', i)
       i = fin === -1 ? texto.length : fin
     } else if (';&|()\n\r`'.includes(c)) {
+      if (c === '&' && texto[i + 1] === '>') {
+        // `&>` y `&>>`: redireccion de salida y error, no un separador de comandos.
+        cerrarPalabra()
+        i += 2
+        while (texto[i] === '>') i++
+        descartarSiguiente = true
+        continue
+      }
       cerrarOrden()
       i++
     } else {
@@ -247,20 +294,52 @@ function pelar(palabras: string[]): string[] {
   return palabras.slice(i)
 }
 
-const cluster = (a: string): string | undefined => (/^-[A-Za-z]+$/.test(a) ? a.slice(1) : undefined)
-
 function opcionesHasta(args: string[]): string[] {
   const i = args.indexOf('--')
   return i === -1 ? args : args.slice(0, i)
 }
 
-function evaluarRm(args: string[]): Regla | undefined {
+/**
+ * Lee las opciones de un subcomando distinguiendo banderas de valores: una opcion corta con valor
+ * (`-ofoo`, `-o foo`) consume el resto del grupo o el argumento siguiente, y una larga con valor
+ * (`--push-option foo`, `--exec=cmd`) no se analiza como bandera. Devuelve las letras de banderas
+ * sueltas y los nombres de las opciones largas (sin su `=valor`).
+ */
+function leerOpciones(args: string[], cortaConValor: ReadonlySet<string>, largaConValor: ReadonlySet<string>): { letras: string; largas: string[] } {
+  let letras = ''
+  const largas: string[] = []
   const op = opcionesHasta(args)
-  const letras = op.map(cluster).filter((x): x is string => x !== undefined).join('')
-  const recursivo = /[rR]/.test(letras) || op.includes('--recursive')
-  const forzado = /f/.test(letras) || op.includes('--force')
+  for (let i = 0; i < op.length; i++) {
+    const a = op[i]!
+    if (a.startsWith('--')) {
+      const nombre = a.split('=')[0]!
+      largas.push(nombre)
+      if (largaConValor.has(nombre) && !a.includes('=')) i++
+    } else if (/^-[A-Za-z]/.test(a)) {
+      for (let k = 1; k < a.length; k++) {
+        const l = a[k]!
+        if (cortaConValor.has(l)) {
+          if (k === a.length - 1) i++ // el valor es el argumento siguiente
+          break
+        }
+        letras += l
+      }
+    }
+  }
+  return { letras, largas }
+}
+
+function evaluarRm(args: string[]): Regla | undefined {
+  const { letras, largas } = leerOpciones(args, new Set(), new Set())
+  const recursivo = /[rR]/.test(letras) || largas.includes('--recursive')
+  const forzado = /f/.test(letras) || largas.includes('--force')
   return recursivo && forzado ? R.rm : undefined
 }
+
+const PUSH_CORTA_VALOR = new Set(['o'])
+const PUSH_LARGA_VALOR = new Set(['--push-option', '--repo', '--receive-pack', '--exec'])
+const CLEAN_CORTA_VALOR = new Set(['e'])
+const CLEAN_LARGA_VALOR = new Set(['--exclude'])
 
 const GIT_FLAG_CON_VALOR = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--exec-path', '--super-prefix', '--config-env'])
 
@@ -275,19 +354,14 @@ function evaluarGit(args: string[]): Regla | undefined {
     case 'checkout':
       return resto.includes('--') ? R.checkout : undefined
     case 'clean': {
-      const op = opcionesHasta(resto)
-      if (op.includes('--dry-run')) return undefined
-      let letras = op.map(cluster).filter((x): x is string => x !== undefined).join('')
-      if (op.includes('--force')) letras += 'f'
-      if (/n/.test(letras)) return undefined
-      return /f/.test(letras) && /d/.test(letras) && /x/i.test(letras) ? R.clean : undefined
+      const { letras, largas } = leerOpciones(resto, CLEAN_CORTA_VALOR, CLEAN_LARGA_VALOR)
+      if (largas.includes('--dry-run') || /n/.test(letras)) return undefined
+      const f = /f/.test(letras) || largas.includes('--force')
+      return f && /d/.test(letras) && /x/i.test(letras) ? R.clean : undefined
     }
     case 'push': {
-      const op = opcionesHasta(resto)
-      const forzado = op.some(
-        (a) => a === '--force' || a === '--force-with-lease' || a.startsWith('--force-with-lease=') || a === '--force-if-includes' || /^-[A-Za-z]*f[A-Za-z]*$/.test(a)
-      )
-      return forzado ? R.push : undefined
+      const { letras, largas } = leerOpciones(resto, PUSH_CORTA_VALOR, PUSH_LARGA_VALOR)
+      return largas.includes('--force') || largas.includes('--force-with-lease') || /f/.test(letras) ? R.push : undefined
     }
     default:
       return undefined

@@ -13,6 +13,39 @@
       },
       "releases": [
         {
+          "version": "0.1.1",
+          "commit": "381966f9de6378444ea2b74a6edb1bec897f7778",
+          "contentHash": "00628616b83c68023a4d32e1fdc6124c45d5daf2376dcd5139b9999d088498ac",
+          "execution": "trusted-worker",
+          "minimumOrca": "1.4.276",
+          "name": "Kaizen Method",
+          "contributes": [
+            {
+              "kind": "commands",
+              "name": "Kaizen: activar el ciclo semanal"
+            },
+            {
+              "kind": "commands",
+              "name": "Kaizen: estado del ciclo"
+            },
+            {
+              "kind": "hooks",
+              "name": "terminal.send"
+            },
+            {
+              "kind": "hooks",
+              "name": "agent.tool.before"
+            }
+          ],
+          "capabilities": [
+            "workspace:read",
+            "automation:read",
+            "automation:write",
+            "settings:own",
+            "notifications:show"
+          ]
+        },
+        {
           "version": "0.1.0",
           "commit": "e42034bfd984703714e9117a95c24fc60982e654",
           "contentHash": "284ae8df8688446ffd9d547381b915e9575bd93dbbddb580e6943db6ebabe84d",

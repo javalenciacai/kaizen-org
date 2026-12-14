@@ -294,39 +294,39 @@ function pelar(palabras: string[]): string[] {
   return palabras.slice(i)
 }
 
-function opcionesHasta(args: string[]): string[] {
-  const i = args.indexOf('--')
-  return i === -1 ? args : args.slice(0, i)
-}
-
 /**
- * Lee las opciones de un subcomando distinguiendo banderas de valores: una opcion corta con valor
- * (`-ofoo`, `-o foo`) consume el resto del grupo o el argumento siguiente, y una larga con valor
- * (`--push-option foo`, `--exec=cmd`) no se analiza como bandera. Devuelve las letras de banderas
- * sueltas y los nombres de las opciones largas (sin su `=valor`).
+ * Lee las opciones de un subcomando distinguiendo banderas de valores. El valor de una opcion
+ * (`-ofoo`, `-o foo`, `--push-option foo`) se consume ANTES de decidir si `--` cierra la lista:
+ * en `-o -- origin main -f` el valor de `-o` es `--` y el `-f` sigue siendo una bandera.
+ * Tras un `--` que cierra las opciones todo son rutas y no se analiza mas.
+ * Devuelve las letras de banderas sueltas, los nombres de las largas (sin `=valor`) y si hubo `--`.
  */
-function leerOpciones(args: string[], cortaConValor: ReadonlySet<string>, largaConValor: ReadonlySet<string>): { letras: string; largas: string[] } {
+function leerOpciones(
+  args: string[],
+  cortaConValor: ReadonlySet<string>,
+  largaConValor: ReadonlySet<string>
+): { letras: string; largas: string[]; dobleGuion: boolean } {
   let letras = ''
   const largas: string[] = []
-  const op = opcionesHasta(args)
-  for (let i = 0; i < op.length; i++) {
-    const a = op[i]!
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!
+    if (a === '--') return { letras, largas, dobleGuion: true }
     if (a.startsWith('--')) {
       const nombre = a.split('=')[0]!
       largas.push(nombre)
-      if (largaConValor.has(nombre) && !a.includes('=')) i++
+      if (largaConValor.has(nombre) && !a.includes('=')) i++ // su valor es el argumento siguiente, sea cual sea
     } else if (/^-[A-Za-z]/.test(a)) {
       for (let k = 1; k < a.length; k++) {
         const l = a[k]!
         if (cortaConValor.has(l)) {
-          if (k === a.length - 1) i++ // el valor es el argumento siguiente
+          if (k === a.length - 1) i++ // el valor es el argumento siguiente, aunque sea `--`
           break
         }
         letras += l
       }
     }
   }
-  return { letras, largas }
+  return { letras, largas, dobleGuion: false }
 }
 
 function evaluarRm(args: string[]): Regla | undefined {
@@ -338,6 +338,8 @@ function evaluarRm(args: string[]): Regla | undefined {
 
 const PUSH_CORTA_VALOR = new Set(['o'])
 const PUSH_LARGA_VALOR = new Set(['--push-option', '--repo', '--receive-pack', '--exec'])
+const CHECKOUT_CORTA_VALOR = new Set(['b', 'B'])
+const CHECKOUT_LARGA_VALOR = new Set(['--orphan', '--conflict', '--pathspec-from-file'])
 const CLEAN_CORTA_VALOR = new Set(['e'])
 const CLEAN_LARGA_VALOR = new Set(['--exclude'])
 
@@ -350,14 +352,14 @@ function evaluarGit(args: string[]): Regla | undefined {
   const resto = args.slice(i + 1)
   switch (sub) {
     case 'reset':
-      return resto.includes('--hard') ? R.reset : undefined
+      return leerOpciones(resto, new Set(), new Set()).largas.includes('--hard') ? R.reset : undefined
     case 'checkout':
-      return resto.includes('--') ? R.checkout : undefined
+      return leerOpciones(resto, CHECKOUT_CORTA_VALOR, CHECKOUT_LARGA_VALOR).dobleGuion ? R.checkout : undefined
     case 'clean': {
       const { letras, largas } = leerOpciones(resto, CLEAN_CORTA_VALOR, CLEAN_LARGA_VALOR)
       if (largas.includes('--dry-run') || /n/.test(letras)) return undefined
       const f = /f/.test(letras) || largas.includes('--force')
-      return f && /d/.test(letras) && /x/i.test(letras) ? R.clean : undefined
+      return f && /d/.test(letras) && /x/.test(letras) ? R.clean : undefined
     }
     case 'push': {
       const { letras, largas } = leerOpciones(resto, PUSH_CORTA_VALOR, PUSH_LARGA_VALOR)

@@ -1,4 +1,5 @@
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
+import { readFileSync } from 'node:fs'
 import * as main from './worker'
 
 const HOOKS = [
@@ -96,7 +97,27 @@ const EXTRA: [string, 'denegar' | 'permitir'][] = [
   ['git push --force-if-includes origin main', 'permitir'],
   ['git --git-dir=fo.git status', 'permitir'],
   ['git clean -fdx -e foo', 'denegar'],
-  ['git clean -fd -e xfoo', 'permitir']
+  ['git clean -fd -e xfoo', 'permitir'],
+  // Ronda 4: el valor de una opcion se consume antes de decidir que `--` cierra las opciones
+  ['git push -o -- origin main -f', 'denegar'],
+  ['git push -o -- origin main', 'permitir'],
+  ['git push -o valor origin main', 'permitir'],
+  ['git push --push-option -- origin main -f', 'denegar'],
+  ['git push --exec=-f origin main', 'permitir'],
+  ['git push --receive-pack=-f origin main', 'permitir'],
+  ['git push --upload-pack=-f origin main', 'permitir'],
+  ['git push --push-option=-f origin main', 'permitir'],
+  ['git push --repo=-f origin main', 'permitir'],
+  ['git push --follow-tags origin main', 'permitir'],
+  // tras `--` todo son rutas
+  ['git reset HEAD -- --hard', 'permitir'],
+  ['git reset --hard', 'denegar'],
+  ['git checkout -- f', 'denegar'],
+  ['git checkout -b nueva', 'permitir'],
+  ['rm -- -rf', 'permitir'],
+  // -X (solo ignorados) no esta en la lista del metodo; -x si
+  ['git clean -fdX', 'permitir'],
+  ['git clean -fdx', 'denegar']
 ]
 
 async function comprobar(casos: [string, 'denegar' | 'permitir'][]): Promise<void> {
@@ -386,4 +407,22 @@ test('un patron local muy largo tampoco produce un motivo que Orca rechace', asy
   assert.ok(motivo.length <= 480)
   assert.match(motivo, /^Kaizen: se denego /)
   await worker.deactivate()
+})
+
+// La lista del README debe ser exactamente la que el codigo deniega: cada ejemplo de la tabla se prueba.
+test('los ejemplos de la tabla del README coinciden con el comportamiento real, en las dos rutas', async () => {
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8')
+  const filas = readme.split('\n').filter((l: string) => /^\| +\d+ \|/.test(l))
+  assert.equal(filas.length, 10, 'la tabla debe tener las diez filas del metodo')
+  const codigos = (celda: string): string[] =>
+    [...celda.matchAll(/`([^`]+)`/g)].map((m: RegExpMatchArray) => m[1]!.replace(/\\\|/g, '|'))
+  const casos: [string, 'denegar' | 'permitir'][] = []
+  for (const fila of filas) {
+    const celdas = fila.split(/(?<!\\)\|/).map((c: string) => c.trim())
+    // celdas: '', n, patron, se deniega, no se deniega, ''
+    for (const c of codigos(celdas[3]!)) casos.push([c, 'denegar'])
+    for (const c of codigos(celdas[4]!)) casos.push([c, 'permitir'])
+  }
+  assert.ok(casos.length >= 30, `solo ${casos.length} ejemplos leidos`)
+  await comprobar(casos)
 })

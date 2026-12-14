@@ -67,7 +67,7 @@ El **destino es un agente del otro Orca** (un chat de bot o un worker), no un sc
    - **El alma:** el contenido de [SOUL.md](SOUL.md) en el `SOUL.md` de la carpeta del bot (`<ORCA_HOME>/bots/<nombre>/`). Si Orca ya lo generó, se **fusiona** (se conservan las secciones propias de Orca) y no se pisa.
    - **La memoria:** las líneas de [MEMORY.md](MEMORY.md) en el `MEMORY.md` del bot, sustituyendo `<RAIZ_DE_PROYECTOS>` por la ruta del repositorio `kaizen-org` **en ese Orca**. Una línea por hecho y con fecha.
    - **Las habilidades:** este paquete no trae ninguna; si el Owner quiere alguna, va en la carpeta `skills/` del bot.
-   - **Las automatizaciones:** el Ciclo de Gobierno semanal. Lo más simple es el plugin de Orca de este repositorio ([README del plugin](../../plugin/kaizen-method/README.md)), cuyo comando de la paleta *Kaizen: activar el ciclo semanal* lo crea sin duplicarlo. A mano: `orca automations create --name "Kaizen · Ciclo de Gobierno semanal" --provider antigravity --trigger "0 8 * * 1" --workspace-mode new-per-run --project <proyecto> --disabled --prompt "<prompt>"`, con el prompt del plugin (`plugin/kaizen-method/src/ciclo.ts`). Se crea con `--disabled` (en pausa) y el Owner la activa.
+   - **Las automatizaciones:** el Ciclo de Gobierno semanal se crea **siempre desactivado** (en pausa); la importación nunca activa nada. Comando exacto: `orca automations create --name "Kaizen · Ciclo de Gobierno semanal" --provider antigravity --trigger "0 8 * * 1" --workspace-mode new-per-run --project <proyecto> --disabled --prompt "<prompt>"`, con el prompt de `plugin/kaizen-method/src/ciclo.ts`. Activarla es una decisión posterior y explícita del Owner: en Orca (Automatizaciones) o, **como segunda vía opcional**, con el comando de paleta *Kaizen: activar el ciclo semanal* del [plugin](../../plugin/kaizen-method/README.md), que la crea ya activa y avisa si ya existe. Esa vía no forma parte de la importación.
    - **Las herramientas:** ninguna por defecto. Si hacen falta, `orca bot tools add "<url o comando>" --bot Kaizen`; las herramientas que piden iniciar sesión necesitan `orca bot tools connect <nombre>` por parte de una persona.
 
 5. **Informar.** El agente resume lo que trajo y lo que dejó fuera con una tarjeta: `orca bot import done --file done.json`, con `{"app","name","created":[{"kind":"soul|memory|abilities|automations|tools|other","what","detail"?}],"stayed":[...],"paused":<n>}`.
@@ -76,4 +76,4 @@ El **destino es un agente del otro Orca** (un chat de bot o un worker), no un sc
 
 - `orca bot list` muestra el bot y `SOUL.md` empieza por `# Kaizen`.
 - `MEMORY.md` no contiene rutas absolutas, identificadores ni datos de proyecto.
-- La automatización del ciclo aparece en `orca automations list` y sigue en pausa hasta que el Owner la active.
+- La automatización del ciclo aparece en `orca automations list` y está **desactivada** hasta que el Owner la active.

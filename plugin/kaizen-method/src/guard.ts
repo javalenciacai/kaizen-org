@@ -264,10 +264,13 @@ function leerOpciones(
       if (largaConValor.has(nombre) && igual === -1) i++ // su valor es el argumento siguiente, sea cual sea
     } else if (/^-[0-9A-Za-z]/.test(a)) {
       // Un grupo de banderas cortas que empieza por digito (`-4f`) sigue siendo un grupo de banderas.
-      for (let k = 1; k < a.length; k++) {
-        const l = a[k]!
+      // Solo las letras ANTERIORES a un `=` son banderas: en `-u=false` o `-r=foo` lo que sigue al `=` es un valor.
+      const igual = a.indexOf('=')
+      const grupo = igual === -1 ? a : a.slice(0, igual)
+      for (let k = 1; k < grupo.length; k++) {
+        const l = grupo[k]!
         if (cortaConValor.has(l)) {
-          if (k === a.length - 1) i++ // el valor es el argumento siguiente, aunque sea `--`
+          if (k === grupo.length - 1 && igual === -1) i++ // el valor es el argumento siguiente, aunque sea `--`
           break
         }
         letras += l

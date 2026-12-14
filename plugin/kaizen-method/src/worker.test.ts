@@ -549,8 +549,14 @@ function auditar(reglas: readonly Regla[], readme: string, fuentes: readonly Fue
 
 const LEER = (ruta: string): string => readFileSync(new URL(ruta, import.meta.url), 'utf8')
 const README = LEER('../README.md')
-const FUENTES: Fuente[] = readdirSync(new URL('./', import.meta.url))
-  .filter((n) => n.endsWith('.ts') && !n.endsWith('.test.ts') && !n.endsWith('.d.ts') && n !== 'reglas.ts')
+/** Rutas (relativas a `src/`) de todos los fuentes, BAJANDO a los subdirectorios: un literal escondido en uno tambien se audita. */
+function listarFuentes(dir: URL, prefijo = ''): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+    e.isDirectory() ? listarFuentes(new URL(`${e.name}/`, dir), `${prefijo}${e.name}/`) : [`${prefijo}${e.name}`]
+  )
+}
+const FUENTES: Fuente[] = listarFuentes(new URL('./', import.meta.url))
+  .filter((n) => /\.(ts|tsx|js|jsx|mjs|cjs)$/.test(n) && !/\.test\.[a-z]+$/.test(n) && !n.endsWith('.d.ts') && n !== 'reglas.ts')
   .sort()
   .map((nombre) => ({ nombre, texto: LEER(`./${nombre}`) }))
 const GUARD = FUENTES.find((f) => f.nombre === 'guard.ts')!
@@ -627,6 +633,8 @@ test('mutaciones de los datos, de los textos o del codigo hacen fallar la audito
     ['(a8) una busqueda por id sobre la tabla', () => A(REGLAS, README, conFuente('guard.ts', (t) => unica(t, 'reglasActivas.find((r) => aplica(r, nombre, args))', "reglasActivas.find((r) => r.id === 'git-reset-hard')")))],
     ['(a9) un switch por subcomando', () => A(REGLAS, README, conFuente('guard.ts', (t) => `${t}\nfunction f(s: string) { switch (s) { case 'stash': return 1 } }\n`))],
     ['(a10) un subcomando de la tabla escrito a mano', () => A(REGLAS, README, conFuente('guard.ts', (t) => `${t}\nconst s = 'reset'\n`))],
+    ['(a12) un literal de orden escondido en un subdirectorio', () => A(REGLAS, README, [...FUENTES, { nombre: 'ui/panel.ts', texto: "export const x = 'git stash clear'\n" }])],
+    ['(a13) una regla reutilizada escondida en un subdirectorio', () => A(REGLAS, README, [...FUENTES, { nombre: 'ui/oculta/regla.ts', texto: "import { REGLAS } from '../../reglas'\nexport const r = REGLAS[1]\n" }])],
     ['(a11) una fila usada desde otro fichero', () => A(REGLAS, README, conFuente('worker.ts', (t) => `${t}\nconst z = REGLAS\n`))],
     // ---- los datos y su ejecucion
     ['(b) un patron mutado: git clean exige `y` en lugar de `x`', () => A(sustituir('git-clean-fdx', { patron: { ...fila('git-clean-fdx').patron, requiere: [{ letras: 'f', largas: ['--force'] }, { letras: 'd' }, { letras: 'y' }] } }))],
@@ -664,6 +672,17 @@ test('`=valor` depende de lo que declara la fila: `--force=false` no es `--force
   const worker = await mountWorker(main, { hooks: HOOKS })
   const casos: [string, 'deny' | 'continue'][] = [
     ['git push --force=false', 'continue'],
+    ['git push -u=false', 'continue'],
+    ['git push -4=false', 'continue'],
+    ['git push -v=false', 'continue'],
+    ['git push -4=false origin main', 'continue'],
+    ['rm -r=foo x', 'continue'],
+    ['git push -f', 'deny'],
+    ['git push -uf origin rama', 'deny'],
+    ['git push -o=x -f origin main', 'deny'],
+    ['rm -rf /', 'deny'],
+    ['rm -r -f /tmp/x', 'deny'],
+    ['rm --recursive --force /tmp/x', 'deny'],
     ['git push --force=false origin main', 'continue'],
     ['git reset --hard=false', 'continue'],
     ['git push --force', 'deny'],
@@ -687,7 +706,7 @@ test('`=valor` depende de lo que declara la fila: `--force=false` no es `--force
 // (no se tuvo el del juez); cada sonda es una forma que ninguna fila enumera.
 const SONDAS_NO_DECLARADAS: string[] = [
   // push
-  'git push --force=false origin main', 'git push --force=true origin main', 'git push --force= origin main', 'git push --forced origin main',
+  'git push --force=false origin main', 'git push --force=true origin main', 'git push -u=false origin main', 'git push -4=false origin main', 'git push -v=false origin main', 'git push -u=false', 'rm -r=foo x', 'rm -f=foo x', 'git push --force= origin main', 'git push --forced origin main',
   'git push --force-if-includes origin main', 'git push --force-if-includes=x origin main', 'git push --no-force origin main',
   'git push --force-with-leasex origin main', 'git push origin +main', 'git push origin +HEAD:main', 'git push --follow-tags origin main',
   'git push --tags', 'git push --delete origin rama', 'git push -d origin rama', 'git push --set-upstream origin rama', 'git push -u origin rama',

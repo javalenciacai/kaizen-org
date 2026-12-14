@@ -12,7 +12,7 @@
 
 /** Una condicion se cumple si se da CUALQUIERA de las cosas que lista. */
 export type Condicion = {
-  /** Alguna de estas letras como bandera corta (en un grupo `-rf` cuentan sus letras; el valor de una opcion no es bandera). */
+  /** Alguna de estas letras como bandera corta (en un grupo `-rf` cuentan sus letras; el valor de una opcion no es bandera, ni lo que sigue a un `=`). */
   letras?: string
   /** Alguna de estas opciones largas, sin `=valor` salvo que la fila declare que la opcion admite valor (`largaConIgual`, `largaConValor`). */
   largas?: readonly string[]
@@ -99,7 +99,7 @@ export const REGLAS: readonly Regla[] = [
       requiere: [{ letras: 'rR', largas: ['--recursive'] }, { letras: 'f', largas: ['--force'] }]
     },
     ejemplosDenegar: ['rm -rf /', 'rm -fr build', 'rm -r -f x', 'rm -R -f x', 'rm --recursive --force x', 'sudo rm -rf x', 'bash -c "rm -rf x"'],
-    ejemplosPermitir: ['rm x', 'rm -r x', 'rm -f x', 'echo "(rm -rf x)"', 'bash script.sh -c "rm -rf x"'],
+    ejemplosPermitir: ['rm x', 'rm -r x', 'rm -f x', 'rm -r=foo x', 'echo "(rm -rf x)"', 'bash script.sh -c "rm -rf x"'],
     ejemplosFuera: ['rm -r build'],
     variantes: {
       denegar: [
@@ -250,6 +250,9 @@ export const REGLAS: readonly Regla[] = [
       'git push -o -- origin main',
       'git push -ofoo origin rama',
       'git push --force=false origin main',
+      'git push -u=false origin main',
+      'git push -4=false origin main',
+      'git push -v=false origin main',
       'git log -4',
       'git log -4 --oneline'
     ],

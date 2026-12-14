@@ -178,6 +178,12 @@ Cinco límites para quien use o modifique el plugin:
 4. **Una regla por longitud o por comparaciones numéricas no es detectable** (el límite (a)): el escáner solo ve literales de cadena.
 5. **El análisis de comandos no es un intérprete de shell.** Lo que una orden construye en tiempo de ejecución, o más allá de seis niveles de anidamiento, no se lee (véase «Qué NO bloqueamos»).
 
+**Tres formas más, medidas en la revisión final y declaradas aquí, que se añaden a ese alcance** (a los cinco límites de arriba y a lo que el escáner no detecta). No se corrigen en esta versión: se publican con el límite escrito.
+
+6. **Los valores pegados a las opciones de `sudo` no están modelados.** `sudo -u alice mkfs /dev/sdb` (el nombre separado) se deniega; `sudo -ualice mkfs /dev/sdb` (pegado a la opción) **no se deniega**. El motivo: para saber si `sudo` está en modo consulta (`sudo -l`) el plugin busca la letra `l` en todo el grupo de letras de la opción, y la `l` del nombre pegado (`alice`) se confunde con la opción de consulta. El contrato no modela los valores pegados a las opciones de `sudo`: escribe el nombre en argumento aparte (`-u alice`) y el plugin lo lee bien.
+7. **`mkfs` no declara qué opciones de cada formateador llevan valor.** `mkfs.ext4 -L --help /dev/sdb` **no se deniega**: la etiqueta que sigue a `-L` se lee como una petición de ayuda (`--help`) y la orden pasa por consulta, aunque formatea. Es una gramática distinta de la de `-o` en `git push` (que sí está modelada: ahí el valor de `-o` nunca convierte la orden en consulta). Si un formateador acepta un valor que se parece a `--help` o `-h`, el plugin no lo distingue.
+8. **Una comparación entre paréntesis de cuatro o más palabras escapa al escáner.** Una regla escrita a mano en el código con una comparación contra un texto de cuatro o más palabras, aunque esté entre paréntesis, **no se ve**: el escáner trata la prosa de cuatro o más palabras que no está comparada a simple vista como mensaje y no la audita. Quien modifique el guardia y escriba una regla así no la verá detectada por las pruebas: hay que revisarla a mano.
+
 ## Capacidades que pide
 
 `workspace:read` (buscar el proyecto), `automation:read` y `automation:write` (crear o activar el ciclo), `settings:own` (los ajustes) y `notifications:show` (avisar del resultado). Nada más: no pide `terminal:send`, ni `agent:launch`, ni `storage:own`.

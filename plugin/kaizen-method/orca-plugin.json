@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "kaizen-method",
   "name": "Kaizen Method",
-  "version": "0.1.2",
-  "description": "Convierte en maquina las reglas del metodo Kaizen: deniega los comandos destructivos que el metodo prohibe y activa el Ciclo de Gobierno semanal.",
+  "version": "0.1.3",
+  "description": "Deniega las formas enumeradas de comandos destructivos que figuran en su README (la tabla es el contrato completo) y activa el Ciclo de Gobierno semanal. Las escrituras fuera de esa tabla no se bloquean: es un veto contra accidentes, no un limite de seguridad.",
   "engines": {
     "orca": ">=1.4.276"
   },

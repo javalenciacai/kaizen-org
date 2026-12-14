@@ -9,7 +9,7 @@
 export type Regla = { id: string; porque: string; alternativa: string }
 
 const PORQUE_GENERAL =
-  'el metodo Kaizen prohibe los comandos destructivos (plantillas/brief.md y FLUJO-Y-COMPUERTAS.md, seccion 4)'
+  'esa forma esta en la lista de comandos prohibidos del metodo Kaizen (plantillas/brief.md y FLUJO-Y-COMPUERTAS.md, seccion 4)'
 
 const R = {
   rm: {
@@ -34,9 +34,9 @@ const R = {
     alternativa: 'mira primero con `git clean -n` y borra solo los archivos concretos que sobran'
   },
   push: {
-    id: 'git push --force / --force-with-lease / -f',
+    id: 'git push --force / -f',
     porque:
-      'el metodo integra por fast-forward y prohibe forzar la rama base (FLUJO-Y-COMPUERTAS.md, seccion 4); el plugin no sabe cual es la rama base y deniega todo push forzado',
+      'esa forma esta en la lista de comandos prohibidos del metodo Kaizen (FLUJO-Y-COMPUERTAS.md, seccion 4: no se fuerza la rama base); el plugin no sabe cual es la base y niega todo push forzado',
     alternativa:
       'usa un `git push` normal (tras `git fetch` e integrar los cambios remotos) o integra en local con `git merge --ff-only`'
   },
@@ -56,6 +56,14 @@ const R = {
     alternativa: 'elimina elementos concretos con `Remove-Item <ruta>` sin `-Recurse` y pide al Owner cualquier borrado recursivo'
   }
 } as const satisfies Record<string, Regla>
+
+/** Identificadores de las reglas que el codigo puede aplicar: deben coincidir con las filas de la tabla del README. */
+export const REGLAS_DEL_CODIGO: readonly string[] = Object.values(R).map((r) => r.id)
+
+/** Identificador de la regla que deniega `comando`, o `undefined` si pasa (sin patrones locales). */
+export function reglaQueDeniega(comando: string): string | undefined {
+  return evaluarComando(comando, 0)?.id
+}
 
 /** Los diez patrones del metodo, tal como los lista el README (para documentacion y pruebas). */
 export const PATRONES_DEL_METODO = [
@@ -315,7 +323,8 @@ function leerOpciones(
       const nombre = a.split('=')[0]!
       largas.push(nombre)
       if (largaConValor.has(nombre) && !a.includes('=')) i++ // su valor es el argumento siguiente, sea cual sea
-    } else if (/^-[A-Za-z]/.test(a)) {
+    } else if (/^-[0-9A-Za-z]/.test(a)) {
+      // Un grupo de banderas cortas que empieza por digito (`-4f`) sigue siendo un grupo de banderas.
       for (let k = 1; k < a.length; k++) {
         const l = a[k]!
         if (cortaConValor.has(l)) {
@@ -405,13 +414,8 @@ function evaluarOrden(orden: Orden, prof: number): Regla | undefined {
 }
 
 function evaluarComando(texto: string, prof: number): Regla | undefined {
-  if (prof > MAX_PROFUNDIDAD) {
-    return {
-      id: 'anidamiento excesivo',
-      porque: 'el comando anida interpretes mas de lo que el guardia puede analizar y el metodo prefiere denegar a adivinar',
-      alternativa: 'escribe el comando sin anidar `sh -c`, `eval` ni `$(...)`'
-    }
-  }
+  // Mas de MAX_PROFUNDIDAD niveles de anidamiento no se analizan: queda fuera del contrato (README).
+  if (prof > MAX_PROFUNDIDAD) return undefined
   for (const orden of tokenizar(texto)) {
     const r = evaluarOrden(orden, prof)
     if (r) return r

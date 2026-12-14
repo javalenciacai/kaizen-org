@@ -159,6 +159,16 @@ Las pruebas del repositorio ejecutan los hooks con el kit de pruebas de Orca (`o
 2. **Los comandos de paleta contra un Orca real:** se probaron con el host simulado.
 3. **La importación completa en un segundo Orca:** los comandos de `LEEME.md` se comprobaron contra `--help`, sin ejecutar una importación.
 
+### Qué garantizan las pruebas, y hasta dónde
+
+**La invariante que se comprueba es «el código no tiene reglas propias», y se comprueba con un escáner de literales.** Alcance exacto: toda regla que alguien pueda escribir a mano en el código (una cadena con una orden, un `switch` por subcomando, un índice o una búsqueda sobre la tabla) es detectable y hace fallar la prueba; **una regla escondida por concatenación de literales no lo es**. Por ejemplo, un `'git' + ' stash clear'` armado por partes no lo ve el escáner. No es una prueba de que el código sea correcto, sino de que no hay reglas escritas a mano a la vista: quien cambie el guardia debe revisarlo además de ver las pruebas en verde.
+
+Tres límites más, para quien use o modifique el plugin:
+
+1. **Los literales armados por concatenación escapan al escáner** (el límite anterior): la prueba no puede garantizar que no se haya escondido una regla así.
+2. **Variantes y motivo contra el manifiesto y el ajuste se comparan de forma indirecta.** El README lleva las cinco columnas de cada fila (patrón, ejemplos, variantes, alcance y motivo) y se compara con los datos. La `description` del manifiesto y el valor por defecto del ajuste `patronesProhibidos` solo llevan los patrones; se comparan enteros con lo derivado de los datos, pero no repiten las variantes ni el motivo. Si cambia una variante o un motivo, lo detecta la comparación con el README, no una comparación directa con esos dos textos.
+3. **Las sondas de formas no declaradas son un corpus propio.** La prueba «ninguna forma que la tabla no declara se deniega» ejecuta 93 formas cercanas a las de la tabla (por ejemplo `git push --force=false`), escritas por el autor del plugin. No se replicó el corpus de 73 sondas de la revisión externa, que no estaba disponible: pasar las 93 no demuestra que ninguna otra forma no declarada se deniegue. Si encuentras una forma que no está en la tabla y se deniega, es un fallo del plugin: añádela como sonda.
+
 ## Capacidades que pide
 
 `workspace:read` (buscar el proyecto), `automation:read` y `automation:write` (crear o activar el ciclo), `settings:own` (los ajustes) y `notifications:show` (avisar del resultado). Nada más: no pide `terminal:send`, ni `agent:launch`, ni `storage:own`.

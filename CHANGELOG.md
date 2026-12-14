@@ -2,15 +2,15 @@
 
 Registro de versiones del Manual Corporativo de `kaizen-org`. El detalle de cada decisión vive en [decisiones/INDICE.md](decisiones/INDICE.md).
 
-## v0.5.2 · 2026-12-14 · Plugin de Orca del metodo y paquete de exportacion del bot Kaizen
+## v0.5.2 · 2026-12-14 · Plugin de Orca del método y paquete de exportación del bot Kaizen
 
-### Anadido
-- **Plugin de Orca** `kaizen-method` en [plugin/kaizen-method/](plugin/kaizen-method/): hooks `terminal.send` y `agent.tool.before` con `onError: deny` sobre las **formas enumeradas** de comandos destructivos (las reglas viven como datos en [plugin/kaizen-method/src/reglas.ts](plugin/kaizen-method/src/reglas.ts) y el guard despacha de forma generica), dos comandos de paleta (activar el Ciclo de Gobierno semanal y ver su estado), un ajuste propio y `39` pruebas generadas por fila. La invariante "lo denegado es exactamente la tabla" se comprueba **sobre el codigo** (todo literal nuevo tiene que estar en la lista blanca de los datos) y **el alcance de la garantia, con sus ocho limites**, queda escrito en su README.
-- **Paquete de exportacion del bot Kaizen** en [export-bot/kaizen/](export-bot/kaizen/): alma, memoria con las reglas permanentes y los punteros, plantilla de `bot.json` sin identificadores y el procedimiento de importacion en otro Orca.
-- Entrada del catalogo en [orca-catalog.json](orca-catalog.json) con las releases del plugin y las dos recetas (anadir y **sustituir**) con sus comprobaciones.
+### Añadido
+- **Plugin de Orca** `kaizen-method` en [plugin/kaizen-method/](plugin/kaizen-method/): hooks `terminal.send` y `agent.tool.before` con `onError: deny` sobre las **formas enumeradas** de comandos destructivos (las reglas viven como datos en [plugin/kaizen-method/src/reglas.ts](plugin/kaizen-method/src/reglas.ts) y el guard despacha de forma genérica), dos comandos de paleta (activar el Ciclo de Gobierno semanal y ver su estado), un ajuste propio y `39` pruebas generadas por fila. La invariante "lo denegado es exactamente la tabla" se comprueba **sobre el código** (todo literal nuevo tiene que estar en la lista blanca de los datos) y **el alcance de la garantía, con sus ocho límites**, queda escrito en su README.
+- **Paquete de exportación del bot Kaizen** en [export-bot/kaizen/](export-bot/kaizen/): alma, memoria con las reglas permanentes y los punteros, plantilla de `bot.json` sin identificadores y el procedimiento de importación en otro Orca.
+- Entrada del catálogo en [orca-catalog.json](orca-catalog.json) con las releases del plugin y las dos recetas (añadir y **sustituir**) con sus comprobaciones.
 
 ### Cambiado
-- [README.md](README.md) indexa el plugin, el paquete de exportacion del bot y el catalogo.
+- [README.md](README.md) indexa el plugin, el paquete de exportación del bot y el catálogo.
 
 ## v0.5.1 · 2026-12-14 · Ciclo de Gobierno Kaizen #1 y Capa 4 sin datos de proyecto
 

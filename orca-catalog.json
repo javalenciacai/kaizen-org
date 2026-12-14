@@ -1,0 +1,51 @@
+{
+  "catalogVersion": 2,
+  "name": "kaizen-org",
+  "owner": "javalenciacai",
+  "plugins": [
+    {
+      "id": "javalenciacai.kaizen-method",
+      "source": {
+        "kind": "git",
+        "url": "https://github.com/javalenciacai/kaizen-org.git",
+        "ref": "main",
+        "path": "plugin/kaizen-method"
+      },
+      "releases": [
+        {
+          "version": "0.1.0",
+          "commit": "221f828368a67a58ad418ea312fa2682820ec4e9",
+          "contentHash": "21726c92b2805335041853fbeaeb6754a87d4277265026c2f3880c83eb27a093",
+          "execution": "trusted-worker",
+          "minimumOrca": "1.4.276",
+          "name": "Kaizen Method",
+          "contributes": [
+            {
+              "kind": "commands",
+              "name": "Kaizen: activar el ciclo semanal"
+            },
+            {
+              "kind": "commands",
+              "name": "Kaizen: estado del ciclo"
+            },
+            {
+              "kind": "hooks",
+              "name": "terminal.send"
+            },
+            {
+              "kind": "hooks",
+              "name": "agent.tool.before"
+            }
+          ],
+          "capabilities": [
+            "workspace:read",
+            "automation:read",
+            "automation:write",
+            "settings:own",
+            "notifications:show"
+          ]
+        }
+      ]
+    }
+  ]
+}

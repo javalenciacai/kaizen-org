@@ -115,3 +115,15 @@ Como ejemplo real de convergencia del bucle Kaizen durante la ejecución de Fase
    - La eliminación de directorios efímeros de sesión (`.atl/`) en limpiezas supervisadas queda estrictamente condicionada al cumplimiento simultáneo de las salvaguardas de [ROLES.md](ROLES.md): rama integrada en base con PR cerrado/mergeado, `0` cambios locales fuera de `.atl/`, `0` commits pendientes de push, `0` agentes abiertos o `idle`, `0` Items activos y comprobación de que el worktree no corresponde a un checkout canónico de lectura de una automatización vigente.
 5. **Auditoría profunda de parches históricos y handles de workers estructurados en `check_kaizen.py`:**
    - [scripts/check_kaizen.py](scripts/check_kaizen.py) se refuerza con la inspección obligatoria de parches completos (`git log -p --full-history`) para detectar cualquier fuga histórica intermedia antes de publicación pública, y se amplía el patrón `orca_internal_handle` para interceptar identificadores de workers estructurados.
+
+### Ciclo de Gobierno Kaizen #1 → v0.5.1
+
+A partir de fricciones repetidas y verificadas en entregas cerradas (Items #11, #25, #27, #55, #58 y #59), se institucionalizan las siguientes reglas operativas con verificación explícita en las próximas 3 entregas:
+
+6. **Precondición determinista de fast-forward y frontera en cuerpo de PR:**
+   - Antes de integrar por fast-forward en un repositorio con frontera pública de identidad, verificar `python3 scripts/check_kaizen.py --check-ff origin/<rama-base> <sha40>` (`git merge-base --is-ancestor`, historia lineal sin commits de merge y frontera de commits limpia). Queda prohibido usar `--force` o `--force-with-lease` sobre la rama base: si la rama quedó desfasada, se rebasará y revalidará sobre el nuevo `head`.
+   - Antes de crear o editar un PR público, auditar también el cuerpo del PR con `python3 scripts/check_kaizen.py --check-text <ruta-cuerpo-pr.md>` (0 correos personales, 0 UUIDs internos, 0 rutas privadas).
+   - *Criterio de verificación (próximas 3 entregas):* `0` sobrescrituras accidentales de la rama base y `0` fugas de frontera en descripciones de PR.
+7. **Brief con rutas del dato, prohibición de acciones destructivas/interactivas y reconciliación por unión:**
+   - [plantillas/brief.md](plantillas/brief.md) incorpora en alcance las rutas/capas que atraviesa el dato cuando el cambio toca lógica o contratos, y en restricciones inviolables la prohibición de comandos destructivos o con prompt interactivo (`rm -rf`, `git reset --hard`, `git checkout --`, `Remove-Item -Recurse`, `push --force`), además de la reconciliación por unión si la rama base avanza (nunca `-X ours` ni `-X theirs`).
+   - *Criterio de verificación (próximas 3 entregas):* `0` workers perdidos por prompts interactivos o comandos destructivos y `0` regresiones por resolución destructiva de conflictos.

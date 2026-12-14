@@ -18,7 +18,7 @@
 3. **<Tema>:** <pregunta puntual>
 
 ## 4. Alcance
-- **Dentro:** <entregable verificable>
+- **Dentro:** <entregable verificable; si toca lógica o datos, listar rutas/capas que atraviesa el dato>
 - **Fuera:** <qué no se toca>
 
 ## 5. Referencias verificables (`ruta:línea@sha`)
@@ -27,9 +27,9 @@
 ## 6. Restricciones inviolables
 - Solo el worktree hijo asignado (obligatorio); nunca en el checkout canónico ni en la rama principal.
 - Nada de `SOUL.md` reales ni de `CONSTITUCION.md`: si el encargo lo exigiera, detenerse y reportar el bloqueo.
-- Frontera de seguridad: 0 secretos, 0 tokens, 0 UUIDs internos, 0 identificadores privados de sesión o despacho, 0 rutas absolutas privadas (usar rutas relativas o `<ORCA_HOME>` / `<PROJECTS_ROOT>`).
+- Frontera de seguridad (archivos, commits y cuerpo del PR): 0 secretos, 0 tokens, 0 UUIDs internos, 0 identificadores privados, 0 rutas absolutas privadas y 0 correos personales (usar `<ORCA_HOME>` / `<PROJECTS_ROOT>`).
 - Higiene: `UTF-8` sin BOM, saltos `LF`; código compatible con Python 3.8 en Windows y Linux.
-- <Restricción específica del encargo>
+- Cero comandos destructivos o con prompt interactivo (`rm -rf`, `git reset --hard`, `git checkout --`, `Remove-Item -Recurse`, `push --force`); si la base avanza, reconciliar por unión (nunca `-X ours` ni `-X theirs`).
 
 ## 7. Evidencias deterministas exigidas
 - [ ] `<comando>` → exit `0`

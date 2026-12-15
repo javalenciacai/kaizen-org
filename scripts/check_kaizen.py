@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Deterministic cross-platform verifier for kaizen-org.
 
-Operates exclusively on `git ls-files` and `git log` (never walks `.git`,
-never relies on OS-specific kernel filesystems or Unix-only stdlib modules).
+Default checks use `git ls-files`, `git log` and `git for-each-ref refs/tags`
+and never walk `.git` or rely on OS-specific kernel filesystems or Unix-only stdlib modules.
 
 Checks: UTF-8 validity, zero CR bytes, zero UTF-8 BOM, CONSTITUCION.md
 length, canonical verdict line, public repository boundary (files + full git
-log patches) and relative Markdown links. Optional flags keep default semantics
-unchanged when omitted:
+log patches + annotated tagger emails) and relative Markdown links.
+Optional flags keep default semantics unchanged when omitted:
   - `--evidencia <ruta>`: validates a delivery evidence file via `check_evidencia.py`.
   - `--check-ff <base> <head>`: verifies strict fast-forward (`merge-base --is-ancestor`),
     linear history (no merge commits) and public boundary across `<base>..<head>`.
@@ -147,6 +147,22 @@ def get_repo_root() -> Path:
 def list_tracked_files(repo_root: Path) -> List[str]:
     raw = run_git(repo_root, ["-c", "core.quotepath=false", "ls-files", "-z"])
     return [entry.decode("utf-8") for entry in raw.split(b"\x00") if entry]
+
+
+def scan_taggers(raw: bytes) -> List[str]:
+    violations = []
+    # Git appends LF per record. A final NUL keeps multiline messages intact.
+    for record in raw.split(b"\0\n"):
+        if not record:
+            continue
+        name, kind, _tagger, email, _message = record.split(b"\0", 4)
+        if kind != b"tag":
+            continue
+        address = email[1:-1].decode("utf-8", errors="replace")  # Git emits <email>.
+        if address.lower() not in ALLOWED_EMAILS:
+            tag = name.decode("utf-8", errors="replace")
+            violations.append(f"[boundary:personal_email] tag {tag}: unauthorized tagger email")
+    return violations
 
 
 def scan_bom(source_label: str, raw_bytes: bytes) -> List[str]:
@@ -355,6 +371,20 @@ def run_in_memory_tests() -> None:
                 f"In-memory test failed: {expected_rule} not detected in patch text for {sample!r}"
             )
 
+    allowed = b"v1\0tag\0kaizen-org\0<noreply@kaizen-org.local>\0Release\n\nNotes\n\0\n"
+    denied = b"release/v2\0tag\0Test\0<robot" + b"@example.invalid>\0Release\n\0\n"
+    lightweight = b"latest\0commit\0\0\0Commit message\n\0\n"
+    expected = ["[boundary:personal_email] tag release/v2: unauthorized tagger email"]
+    for label, raw, wanted in (
+        ("no tags", b"", []),
+        ("institutional tagger", allowed, []),
+        ("unauthorized tagger", denied, expected),
+        ("lightweight tag", lightweight, []),
+        ("named violation among multiple tags", allowed + denied + lightweight, expected),
+    ):
+        if scan_taggers(raw) != wanted:
+            raise AssertionError(f"In-memory test failed: {label}")
+
     # UTF-8 BOM: cualquier archivo rastreado que empiece por BOM es violacion.
     bom_violations = scan_bom("synthetic-file", UTF8_BOM + b"contenido\n")
     if not any("[hygiene:bom]" in v for v in bom_violations):
@@ -534,7 +564,7 @@ def main() -> int:
                 f"[verdict:line2] {verdict_path}:2 must be blank by default, got {actual_l2!r}"
             )
 
-    # (d) Public repository boundary on all tracked files and complete git log with patches.
+    # (d) Public repository boundary on tracked files, history with patches and annotated tags.
     for rel_path, text in decoded_files.items():
         violations.extend(scan_boundary_text(rel_path, text))
 
@@ -553,6 +583,13 @@ def main() -> int:
         violations.append(f"[gitlog:utf8] git log -p output is not valid UTF-8: {exc}")
         git_patches_text = git_patches_raw.decode("utf-8", errors="replace")
     violations.extend(scan_boundary_text("git-log-patches", git_patches_text))
+
+    tag_format = (
+        "%(refname:strip=2)%00%(objecttype)%00%(taggername)%00"
+        "%(taggeremail)%00%(contents)%00"
+    )
+    tags = run_git(repo_root, ["for-each-ref", "refs/tags", "--format=" + tag_format])
+    violations.extend(scan_taggers(tags))
 
     # (e) Relative Markdown links across all tracked .md files.
     total_links = 0
@@ -602,7 +639,7 @@ def main() -> int:
         f"{len(tracked_files)} tracked files (UTF-8/LF/no BOM), "
         f"CONSTITUCION.md ({const_lines}/{MAX_CONSTITUTION_LINES} lines), "
         f"{verdict_path} (canonical line 1 + blank line 2), "
-        f"public boundary (files + git log: 0 violations), "
+        f"public boundary (files + git log + taggers: 0 violations), "
         f"and {total_links} relative Markdown links across {md_files} .md files."
         + (" Evidencia de entrega verificada." if evidencia_validada else "")
     )

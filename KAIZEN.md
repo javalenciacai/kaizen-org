@@ -102,7 +102,7 @@ El Ciclo de Gobierno Kaizen **no se dispara por calendario ciego**, sino únicam
 Las siguientes reglas nacen de fricciones reales verificadas en el cierre de Fase 1 ([decisiones/0002-activacion-perfiles-bloque-b-y-fase2.md](decisiones/0002-activacion-perfiles-bloque-b-y-fase2.md)) y son de aplicación obligatoria en `local` y `windows-local`:
 
 1. **Bootstrap Git compatible con Git <2.28:** inicializar repositorios nuevos con `git init && git symbolic-ref HEAD refs/heads/main` (en lugar de `git init -b main`) para garantizar compatibilidad en nodos con versiones antiguas de Git.
-2. **Auditoría determinista de frontera sobre `git ls-files` + `git log`:** toda verificación automática de higiene (`UTF-8` + `LF`), integridad documental y frontera de publicación pública opera **exclusivamente** sobre `git ls-files` y `git log` —nunca recorriendo `.git` con `os.walk` ni dependiendo de `/proc` o módulos exclusivos de POSIX como `pwd`—. El verificador estándar de referencia es [scripts/check_kaizen.py](scripts/check_kaizen.py) (`python3 scripts/check_kaizen.py`).
+2. **Auditoría determinista de frontera sobre tres fuentes.** Todo verificador de frontera debe declarar explícitamente las fuentes que barre. [scripts/check_kaizen.py](scripts/check_kaizen.py) audita `git ls-files`, los parches de `git log -p --full-history` y `refs/tags` (taggers de tags anotados). Verifica también higiene e integridad documental sin recorrer `.git` con `os.walk` ni depender de `/proc` o módulos exclusivos de POSIX como `pwd`.
 
 ### Micro-retrospectiva Fase 2 → v0.3.0
 
@@ -127,3 +127,10 @@ A partir de fricciones repetidas y verificadas en entregas cerradas (Items #11, 
 7. **Brief con rutas del dato, prohibición de acciones destructivas/interactivas y reconciliación por unión:**
    - [plantillas/brief.md](plantillas/brief.md) incorpora en alcance las rutas/capas que atraviesa el dato cuando el cambio toca lógica o contratos, y en restricciones inviolables la prohibición de comandos destructivos o con prompt interactivo (`rm -rf`, `git reset --hard`, `git checkout --`, `Remove-Item -Recurse`, `push --force`), además de la reconciliación por unión si la rama base avanza (nunca `-X ours` ni `-X theirs`).
    - *Criterio de verificación (próximas 3 entregas):* `0` workers perdidos por prompts interactivos o comandos destructivos y `0` regresiones por resolución destructiva de conflictos.
+
+### Ciclo diario Kaizen #2 → v0.5.3
+
+8. **Higiene efímera.** Reutilizar worktrees por rol y encargo. Tras `worker_done` y el cierre o integración del PR, limpiar en cuanto se cumplan las cuatro salvaguardas de [ROLES.md](ROLES.md). Eliminar temporales propios antes de entregar. Toda automatización periódica comprueba primero si hay trabajo y cierra sesiones y terminales en toda salida.
+   - *Criterio de verificación (próximas 3 entregas)* — revisar al cierre que no queden worktrees elegibles, temporales propios ni PTYs residuales y que las corridas sin señal terminen tras el precheck.
+9. **Comandos y rondas de validación.** Ejecutar comandos directos en sandbox con argumentos literales compatibles con auto-approve por prefijo. Aislar cualquier excepción autorizada al mínimo indispensable. El coordinador corrige ambigüedades antes de relanzar y cuenta planes y revalidaciones dentro del tope de tres rondas por entregable.
+   - *Criterio de verificación (próximas 3 entregas)* — revisar comandos y veredictos para confirmar cero bloques elevados en cadena, cero aprobaciones repetidas por wrappers evitables y cero cuartas rondas. Tras tres rondas sin `GO`, verificar el paso a arbitraje acotado.

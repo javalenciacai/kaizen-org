@@ -2,6 +2,14 @@
 
 Registro de versiones del Manual Corporativo de `kaizen-org`. El detalle de cada decisión vive en [decisiones/INDICE.md](decisiones/INDICE.md).
 
+## v0.5.3 · 2026-12-14 · Higiene efímera, comandos compatibles con sandbox/auto-approve y conteo en check_kaizen
+
+- Se precisa cuándo reutilizar y limpiar worktrees, eliminar temporales y cerrar sesiones de automatizaciones con precheck.
+- Se documentan comandos directos en sandbox y el tope de tres rondas para planes y revalidaciones.
+- Se enumeran las tres fuentes de frontera y `check_kaizen.py --test` informa el conteo exacto de comprobaciones en memoria.
+
+[Nota de versión](release-notes/2026-12-14-kaizen-org-v0.5.3.md)
+
 ## v0.5.2 · 2026-12-14 · Plugin de Orca del método y paquete de exportación del bot Kaizen
 
 ### Añadido

@@ -64,6 +64,8 @@ Bots persistentes especializados en capacidades compartidas por toda la organiza
 | **`Workspace cleanup`** | `local` y `windows-local` | Higiene orientada a eventos de ramas locales y worktrees huérfanos o cerrados tras fusiones y cierres de Items (`local` y `windows-local`). | Solo limpia cuando se cumplen **simultáneamente las 4 salvaguardas estrictas** detalladas abajo. |
 
 ### Las 4 salvaguardas estrictas de `Workspace cleanup`
+Al integrarse o cerrarse el PR, el worktree efímero es elegible para limpieza inmediata por evento si cumple simultáneamente las cuatro salvaguardas. No se exige esperar 30 días. El cierre del PR por sí solo no acredita la integración de la rama.
+
 `Workspace cleanup` nunca ejecuta borrados masivos ciegos ni cron destructivo. Un worktree o rama es elegible para limpieza **únicamente** si se verifican de forma determinista las 4 condiciones:
 1. **Rama mergeada en remoto/base:** el `head` de la rama ya está contenido en la rama base o remoto objetivo con PR cerrado o mergeado.
 2. **Sin PR abierto:** no existe ningún Pull Request abierto asociado a esa rama.
@@ -78,6 +80,7 @@ Carpetas efímeras no versionadas generadas por herramientas de sesión (`.atl/`
 ## Capa 3 · Fuerza Operativa Efímera (Workers)
 
 - Instanciados bajo demanda por quien recibe el encargo (Director General, Subdirección) con `orca orchestration worker-start --worktree new-child --item <n>` (harness preferido: `claude` o `codex`; `antigravity` nunca como autor y juez de la misma entrega, §8 de [FLUJO-Y-COMPUERTAS.md](FLUJO-Y-COMPUERTAS.md)) para ejecutar **una única tarea acotada**: investigación técnica, desarrollo TDD, validación ciega o documentación.
+- Antes de emitir `worker_done`, cierran sus terminales auxiliares y eliminan los temporales y clones desechables que crearon.
 - Nacen con contexto limpio a partir del `brief`, ejecutan con autonomía dentro de su worktree aislado y verifican su propio trabajo mediante checks deterministas antes de entregar.
 - Al concluir emiten `worker_done` acompañado de su [plantillas/acta-entrega.md](plantillas/acta-entrega.md) (o [plantillas/veredicto.md](plantillas/veredicto.md) si actúan como jueces ciegos) y se liberan automáticamente al emitir `worker_done` (salvo que el brief los mantenga en `waiting` hasta la autorización del merge).
 - En Vía Directa el worker autor **es dueño del PR hasta dejarlo listo** (checks verdes, revisiones atendidas, sin pedidos pendientes).

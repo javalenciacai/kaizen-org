@@ -102,6 +102,7 @@ Si un worker o validador se queda sin cuota o es interrumpido:
 ### Arbitraje acotado (cero deadlocks)
 Ningún frente puede quedar congelado por un empate técnico o por indisponibilidad de una familia de modelos (el protocolo aplica a la validación de `ALTO`/`MUY ALTO` y a la revisión automática de `BAJO`/`MEDIO`):
 1. **Protocolo de rondas de validación (tope duro de 3 rondas por entregable).** Una *ronda* es una revisión automática de otra familia (`BAJO`/`MEDIO`) o una validación ciega completa (`ALTO`/`MUY ALTO`) sobre un `head` exacto que termina en un `GO` o en un `NO-GO` canónico. Este protocolo aplica el umbral de [MATRIZ-AUTONOMIA.md](MATRIZ-AUTONOMIA.md) (Bloque A), que es la norma superior: el **arbitraje acotado por desacuerdo solo se habilita con más de dos rondas** de desacuerdo, por lo que **ningún desacuerdo de la ronda 1 o de la ronda 2 puede abrir arbitraje**.
+   - El tope de 3 rondas por entregable incluye planes y revalidaciones. Cambiar de juez, worktree o `head` no reinicia el conteo. Antes de relanzar, el coordinador corrige los criterios ambiguos del brief.
    - **Ronda 1 (siempre):** el juez independiente audita el `head` exacto y emite `GO` o `NO-GO`. Un `NO-GO` de la ronda 1 **no** agota por sí solo el entregable.
    - **Convergencia (condición para validar un `head` nuevo):** si el `NO-GO` deja **hallazgos materiales** ya **corregidos y verificables** en un `head` nuevo, hay **convergencia** y la ronda siguiente valida ese `head` corregido.
    - **Sin convergencia (parada del ping-pong):** si el autor mantiene el desacuerdo técnico o no subsana los hallazgos materiales, el mismo `head` **no** se reemite al mismo juez; el entregable queda en `NO-GO` y la ronda siguiente la emite **otro juez independiente** (se **prefiere** otra familia), con el objeto de acumular el umbral de más de dos rondas.
@@ -127,6 +128,11 @@ Al despachar workers remotos sobre nodos secundarios con `orca orchestration wor
 orca bot item link <n> dispatch:<id>
 ```
 
+### Cierre de recursos efímeros
+- Tras `worker_done` y la integración o cierre del PR, el coordinador marca cada worktree `new-child` de autor o juez para cierre y purga inmediata bajo las cuatro salvaguardas de [ROLES.md](ROLES.md).
+- Cada worker elimina los archivos, directorios y clones desechables que creó (incluidos los de `mktemp -d`) antes de emitir `worker_done`. El coordinador elimina los suyos antes de cerrar la corrida.
+- Toda automatización periódica comienza con un precheck barato. Si no hay señal de trabajo, termina sin reintentos en bucle. En toda salida, incluso por error o sin señal, cierra sus sesiones y terminales sin dejar PTYs vivos.
+
 ### Higiene y política de artefactos efímeros (`.atl/`)
 Tras la integración y cierre del Item, la higiene del worktree (`Workspace cleanup`) se ejecuta bajo las 4 salvaguardas estrictas ([ROLES.md](ROLES.md)). Si existen carpetas efímeras no versionadas generadas por herramientas de sesión (`.atl/`), pueden descartarse **únicamente** cuando se verifiquen simultáneamente: rama integrada en base con PR cerrado/mergeado, `0` cambios locales fuera de `.atl/`, `0` commits pendientes de push, `0` agentes abiertos o `idle`, `0` Items activos y confirmación de que el worktree no corresponde a un checkout canónico de lectura de una automatización vigente.
 
@@ -151,6 +157,10 @@ Un handoff que nadie recoge es un fallo de proceso, no una espera legítima. Evi
 - **Todo cambio de código se realiza en un worktree aislado** (`orca orchestration worker-start --worktree new-child`). Queda **prohibido** editar, commitear o ejecutar cambios sobre la rama principal del checkout del repositorio, sea cual sea el riesgo y el tamaño del cambio.
 - El checkout canónico es de **solo lectura** para los bots; la rama `main` solo avanza por integración segura de un PR (§4).
 - Si un bot detecta cambios sin commitear en la rama principal de un checkout, **no los arrastra a su trabajo**: los reporta en el Item y trabaja desde un worktree limpio.
+- En cada ronda reutiliza el worktree del mismo rol y encargo si conserva el aislamiento y la independencia. Agotadas las tres rondas sin `GO`, aplica el arbitraje del §5 sin abrir otro worktree para revalidar.
+
+### Comandos compatibles con sandbox y auto-approve por prefijo
+Ejecuta siempre primero en sandbox. Invoca directamente el binario con valores literales y evita sustituciones `$()`, backticks, `eval`, wrappers innecesarios y cadenas largas que impidan reconocer el prefijo aprobado. Si es indispensable y está autorizado salir del sandbox, aísla únicamente el comando mínimo. Nunca eleves un bloque encadenado con `&&` o `;` ni relajes controles de seguridad.
 
 ### Política de harness
 - **Preferencia:** los workers autores y revisores se lanzan con `claude` o `codex`.

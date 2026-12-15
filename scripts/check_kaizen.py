@@ -342,7 +342,15 @@ def check_fast_forward(repo_root: Path, base_ref: str, head_ref: str) -> List[st
     return violations
 
 
-def run_in_memory_tests() -> None:
+def run_in_memory_tests() -> int:
+    checks = 0
+
+    def check(condition: bool, message: str) -> None:
+        nonlocal checks
+        if not condition:
+            raise AssertionError(message)
+        checks += 1
+
     synthetic_samples: List[Tuple[str, str]] = [
         ("orca_internal_handle", "struct" + "worker_" + "abcdef01"),
         ("private_posix_path", "/" + "home/" + "user/secret"),
@@ -353,10 +361,10 @@ def run_in_memory_tests() -> None:
     ]
     for expected_rule, sample in synthetic_samples:
         file_violations = scan_boundary_text("synthetic-file", f"dummy line\n{sample}\n")
-        if not any(f"[boundary:{expected_rule}]" in v for v in file_violations):
-            raise AssertionError(
-                f"In-memory test failed: {expected_rule} not detected in file text for {sample!r}"
-            )
+        check(
+            any(f"[boundary:{expected_rule}]" in v for v in file_violations),
+            f"In-memory test failed: {expected_rule} not detected in file text for {sample!r}",
+        )
 
         patch_sim = (
             f"diff --git a/test.txt b/test.txt\n"
@@ -366,10 +374,10 @@ def run_in_memory_tests() -> None:
             f"+leak: {sample}\n"
         )
         patch_violations = scan_boundary_text("git-log-patches", patch_sim)
-        if not any(f"[boundary:{expected_rule}]" in v for v in patch_violations):
-            raise AssertionError(
-                f"In-memory test failed: {expected_rule} not detected in patch text for {sample!r}"
-            )
+        check(
+            any(f"[boundary:{expected_rule}]" in v for v in patch_violations),
+            f"In-memory test failed: {expected_rule} not detected in patch text for {sample!r}",
+        )
 
     allowed = b"v1\0tag\0kaizen-org\0<noreply@kaizen-org.local>\0Release\n\nNotes\n\0\n"
     denied = b"release/v2\0tag\0Test\0<robot" + b"@example.invalid>\0Release\n\0\n"
@@ -382,55 +390,59 @@ def run_in_memory_tests() -> None:
         ("lightweight tag", lightweight, []),
         ("named violation among multiple tags", allowed + denied + lightweight, expected),
     ):
-        if scan_taggers(raw) != wanted:
-            raise AssertionError(f"In-memory test failed: {label}")
+        check(
+            scan_taggers(raw) == wanted,
+            f"In-memory test failed: {label}",
+        )
 
     # UTF-8 BOM: cualquier archivo rastreado que empiece por BOM es violacion.
     bom_violations = scan_bom("synthetic-file", UTF8_BOM + b"contenido\n")
-    if not any("[hygiene:bom]" in v for v in bom_violations):
-        raise AssertionError(
-            "In-memory test failed: utf8_bom not detected in synthetic file bytes"
-        )
-    if scan_bom("synthetic-file", b"contenido sin bom\n"):
-        raise AssertionError(
-            "In-memory test failed: utf8_bom reported on a file without BOM"
-        )
+    check(
+        any("[hygiene:bom]" in v for v in bom_violations),
+        "In-memory test failed: utf8_bom not detected in synthetic file bytes",
+    )
+    check(
+        not scan_bom("synthetic-file", b"contenido sin bom\n"),
+        "In-memory test failed: utf8_bom reported on a file without BOM",
+    )
 
     # Texto externo (p. ej. cuerpo de PR): detecta CRLF, BOM y correos/rutas/UUIDs.
     clean_pr_body = b"PR limpio con cambio acotado en FLUJO-Y-COMPUERTAS.md.\n"
-    if scan_text_bytes("synthetic-pr-body", clean_pr_body):
-        raise AssertionError(
-            "In-memory test failed: clean synthetic PR body reported violations"
-        )
+    check(
+        not scan_text_bytes("synthetic-pr-body", clean_pr_body),
+        "In-memory test failed: clean synthetic PR body reported violations",
+    )
     dirty_pr_body = (
         UTF8_BOM
         + ("Autor: user" + "@example.com\r\n").encode("utf-8")
     )
     dirty_violations = scan_text_bytes("synthetic-pr-body", dirty_pr_body)
     for expected in ("[hygiene:crlf]", "[hygiene:bom]", "[boundary:personal_email]"):
-        if not any(expected in v for v in dirty_violations):
-            raise AssertionError(
-                f"In-memory test failed: {expected} not detected in synthetic PR body"
-            )
+        check(
+            any(expected in v for v in dirty_violations),
+            f"In-memory test failed: {expected} not detected in synthetic PR body",
+        )
 
     # Historia lineal fast-forward: detecta commits con >1 padre y acepta commits lineales.
     linear_parents = (
         "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n"
         "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n"
     )
-    if find_merge_commits(linear_parents):
-        raise AssertionError(
-            "In-memory test failed: linear history flagged as containing merge commits"
-        )
+    check(
+        not find_merge_commits(linear_parents),
+        "In-memory test failed: linear history flagged as containing merge commits",
+    )
     merge_parents = (
         "cccccccccccccccccccccccccccccccccccccccc "
         "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa "
         "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n"
     )
-    if find_merge_commits(merge_parents) != ["cccccccccccccccccccccccccccccccccccccccc"]:
-        raise AssertionError(
-            "In-memory test failed: multi-parent commit not detected in rev-list output"
-        )
+    check(
+        find_merge_commits(merge_parents) == ["cccccccccccccccccccccccccccccccccccccccc"],
+        "In-memory test failed: multi-parent commit not detected in rev-list output",
+    )
+
+    return checks
 
 
 def cargar_modulo_evidencia():
@@ -483,9 +495,14 @@ def main() -> int:
         return 1
 
     try:
-        run_in_memory_tests()
+        checks = run_in_memory_tests()
+        if checks <= 0:
+            raise AssertionError("In-memory suite executed no checks")
         if "--test" in sys.argv:
-            print("PASS: in-memory unit tests verified boundary detection for synthetic samples.")
+            print(
+                f"PASS: in-memory unit tests verified {checks}/{checks} checks "
+                "(boundary, taggers, hygiene, text, fast-forward)."
+            )
             return 0
         if ruta_texto is not None:
             text_violations = check_text_file(Path(ruta_texto))

@@ -12,7 +12,7 @@ Sistema organizativo multi-agente nativo sobre **Orca**, diseñado para operar c
 
 El sistema opera de forma homogénea en los entornos lógicos de referencia **`local`** (nodo Linux) y **`windows-local`** (nodo Windows), con higiene multiplataforma estricta (`UTF-8` + `LF`) y frontera de seguridad inviolable.
 
-**Versión del manual:** `v0.5.5` · 2026-12-16 · Regla de refresco y barrido de ramas y tags antes de empujar. Historial en [CHANGELOG.md](CHANGELOG.md) y notas de usuario final en [release-notes/README.md](release-notes/README.md).
+**Versión del manual:** `v0.5.6` · 2026-12-16 · Ciclo Kaizen #4 — Texto canónico de las notas de release: nombre con versión, citas, nota integrada y fecha de la versión. Historial en [CHANGELOG.md](CHANGELOG.md) y notas de usuario final en [release-notes/README.md](release-notes/README.md).
 
 ## Novedades de `v0.5.0`
 

@@ -2,6 +2,14 @@
 
 Registro de versiones del Manual Corporativo de `kaizen-org`. El detalle de cada decisión vive en [decisiones/INDICE.md](decisiones/INDICE.md).
 
+## v0.5.6 · 2026-12-16 · Texto canónico de las notas de release: nombre con versión, citas, nota integrada y fecha
+
+- Toda nota publicada lleva su versión en el nombre; el nombre base `AAAA-MM-DD-<repo>.md` queda solo para una nota sin publicar. Si se publican dos versiones el mismo día, cada nota lleva la suya.
+- Se documenta cómo citar una nota ya publicada: con su etiqueta, enlazando al árbol de ese tag, o por el commit en que se añadió cuando no tiene etiqueta (o por una etiqueta posterior que ya la contenga), comprobando antes que el fichero existe en el destino.
+- Una nota integrada en la definitiva de su versión se conserva con el distintivo fijo `-integrada`, cuyo significado queda escrito en la guía.
+- La fecha de una versión es la de su etiqueta: `%(taggerdate:short)` si es anotada, la del committer si es ligera (nunca la del autor), y la regla de usar siempre etiqueta anotada el día de la publicación. El defecto de usar la fecha del autor era latente: coincidía con la de la etiqueta en las versiones revisadas.
+- [Nota de versión](release-notes/2026-12-16-kaizen-org-v0.5.6.md).
+
 ## v0.5.5 · 2026-12-16 · Regla de refresco y barrido de ramas y tags antes de empujar
 
 - Se añade a [FLUJO-Y-COMPUERTAS.md](FLUJO-Y-COMPUERTAS.md) (§4) la regla de refrescar el clon, comprobar que la base es ancestro del head y barrer autores, committers y taggers en todas las refs publicadas, con su motivo y los tres incidentes medidos: clones viejos, una afirmación insuficiente y un refresco a medias.

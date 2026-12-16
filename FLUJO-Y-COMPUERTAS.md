@@ -91,20 +91,22 @@ Cumplidas las 4 condiciones, ejecuta la integración directamente quien la autor
 ### Regla de frontera al empujar: refrescar, comprobar la base y barrer todas las refs
 
 **Regla.** Antes de empujar a un repositorio con frontera pública declarada (`0` correos personales):
-1. **Refresca el clon:** `git fetch --prune --tags`.
+1. **Refresca el clon, referencias y checkout:** `git fetch --prune --tags` actualiza las referencias remotas, pero no el checkout, y el script que ejecutas sigue siendo el del checkout. Actualiza también el checkout a la base vigente, por ejemplo `git checkout <base> && git pull --ff-only`, antes de ejecutar nada.
 2. **Comprueba que la base es ancestro del head:** `git merge-base --is-ancestor <base> <head>`. Si falla, no empujes desde ese clon: rebasa sobre la base vigente y revalida. Esta regla no contradice la prohibición de `--force` y `--force-with-lease` sobre la rama base, y la integración por fast-forward sigue siendo la única vía.
-3. **Barre autores, committers y taggers en todas las refs publicadas**, no solo en la rama principal: ramas locales, ramas remotas y tags del clon recién refrescado.
+3. **Barre autores, committers y taggers en todas las refs publicadas**, no solo en la rama principal: ramas locales, ramas remotas y tags del clon recién refrescado, con `--repo` apuntando al repositorio que quieres comprobar.
 
 **Por qué los taggers.** Una etiqueta firmada con identidad personal publica el correo aunque los commits no lo traigan: el tagger es metadato del objeto tag, no del commit. Por eso el barrido de commits no basta.
 
-**Motivo: dos incidentes medidos.**
-- **Clones viejos.** Tras reescribir el historial público de tres repos para retirar un correo personal, los clones locales se quedaron en la historia antigua. El clon canónico de `kaizen-org` estaba **40 commits atrasado**. Un clon viejo no puede reponer el correo con un push normal, pero sí con un `--force`. Por eso el refresco previo es el control que importa.
+**Motivo: tres incidentes medidos.** El motivo no es evitar un `--force`: un clon viejo puede republicar historial que ya se dio por retirado. Por eso hay que refrescar para conocer el estado real y barrer todas las refs para ver si quedó algo expuesto.
+- **Clones viejos.** Tras reescribir el historial público de tres repos para retirar un correo personal, los clones locales se quedaron en la historia antigua. El clon canónico de `kaizen-org` estaba **40 commits atrasado**. Se midió que un push normal a una rama nueva desde un clon viejo vuelve a dejar alcanzable, desde esa rama, el commit con la identidad personal, sin `--force`.
 - **Una afirmación insuficiente.** «No hay correo en el `main`» no es «no hay correo en lo publicado». Tras la reescritura, `main` estaba limpio, pero quedaban **dos ramas remotas** cuyo head no era ancestro de la historia reescrita y **un tag con tagger personal**.
+- **Un refresco a medias.** El clon local del repo del método estaba en `8549b97`, un commit por detrás de `main`, y su script no tenía `--check-refs`. Tras `git fetch` seguía sin tenerlo: apareció solo al actualizar el checkout, porque el flag lo añadió `6d97699`. Un clon «refrescado» a medias hace creer que tienes la herramienta nueva y no la tienes.
 
 **Comprobación (la herramienta del repo, no una instrucción suelta).**
-- `python3 scripts/check_kaizen.py --check-ff <base> <head>` verifica la ascendencia y falla con `[ff:not_ancestor]`. Compara un par: repítelo con cada rama remota que quede publicada.
-- `python3 scripts/check_kaizen.py --check-refs` barre autores, committers, mensajes y taggers de tags anotados en las ramas locales, las ramas remotas y los tags que el clon tiene. No hace el `fetch`: refresca antes, o el barrido no verá lo que no se trajo.
-- `python3 scripts/check_kaizen.py --test` ejecuta las pruebas en memoria de ambas comprobaciones.
+- Las opciones comprueban por defecto el repositorio que contiene el script, no el directorio desde el que lo lanzas. Con `--repo <ruta>` apuntas al repositorio destino: `python3 scripts/check_kaizen.py --check-refs --repo <ruta-del-repo>`. La salida termina con la ruta comprobada: léela.
+- `python3 scripts/check_kaizen.py --check-ff <base> <head> --repo <ruta-del-repo>` verifica la ascendencia y falla con `[ff:not_ancestor]`. Compara un par: repítelo con cada rama remota que quede publicada.
+- `python3 scripts/check_kaizen.py --check-refs --repo <ruta-del-repo>` barre autores, committers, mensajes y taggers de tags anotados en las ramas locales, las ramas remotas y los tags que el clon tiene. No hace el `fetch`: refresca antes, o el barrido no verá lo que no se trajo.
+- `python3 scripts/check_kaizen.py --test` ejecuta las pruebas en memoria de las comprobaciones, incluida la resolución de `--repo`.
 
 ---
 

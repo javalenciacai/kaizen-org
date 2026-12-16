@@ -11,6 +11,8 @@ Optional flags keep default semantics unchanged when omitted:
   - `--evidencia <ruta>`: validates a delivery evidence file via `check_evidencia.py`.
   - `--check-ff <base> <head>`: verifies strict fast-forward (`merge-base --is-ancestor`),
     linear history (no merge commits) and public boundary across `<base>..<head>`.
+  - `--repo <ruta>`: with `--check-refs` or `--check-ff`, checks the repository at <ruta>
+    instead of the one that contains this script.
   - `--check-text <ruta>`: checks UTF-8/LF/no-BOM and public boundary on an external
     text file (e.g. a PR description before publishing).
 """
@@ -20,6 +22,7 @@ from __future__ import annotations
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Dict, List, Optional, Pattern, Tuple
 from urllib.parse import unquote
@@ -138,8 +141,14 @@ def run_git(repo_root: Path, args: List[str]) -> bytes:
     return proc.stdout
 
 
-def get_repo_root() -> Path:
-    start_dir = Path(__file__).resolve().parent.parent
+def get_repo_root(repo_arg: Optional[str] = None) -> Path:
+    """Raiz del repositorio a comprobar: `--repo <ruta>` o, por defecto, el de este script."""
+    if repo_arg is not None:
+        start_dir = Path(repo_arg).resolve()
+        if not start_dir.is_dir():
+            raise ValueError(f"--repo: {repo_arg} no es un directorio")
+    else:
+        start_dir = Path(__file__).resolve().parent.parent
     out = run_git(start_dir, ["rev-parse", "--show-toplevel"])
     return Path(out.decode("utf-8").strip()).resolve()
 
@@ -236,7 +245,7 @@ def check_refs(repo_root: Path) -> int:
             print(f"  - {item}")
         return 1
     commits = history.count("\0") // 6
-    print(f"PASS: check_kaizen --check-refs verified {len(refs)} refs and {commits} commits.")
+    print(f"PASS: check_kaizen --check-refs verified {len(refs)} refs and {commits} commits in {repo_root}.")
     return 0
 
 
@@ -501,6 +510,19 @@ def run_in_memory_tests() -> int:
         "In-memory test failed: multi-parent commit not detected in rev-list output",
     )
 
+    # Destino explicito: `--repo <ruta>` apunta al repositorio a comprobar, no al del script.
+    check(
+        repo_desde_argv(["--check-refs", "--repo", "/ruta/x"]) == "/ruta/x"
+        and repo_desde_argv(["--check-refs"]) is None,
+        "In-memory test failed: --repo not parsed from argv",
+    )
+    with tempfile.TemporaryDirectory() as tmp:
+        subprocess.run(["git", "init", "-q", tmp], check=True)
+        check(
+            get_repo_root(tmp) == Path(tmp).resolve(),
+            "In-memory test failed: --repo did not resolve to the target repository",
+        )
+
     return checks
 
 
@@ -544,8 +566,21 @@ def refs_ff_desde_argv(argv: List[str]) -> Optional[Tuple[str, str]]:
     return None
 
 
+def repo_desde_argv(argv: List[str]) -> Optional[str]:
+    """Extrae la ruta de `--repo <ruta>` si el flag esta presente."""
+    for indice, arg in enumerate(argv):
+        if arg == "--repo":
+            if indice + 1 >= len(argv):
+                raise ValueError("--repo requiere una ruta de repositorio")
+            return argv[indice + 1]
+    return None
+
+
 def main() -> int:
     try:
+        repo_arg = repo_desde_argv(sys.argv)
+        if repo_arg is not None and "--check-refs" not in sys.argv and "--check-ff" not in sys.argv:
+            raise ValueError("--repo solo se admite con --check-refs o --check-ff")
         ruta_evidencia = ruta_evidencia_desde_argv(sys.argv)
         ruta_texto = ruta_texto_desde_argv(sys.argv)
         refs_ff = refs_ff_desde_argv(sys.argv)
@@ -572,7 +607,7 @@ def main() -> int:
                 return 1
             print(f"PASS: check_kaizen --check-text verified {ruta_texto} (UTF-8/LF/no BOM, 0 boundary violations).")
             return 0
-        repo_root = get_repo_root()
+        repo_root = get_repo_root(repo_arg)
         if "--check-refs" in sys.argv:
             return check_refs(repo_root)
         if refs_ff is not None:
@@ -585,7 +620,7 @@ def main() -> int:
                 return 1
             print(
                 f"PASS: check_kaizen --check-ff verified strict fast-forward, linear history "
-                f"and public boundary for {base_ref}..{head_ref}."
+                f"and public boundary for {base_ref}..{head_ref} in {repo_root}."
             )
             return 0
         tracked_files = list_tracked_files(repo_root)

@@ -243,6 +243,7 @@ def check_refs(repo_root: Path) -> int:
         print(f"FAIL: check_kaizen --check-refs found {len(violations)} violation(s):")
         for item in violations:
             print(f"  - {item}")
+        print(f"Repositorio comprobado: {repo_root}")
         return 1
     commits = history.count("\0") // 6
     print(f"PASS: check_kaizen --check-refs verified {len(refs)} refs and {commits} commits in {repo_root}.")
@@ -516,8 +517,30 @@ def run_in_memory_tests() -> int:
         and repo_desde_argv(["--check-refs"]) is None,
         "In-memory test failed: --repo not parsed from argv",
     )
+    # Combinaciones de modos incompatibles: se rechazan antes del despacho.
+    for invalida in (
+        ["--test", "--check-refs", "--repo", "."],
+        ["--test", "--repo", "."],
+        ["--repo", "."],
+        ["--check-refs", "--check-ff", "a", "b"],
+        ["--test", "--check-text", "x"],
+    ):
+        check(
+            validar_modos(invalida) is not None,
+            f"In-memory test failed: invalid mode combination accepted: {invalida}",
+        )
+    for valida in (
+        ["--check-refs", "--repo", "."],
+        ["--check-ff", "a", "b", "--repo", "."],
+        ["--test"],
+        [],
+    ):
+        check(
+            validar_modos(valida) is None,
+            f"In-memory test failed: valid mode combination rejected: {valida}",
+        )
     with tempfile.TemporaryDirectory() as tmp:
-        subprocess.run(["git", "init", "-q", tmp], check=True)
+        run_git(Path(tmp), ["init", "-q"])
         check(
             get_repo_root(tmp) == Path(tmp).resolve(),
             "In-memory test failed: --repo did not resolve to the target repository",
@@ -576,11 +599,25 @@ def repo_desde_argv(argv: List[str]) -> Optional[str]:
     return None
 
 
+MODOS_EXCLUSIVOS = ("--test", "--check-refs", "--check-ff", "--check-text")
+
+
+def validar_modos(argv: List[str]) -> Optional[str]:
+    """Devuelve un mensaje de error si la combinacion de modos es invalida, o None."""
+    activos = [modo for modo in MODOS_EXCLUSIVOS if modo in argv]
+    if len(activos) > 1:
+        return f"combinacion invalida: {' + '.join(activos)} son modos excluyentes; usa uno solo"
+    if "--repo" in argv and not ({"--check-refs", "--check-ff"} & set(argv)):
+        return "combinacion invalida: --repo solo se admite con --check-refs o --check-ff"
+    return None
+
+
 def main() -> int:
     try:
+        error_modos = validar_modos(sys.argv)
+        if error_modos is not None:
+            raise ValueError(error_modos)
         repo_arg = repo_desde_argv(sys.argv)
-        if repo_arg is not None and "--check-refs" not in sys.argv and "--check-ff" not in sys.argv:
-            raise ValueError("--repo solo se admite con --check-refs o --check-ff")
         ruta_evidencia = ruta_evidencia_desde_argv(sys.argv)
         ruta_texto = ruta_texto_desde_argv(sys.argv)
         refs_ff = refs_ff_desde_argv(sys.argv)
@@ -617,6 +654,7 @@ def main() -> int:
                 print(f"FAIL: check_kaizen --check-ff found {len(ff_violations)} violation(s):")
                 for item in ff_violations:
                     print(f"  - {item}")
+                print(f"Repositorio comprobado: {repo_root}")
                 return 1
             print(
                 f"PASS: check_kaizen --check-ff verified strict fast-forward, linear history "

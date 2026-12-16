@@ -2,7 +2,7 @@
 
 ## Resumen
 
-La versión v0.5.5 del 16 de diciembre de 2026 convierte en regla, con su motivo, lo que hay que hacer antes de empujar a un repositorio con frontera pública declarada. Nace de dos incidentes medidos al retirar un correo personal del historial público.
+La versión v0.5.5 del 16 de diciembre de 2026 convierte en regla, con su motivo, lo que hay que hacer antes de empujar a un repositorio con frontera pública declarada. Nace de tres incidentes medidos: clones viejos tras retirar un correo personal del historial público, una afirmación insuficiente («no hay correo en el `main`») y un refresco a medias de un clon.
 
 ## Qué cambia para quien opera el método
 
@@ -15,7 +15,7 @@ La versión v0.5.5 del 16 de diciembre de 2026 convierte en regla, con su motivo
 
 ## Qué NO cambia
 
-Sigue prohibido `--force` y `--force-with-lease` sobre la rama base, y la integración por fast-forward sigue siendo la única vía. El verificador mantiene su comportamiento por defecto (`--repo` es opcional y solo actúa con `--check-refs` o `--check-ff`) y los permisos del Bloque C no varían.
+Sigue prohibido `--force` y `--force-with-lease` sobre la rama base, y la integración por fast-forward sigue siendo la única vía. El verificador mantiene su comportamiento por defecto (`--repo` es opcional y solo actúa con `--check-refs` o `--check-ff`; las combinaciones de modos incompatibles se rechazan con un error) y los permisos del Bloque C no varían.
 
 ## Verificación y seguimiento
 

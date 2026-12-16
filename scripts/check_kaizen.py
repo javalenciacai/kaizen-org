@@ -192,6 +192,54 @@ def scan_boundary_text(source_label: str, text: str) -> List[str]:
     return violations
 
 
+def read_tags(repo_root: Path) -> bytes:
+    tag_format = (
+        "%(refname:strip=2)%00%(objecttype)%00%(taggername)%00"
+        "%(taggeremail)%00%(contents)%00"
+    )
+    return run_git(repo_root, ["for-each-ref", "refs/tags", "--format=" + tag_format])
+
+
+def scan_commit_identities(raw_text: str) -> List[str]:
+    """Parse NUL-separated fields from git log -z, preserving multiline messages."""
+    violations = []
+    fields = iter(raw_text.split("\0"))
+    for sha in fields:
+        if not sha:
+            continue
+        for role in ("author", "committer"):
+            name, email = next(fields), next(fields)
+            label = f"{role} {sha}"
+            issues = scan_boundary_text(label, f"{name} <{email}>")
+            if email.lower() not in ALLOWED_EMAILS and not any(
+                issue.startswith("[boundary:personal_email]") for issue in issues
+            ):
+                issues.append(f"[boundary:personal_email] {label}: unauthorized email")
+            violations.extend(issues)
+        violations.extend(scan_boundary_text(f"message {sha}", next(fields)))
+    return violations
+
+
+def check_refs(repo_root: Path) -> int:
+    refs = run_git(repo_root, [
+        "for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes", "refs/tags",
+    ]).splitlines()
+    history = run_git(repo_root, [
+        "log", "--branches", "--remotes", "--tags", "--no-show-signature",
+        "-z", "--format=%H%x00%an%x00%ae%x00%cn%x00%ce%x00%B",
+    ]).decode("utf-8")
+    violations = scan_commit_identities(history)
+    violations.extend(scan_taggers(read_tags(repo_root)))
+    if violations:
+        print(f"FAIL: check_kaizen --check-refs found {len(violations)} violation(s):")
+        for item in violations:
+            print(f"  - {item}")
+        return 1
+    commits = history.count("\0") // 6
+    print(f"PASS: check_kaizen --check-refs verified {len(refs)} refs and {commits} commits.")
+    return 0
+
+
 def check_markdown_links(
     repo_root: Path, rel_path: str, text: str
 ) -> Tuple[int, List[str]]:
@@ -395,6 +443,17 @@ def run_in_memory_tests() -> int:
             f"In-memory test failed: {label}",
         )
 
+    sha = "a" * 40
+    address = next(iter(ALLOWED_EMAILS))
+    record = [sha, "kaizen-org", address, "kaizen-org", address, "Release\n", ""]
+    check(not scan_commit_identities("\0".join(record)), "Valid commit rejected")
+    for index, role in ((2, "author"), (4, "committer"), (5, "message")):
+        dirty = record.copy()
+        dirty[index] = "robot" + "@example.invalid"
+        issues = scan_commit_identities("\0".join(dirty))
+        check(any(f"[boundary:personal_email] {role} {sha}" in v for v in issues),
+              f"Missing violation for {role}")
+
     # UTF-8 BOM: cualquier archivo rastreado que empiece por BOM es violacion.
     bom_violations = scan_bom("synthetic-file", UTF8_BOM + b"contenido\n")
     check(
@@ -501,7 +560,7 @@ def main() -> int:
         if "--test" in sys.argv:
             print(
                 f"PASS: in-memory unit tests verified {checks}/{checks} checks "
-                "(boundary, taggers, hygiene, text, fast-forward)."
+                "(boundary, taggers, refs, hygiene, text, fast-forward)."
             )
             return 0
         if ruta_texto is not None:
@@ -514,6 +573,8 @@ def main() -> int:
             print(f"PASS: check_kaizen --check-text verified {ruta_texto} (UTF-8/LF/no BOM, 0 boundary violations).")
             return 0
         repo_root = get_repo_root()
+        if "--check-refs" in sys.argv:
+            return check_refs(repo_root)
         if refs_ff is not None:
             base_ref, head_ref = refs_ff
             ff_violations = check_fast_forward(repo_root, base_ref, head_ref)
@@ -601,11 +662,7 @@ def main() -> int:
         git_patches_text = git_patches_raw.decode("utf-8", errors="replace")
     violations.extend(scan_boundary_text("git-log-patches", git_patches_text))
 
-    tag_format = (
-        "%(refname:strip=2)%00%(objecttype)%00%(taggername)%00"
-        "%(taggeremail)%00%(contents)%00"
-    )
-    tags = run_git(repo_root, ["for-each-ref", "refs/tags", "--format=" + tag_format])
+    tags = read_tags(repo_root)
     violations.extend(scan_taggers(tags))
 
     # (e) Relative Markdown links across all tracked .md files.

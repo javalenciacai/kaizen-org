@@ -134,3 +134,12 @@ A partir de fricciones repetidas y verificadas en entregas cerradas (Items #11, 
    - *Criterio de verificación (próximas 3 entregas)* — revisar al cierre que no queden worktrees elegibles, temporales propios ni PTYs residuales y que las corridas sin señal terminen tras el precheck.
 9. **Comandos y rondas de validación.** Ejecutar comandos directos en sandbox con argumentos literales compatibles con auto-approve por prefijo. Aislar cualquier excepción autorizada al mínimo indispensable. El coordinador corrige ambigüedades antes de relanzar y cuenta planes y revalidaciones dentro del tope de tres rondas por entregable.
    - *Criterio de verificación (próximas 3 entregas)* — revisar comandos y veredictos para confirmar cero bloques elevados en cadena, cero aprobaciones repetidas por wrappers evitables y cero cuartas rondas. Tras tres rondas sin `GO`, verificar el paso a arbitraje acotado.
+
+### Ciclo diario Kaizen #3 → v0.5.4
+
+10. **Cuotas y relevos.** Distribuir la coordinación larga entre cuotas independientes y abrir una conversación nueva al cambiar de harness.
+    - *Criterio de verificación (próximas 3 entregas):* comprobar el harness efectivo de cada relevo y que ningún Item detenido siga en `in-progress`.
+11. **Limpieza verificable.** Comprobar los temporales del autor y del juez y retirar los worktrees de lectura elegibles bajo las cuatro salvaguardas.
+    - *Criterio de verificación (próximas 3 entregas):* acta y veredicto con limpieza confirmada, cero clones desechables, procesos residuales o worktrees elegibles pendientes.
+12. **Base y frontera pública.** Vincular cada `GO` al par de SHAs evaluado, refrescar la base antes de empujar y auditar ramas y tags.
+    - *Criterio de verificación (próximas 3 entregas):* comprobar que el par integrado conserva un `GO` vigente con CI verde y que `--check-refs` pasa en un clon completo actualizado del remoto público.

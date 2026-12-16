@@ -2,6 +2,14 @@
 
 Registro de versiones del Manual Corporativo de `kaizen-org`. El detalle de cada decisión vive en [decisiones/INDICE.md](decisiones/INDICE.md).
 
+## v0.5.4 · 2026-12-15 · Diversidad de harness, higiene de jueces/temporales y frontera --check-refs
+
+- Se distribuye la coordinación por cuota y se precisa cómo cambiar de conversación tras un relevo.
+- Se documentan la limpieza inmediata de worktrees de lectura elegibles y la comprobación de temporales y procesos al cierre.
+- El avance de la base invalida el `GO`. Se exige refrescar antes de empujar y se añade `--check-refs` para auditar identidades en ramas y tags.
+- El ajuste previo ya integrado en [la guía de notas](release-notes/README.md) aclara cómo tratar nombres propios y comunicar el cierre de pendientes.
+- [Nota de versión](release-notes/2026-12-15-kaizen-org-v0.5.4.md).
+
 ## v0.5.3 · 2026-12-14 · Higiene efímera, comandos compatibles con sandbox/auto-approve y conteo en check_kaizen
 
 - Se precisa cuándo reutilizar y limpiar worktrees, eliminar temporales y cerrar sesiones de automatizaciones con precheck.

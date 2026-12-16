@@ -2,6 +2,8 @@ veredicto: GO|NO-GO · juez: <identidad/familia> · head: <sha40|sha256:64hex>
 
 - **Item:** `<referencia-del-item>` · **Riesgo:** `BAJO` | `MEDIO` | `ALTO` | `MUY ALTO`
 - **Rama evaluada:** `<rama>` · **Head evaluado:** `<sha40>`
+- **Base evaluada:** `<rama-base>` (`<sha40-base>`)
+- **Temporales propios eliminados:** `sí` / `no`
 - **Línea 2:** en blanco por defecto; insertar `cierra: <referencia-veredicto-previo>` solo al levantar o cerrar un `NO-GO` anterior (§3 de [FLUJO-Y-COMPUERTAS.md](../FLUJO-Y-COMPUERTAS.md)).
 - **Entradas auditadas:** diff/`head` exacto + criterios del brief + checks deterministas reproducidos por el juez (cero conversación del autor).
 
@@ -33,4 +35,4 @@ veredicto: GO|NO-GO · juez: <identidad/familia> · head: <sha40|sha256:64hex>
 
 ## 5. Caducidad del `GO`
 
-Este veredicto aplica **exclusivamente** al `head` de la línea 1. Cualquier commit, amend o rebase nuevo lo invalida y exige re-validación independiente sobre el `head` nuevo.
+El `GO` cubre exclusivamente el par **`head` + base vigente** registrado en el veredicto. Si cambia el `head` (commit, amend o rebase) o avanza la rama base antes de integrar, el `GO` caduca automáticamente. Se exige revalidación independiente y CI en verde sobre el árbol combinado.

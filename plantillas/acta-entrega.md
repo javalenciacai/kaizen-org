@@ -13,6 +13,7 @@ estado: LISTO_PARA_VALIDACION | PARCIAL | BLOQUEADO · item: <referencia-del-ite
 - **Rama:** `<nombre-rama-worktree>` · **PR:** `<url-del-pr>` (checks/CI: `verdes` / `pendientes`)
 - **Head (`sha40`):** `<sha40-completo>`
 - **Estado del árbol:** `git status --porcelain` vacío (`sí` / `no`)
+- **Temporales y clones propios eliminados:** `sí` / `no` (ningún clon ni directorio desechable pendiente)
 
 ## 3. Archivos modificados o creados
 

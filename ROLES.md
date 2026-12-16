@@ -67,7 +67,7 @@ Bots persistentes especializados en capacidades compartidas por toda la organiza
 Al integrarse o cerrarse el PR, el worktree efímero es elegible para limpieza inmediata por evento si cumple simultáneamente las cuatro salvaguardas. No se exige esperar 30 días. El cierre del PR por sí solo no acredita la integración de la rama.
 
 `Workspace cleanup` nunca ejecuta borrados masivos ciegos ni cron destructivo. Un worktree o rama es elegible para limpieza **únicamente** si se verifican de forma determinista las 4 condiciones:
-1. **Rama mergeada en remoto/base:** el `head` de la rama ya está contenido en la rama base o remoto objetivo con PR cerrado o mergeado.
+1. **Rama mergeada en remoto/base:** el `head` de la rama ya está contenido en la rama base o remoto objetivo con PR cerrado o mergeado. Para worktrees efímeros de solo lectura (jueces o auditoría) en ramas desechables sin commits propios, basta verificar que `git rev-list --count <base>..HEAD` devuelve `0`. Si también se cumplen las salvaguardas 2, 3 y 4, la limpieza es inmediata, sin esperar integración ni 30 días.
 2. **Sin PR abierto:** no existe ningún Pull Request abierto asociado a esa rama.
 3. **Sin Item activo vinculado:** ningún Item de Orca en estado `in-progress`, `waiting` o `needs-you` referencia esa rama o worktree.
 4. **Árbol limpio y sin agente vivo:** `git status --porcelain` está vacío (sin cambios sin commitear ni untracked relevantes), `0` commits sin push y no hay ningún proceso de worker/agente activo o `idle` ejecutándose en ese worktree.
@@ -130,7 +130,7 @@ Cuando un bloqueo deba llegar al Owner, `bot:Director General` presenta un únic
 - **Opciones con recomendación:** 2–3 alternativas viables marcando explícitamente la recomendada y su riesgo.
 
 ### Disciplina de estado en Items de Orca
-- **`in-progress`:** reservado exclusivamente a Items con ejecución activa en curso (worker vivo o coordinador operando activamente). **Prohibido** dejar un Item `in-progress` ocioso.
+- **`in-progress`:** reservado exclusivamente a Items con ejecución activa en curso (worker vivo o coordinador operando activamente). **Prohibido** dejar un Item `in-progress` ocioso. Cuando la ejecución se detenga, se releve o ya se haya integrado, pasar el Item de inmediato a `waiting` con evento despertador explícito o a `done` si se cumplió el objetivo.
 - **`waiting`:** obligatorio cuando el Item depende de un evento externo (CI remota, respuesta de otro bot, ventana de cuota, evento de infraestructura). Debe declarar explícitamente **qué evento o automatización despertará al responsable** y qué acción seguirá. Si espera el acuse de un handoff, además existe una **espera/recordatorio de Orca a ≤2 h hábiles** y, sin acuse, reintento a otro bot/harness o escalamiento al Owner ([FLUJO-Y-COMPUERTAS.md](FLUJO-Y-COMPUERTAS.md) §7).
 - **`needs-you`:** reservado a decisiones o desbloqueos que requieren al Owner.
 - **`done`:** solo tras cumplir `done-means`, compuertas de validación y cierre de micro-retrospectiva Kaizen.

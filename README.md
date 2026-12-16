@@ -12,7 +12,7 @@ Sistema organizativo multi-agente nativo sobre **Orca**, diseñado para operar c
 
 El sistema opera de forma homogénea en los entornos lógicos de referencia **`local`** (nodo Linux) y **`windows-local`** (nodo Windows), con higiene multiplataforma estricta (`UTF-8` + `LF`) y frontera de seguridad inviolable.
 
-**Versión del manual:** `v0.5.1` · 2026-12-14 · [ADR 0005](decisiones/0005-via-directa-v05.md) + Ciclo Kaizen #1 — Vía Directa, Capa 4 sin datos de proyecto y verificación determinista de fast-forward/PR. Historial en [CHANGELOG.md](CHANGELOG.md) y notas de usuario final en [release-notes/README.md](release-notes/README.md).
+**Versión del manual:** `v0.5.4` · 2026-12-15 · Ciclo Kaizen #3 — Diversidad de harness, limpieza verificable y frontera de identidad en ramas y tags. Historial en [CHANGELOG.md](CHANGELOG.md) y notas de usuario final en [release-notes/README.md](release-notes/README.md).
 
 ## Novedades de `v0.5.0`
 
@@ -73,13 +73,13 @@ Cada entrega cerrada alimenta el bucle **Kaizen por excepción**: micro-retrospe
 - [ROLES.md](ROLES.md) — Organigrama de 3 capas, criterios de escalamiento de estructura y cadena de bloqueos.
 - [MEMORIA-Y-CONTEXTO.md](MEMORIA-Y-CONTEXTO.md) — Protocolo de memoria en 4 capas e higiene preventiva de ventana (~45%).
 - [FLUJO-Y-COMPUERTAS.md](FLUJO-Y-COMPUERTAS.md) — Niveles de riesgo, Vía Directa/Completa, Línea Canónica de Veredicto, validación ciega, merge seguro, relevo, arbitraje acotado, SLA de traspaso, worktree obligatorio y política de harness.
-- [CHANGELOG.md](CHANGELOG.md) — Historial de versiones del manual (`v0.5.1` vigente).
+- [CHANGELOG.md](CHANGELOG.md) — Historial de versiones del manual (`v0.5.4` vigente).
 - [release-notes/README.md](release-notes/README.md) — Convención y notas de versión para usuario final (Owner y operadores).
 - [KAIZEN.md](KAIZEN.md) — Mejora continua por excepción, micro-retrospectivas, telemetría liviana, convergencia obligatoria y reglas técnicas institucionalizadas.
 
 ### Verificación determinista (`scripts/`)
 
-- [scripts/check_kaizen.py](scripts/check_kaizen.py) — Verificador determinista multiplataforma (`python3 scripts/check_kaizen.py`) que opera exclusivamente sobre `git ls-files`, los parches de `git log -p --full-history` y `refs/tags` (taggers de tags anotados): valida `UTF-8`/`LF`, **rechaza el BOM UTF-8** en cualquier archivo rastreado, limita [CONSTITUCION.md](CONSTITUCION.md), verifica la Línea Canónica de [plantillas/veredicto.md](plantillas/veredicto.md), aplica la frontera estricta de repositorio público y valida el 100% de enlaces Markdown relativos. Flags opcionales (sin cambiar la semántica por defecto): `--evidencia <ruta>`, `--check-ff <base> <head>` (fast-forward estricto, historia lineal y frontera del rango) y `--check-text <ruta>` (frontera e higiene sobre un texto externo, p. ej. cuerpo de PR).
+- [scripts/check_kaizen.py](scripts/check_kaizen.py) — Verificador determinista multiplataforma (`python3 scripts/check_kaizen.py`) que por defecto opera exclusivamente sobre `git ls-files`, los parches de `git log -p --full-history` y `refs/tags` (taggers de tags anotados): valida `UTF-8`/`LF`, **rechaza el BOM UTF-8** en cualquier archivo rastreado, limita [CONSTITUCION.md](CONSTITUCION.md), verifica la Línea Canónica de [plantillas/veredicto.md](plantillas/veredicto.md), aplica la frontera estricta de repositorio público y valida el 100% de enlaces Markdown relativos. Flags opcionales (sin cambiar la semántica por defecto): `--check-refs` (autores, committers y mensajes de los commits alcanzables desde `refs/heads`, `refs/remotes` y `refs/tags` presentes en el clon, más taggers de tags anotados), `--evidencia <ruta>`, `--check-ff <base> <head>` (fast-forward estricto, historia lineal y frontera del rango) y `--check-text <ruta>` (frontera e higiene sobre un texto externo, p. ej. cuerpo de PR).
 - [scripts/check_evidencia.py](scripts/check_evidencia.py) — Verificador complementario de la **evidencia realmente probada** (`python3 scripts/check_evidencia.py [--json] <ruta-evidencia.json>`): valida el JSON de evidencia de entrega contra un esquema cerrado (`head` `sha40`, `fecha` ISO 8601 y `checks[]` con `nombre`, `estado` ∈ {`pasado`, `fallido`, `no_aplicable`, `pendiente`} y `motivo` obligatorio cuando el estado no es `pasado`). Solo biblioteca estándar de Python 3.8, sin red, sin dependencias externas y sin APIs exclusivas de POSIX: corre igual en `local` y en `windows-local`. `python3 scripts/check_evidencia.py --test` ejecuta 18 casos sintéticos (1 válido con exit `0` y 17 inválidos con exit `1`).
 
 ### Plantillas operativas (`plantillas/`)

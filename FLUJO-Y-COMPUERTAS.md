@@ -54,7 +54,7 @@ veredicto: GO|NO-GO · juez: <identidad/familia> · head: <sha40|sha256:64hex>
 ```
 
 Reglas asociadas:
-- **Caducidad automática:** cualquier nuevo commit, amend o rebase cambia el `head` e **invalida automáticamente** todo `GO` anterior. No existe la aprobación *"por casi el mismo commit"*.
+- **Caducidad automática:** El `GO` cubre exclusivamente el par **`head` + base vigente** registrado en el veredicto. Si cambia el `head` (commit, amend o rebase) o avanza la rama base antes de integrar, el `GO` caduca automáticamente. Se exige revalidación independiente y CI en verde sobre el árbol combinado.
 - **Cierre trazable de `NO-GO`:** cuando un veredicto subsana un `NO-GO` previo, debe incluir obligatoriamente en la **línea 2**:
   ```text
   cierra: <referencia-veredicto-previo>
@@ -83,6 +83,8 @@ Un entregable solo puede integrarse cuando se cumplen **simultáneamente** las 4
 4. Árbol destino limpio y verificación exacta del commit al integrar:
    - En integración local: `git merge --ff-only <sha40>` (o rebase/fast-forward verificado con re-validación si cambia el SHA).
    - En Pull Request remoto: `gh pr merge --match-head-commit <sha40>` (nunca mergear un PR sin fijar el SHA exacto auditado).
+   - **Antes de empujar en repositorios con frontera pública declarada**, ejecutar `git fetch origin --prune --tags` y `git merge-base --is-ancestor <rama-base> origin/<rama-base>`. Si falla alguna comprobación, no empujar desde ese clon. Una base local ajena a la historia remota podría reintroducir identidades personales.
+   - **Antes de afirmar que no quedan identidades personales publicadas**, traer todas las ramas y tags del remoto en un clon completo y ejecutar `python3 scripts/check_kaizen.py --check-refs`. Revisar por separado autores (`%an <%ae>`), committers (`%cn <%ce>`) y taggers de tags anotados (`refs/tags`). Los tags ligeros heredan la identidad del commit al que apuntan.
    - **Precondición obligatoria de fast-forward y frontera de identidad (repositorios públicos):** cuando se integre por fast-forward para preservar una única identidad institucional (`noreply@kaizen-org.local`) y evitar que un merge o squash de plataforma inyecte correos personales, comprobar previamente `git merge-base --is-ancestor origin/<rama-base> <sha40>` (o `python3 scripts/check_kaizen.py --check-ff origin/<rama-base> <sha40>`, exit `0`). **Prohibido** usar `--force` o `--force-with-lease` sobre la rama base: si la rama ya no es fast-forward, pedir rebase sobre la base vigente y re-validación independiente sobre el nuevo `head` (el `GO` previo caduca). Antes de publicar o editar un PR, verificar también la frontera de seguridad en su título y descripción (`python3 scripts/check_kaizen.py --check-text <ruta-cuerpo-pr.md>`).
 
 Cumplidas las 4 condiciones, ejecuta la integración directamente quien la autoriza o el ejecutor habilitado por la Matriz: el Subdirector responsable en `ALTO`; en `BAJO`/`MEDIO` el `bot:Director General` o, por su instrucción expresa, el worker dueño del PR si sigue vivo en `waiting` (nunca un worker creado solo para mergear). Se registra el SHA final en el Item.
@@ -130,7 +132,8 @@ orca bot item link <n> dispatch:<id>
 
 ### Cierre de recursos efímeros
 - Tras `worker_done` y la integración o cierre del PR, el coordinador marca cada worktree `new-child` de autor o juez para cierre y purga inmediata bajo las cuatro salvaguardas de [ROLES.md](ROLES.md).
-- Cada worker elimina los archivos, directorios y clones desechables que creó (incluidos los de `mktemp -d`) antes de emitir `worker_done`. El coordinador elimina los suyos antes de cerrar la corrida.
+- Cada worker elimina los archivos, directorios y clones desechables que creó (incluidos los de `mktemp -d`) antes de emitir `worker_done`. El coordinador elimina los suyos antes de cerrar la corrida y verifica en el acta y el veredicto la declaración de limpieza de temporales y clones desechables antes de cerrar el Item.
+- Toda automatización con TUI o sesión persistente debe terminar el proceso real al salir y comprobar que terminó. Un texto de despedida no acredita el cierre.
 - Toda automatización periódica comienza con un precheck barato. Si no hay señal de trabajo, termina sin reintentos en bucle. En toda salida, incluso por error o sin señal, cierra sus sesiones y terminales sin dejar PTYs vivos.
 
 ### Higiene y política de artefactos efímeros (`.atl/`)
@@ -163,6 +166,8 @@ Un handoff que nadie recoge es un fallo de proceso, no una espera legítima. Evi
 Ejecuta siempre primero en sandbox. Invoca directamente el binario con valores literales y evita sustituciones `$()`, backticks, `eval`, wrappers innecesarios y cadenas largas que impidan reconocer el prefijo aprobado. Si es indispensable y está autorizado salir del sandbox, aísla únicamente el comando mínimo. Nunca eleves un bloque encadenado con `&&` o `;` ni relajes controles de seguridad.
 
 ### Política de harness
+- **Diversidad por carga.** Evitar que Dirección y todas las Subdirecciones dependan de una sola cuota. Asignar la coordinación de iniciativas largas o de varias rondas a harnesses con cuotas independientes y reservar el compartido para frentes ligeros o de ciclo.
+- **Herencia de conversaciones.** Al cambiar el harness por defecto de un bot o relevarlo tras un corte de cuota, las conversaciones abiertas conservan su harness original incluso tras reiniciar el servidor. Para encargos nuevos, abrir conversación propia (`--chat new`) o pedir al Owner que renueve el Home Chat (`bot new-chat`).
 - **Preferencia:** los workers autores y revisores se lanzan con `claude` o `codex`.
 - **Independencia:** la revisión automática de `BAJO`/`MEDIO` y la validación de `ALTO`/`MUY ALTO` se asignan a una familia de modelo distinta a la del autor cuando hay disponibilidad (`claude` ↔ `codex`).
 - **`antigravity`:** no se usa simultáneamente como harness del autor y del juez de una misma entrega (cuota compartida: un corte de cuota dejaría ambos roles sin servicio a la vez y rompería el relevo del §5). Puede servir como autor **o** como juez, no como ambos.

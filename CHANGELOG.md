@@ -2,6 +2,12 @@
 
 Registro de versiones del Manual Corporativo de `kaizen-org`. El detalle de cada decisión vive en [decisiones/INDICE.md](decisiones/INDICE.md).
 
+## v0.5.5 · 2026-12-16 · Regla de refresco y barrido de ramas y tags antes de empujar
+
+- Se añade a [FLUJO-Y-COMPUERTAS.md](FLUJO-Y-COMPUERTAS.md) (§4) la regla de refrescar el clon, comprobar que la base es ancestro del head y barrer autores, committers y taggers en todas las refs publicadas, con su motivo y los dos incidentes medidos.
+- La comprobación es `check_kaizen.py --check-ff`, `--check-refs` y `--test`; no cambia el verificador ni la prohibición de `--force` sobre la rama base.
+- [Nota de versión](release-notes/2026-12-16-kaizen-org-v0.5.5.md).
+
 ## v0.5.4 · 2026-12-15 · Diversidad de harness, higiene de jueces/temporales y frontera --check-refs
 
 - Se distribuye la coordinación por cuota y se precisa cómo cambiar de conversación tras un relevo.

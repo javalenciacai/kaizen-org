@@ -83,11 +83,28 @@ Un entregable solo puede integrarse cuando se cumplen **simultáneamente** las 4
 4. Árbol destino limpio y verificación exacta del commit al integrar:
    - En integración local: `git merge --ff-only <sha40>` (o rebase/fast-forward verificado con re-validación si cambia el SHA).
    - En Pull Request remoto: `gh pr merge --match-head-commit <sha40>` (nunca mergear un PR sin fijar el SHA exacto auditado).
-   - **Antes de empujar en repositorios con frontera pública declarada**, ejecutar `git fetch origin --prune --tags` y `git merge-base --is-ancestor <rama-base> origin/<rama-base>`. Si falla alguna comprobación, no empujar desde ese clon. Una base local ajena a la historia remota podría reintroducir identidades personales.
-   - **Antes de afirmar que no quedan identidades personales publicadas**, traer todas las ramas y tags del remoto en un clon completo y ejecutar `python3 scripts/check_kaizen.py --check-refs`. Revisar por separado autores (`%an <%ae>`), committers (`%cn <%ce>`) y taggers de tags anotados (`refs/tags`). Los tags ligeros heredan la identidad del commit al que apuntan.
+   - **Antes de empujar o de afirmar que no quedan identidades personales publicadas:** aplicar la regla de refresco y barrido de la subsección siguiente.
    - **Precondición obligatoria de fast-forward y frontera de identidad (repositorios públicos):** cuando se integre por fast-forward para preservar una única identidad institucional (`noreply@kaizen-org.local`) y evitar que un merge o squash de plataforma inyecte correos personales, comprobar previamente `git merge-base --is-ancestor origin/<rama-base> <sha40>` (o `python3 scripts/check_kaizen.py --check-ff origin/<rama-base> <sha40>`, exit `0`). **Prohibido** usar `--force` o `--force-with-lease` sobre la rama base: si la rama ya no es fast-forward, pedir rebase sobre la base vigente y re-validación independiente sobre el nuevo `head` (el `GO` previo caduca). Antes de publicar o editar un PR, verificar también la frontera de seguridad en su título y descripción (`python3 scripts/check_kaizen.py --check-text <ruta-cuerpo-pr.md>`).
 
 Cumplidas las 4 condiciones, ejecuta la integración directamente quien la autoriza o el ejecutor habilitado por la Matriz: el Subdirector responsable en `ALTO`; en `BAJO`/`MEDIO` el `bot:Director General` o, por su instrucción expresa, el worker dueño del PR si sigue vivo en `waiting` (nunca un worker creado solo para mergear). Se registra el SHA final en el Item.
+
+### Regla de frontera al empujar: refrescar, comprobar la base y barrer todas las refs
+
+**Regla.** Antes de empujar a un repositorio con frontera pública declarada (`0` correos personales):
+1. **Refresca el clon:** `git fetch --prune --tags`.
+2. **Comprueba que la base es ancestro del head:** `git merge-base --is-ancestor <base> <head>`. Si falla, no empujes desde ese clon: rebasa sobre la base vigente y revalida. Esta regla no contradice la prohibición de `--force` y `--force-with-lease` sobre la rama base, y la integración por fast-forward sigue siendo la única vía.
+3. **Barre autores, committers y taggers en todas las refs publicadas**, no solo en la rama principal: ramas locales, ramas remotas y tags del clon recién refrescado.
+
+**Por qué los taggers.** Una etiqueta firmada con identidad personal publica el correo aunque los commits no lo traigan: el tagger es metadato del objeto tag, no del commit. Por eso el barrido de commits no basta.
+
+**Motivo: dos incidentes medidos.**
+- **Clones viejos.** Tras reescribir el historial público de tres repos para retirar un correo personal, los clones locales se quedaron en la historia antigua. El clon canónico de `kaizen-org` estaba **40 commits atrasado**. Un clon viejo no puede reponer el correo con un push normal, pero sí con un `--force`. Por eso el refresco previo es el control que importa.
+- **Una afirmación insuficiente.** «No hay correo en el `main`» no es «no hay correo en lo publicado». Tras la reescritura, `main` estaba limpio, pero quedaban **dos ramas remotas** cuyo head no era ancestro de la historia reescrita y **un tag con tagger personal**.
+
+**Comprobación (la herramienta del repo, no una instrucción suelta).**
+- `python3 scripts/check_kaizen.py --check-ff <base> <head>` verifica la ascendencia y falla con `[ff:not_ancestor]`. Compara un par: repítelo con cada rama remota que quede publicada.
+- `python3 scripts/check_kaizen.py --check-refs` barre autores, committers, mensajes y taggers de tags anotados en las ramas locales, las ramas remotas y los tags que el clon tiene. No hace el `fetch`: refresca antes, o el barrido no verá lo que no se trajo.
+- `python3 scripts/check_kaizen.py --test` ejecuta las pruebas en memoria de ambas comprobaciones.
 
 ---
 

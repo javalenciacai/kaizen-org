@@ -2,6 +2,10 @@
 
 Registro de versiones del Manual Corporativo de `kaizen-org`. El detalle de cada decisión vive en [decisiones/INDICE.md](decisiones/INDICE.md).
 
+## Sin publicar
+
+- El brief expresa cada límite en la unidad natural del cambio y el juez anota esa unidad para comparar rondas. [Nota de versión](release-notes/2026-12-17-kaizen-org-v0.5.8.md).
+
 ## v0.5.7 · 2026-12-16 · Medición sana bajo CI co-ubicado, higiene garantizada y patrones de rutas privadas
 
 - Se documenta en [FLUJO-Y-COMPUERTAS.md](FLUJO-Y-COMPUERTAS.md) (§5) la medición bajo CI co-ubicado (1 autor y 1 juez a la vez, host descargado) y el fallo inconclusivo de medición, que no aprueba, no acusa y no consume ronda.

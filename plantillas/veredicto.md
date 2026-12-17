@@ -11,6 +11,8 @@ veredicto: GO|NO-GO · juez: <identidad/familia> · head: <sha40|sha256:64hex>
 
 ## 1. Criterio → evidencia
 
+Al citar cada criterio, anota en su celda la unidad usada y compara las rondas en esa misma unidad.
+
 | # | Criterio | Estado | Evidencia (`ruta:línea@sha` o comando) |
 | :-: | :--- | :---: | :--- |
 | 1 | `<criterio 1>` | `CUMPLE` / `FALLA` | `<ruta:línea@sha>` |

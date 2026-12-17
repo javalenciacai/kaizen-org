@@ -18,6 +18,7 @@
 3. **<Tema>:** <pregunta puntual>
 
 ## 4. Alcance
+- Antes de escribir un límite, pregunta «¿En qué unidad cuenta esto?» y exprésalo en la unidad natural del cambio. Una entrada de `CHANGELOG.md` partida en dos líneas cuenta como «una entrada», no como «dos líneas».
 - **Dentro:** <entregable verificable; si toca lógica o datos, listar rutas/capas que atraviesa el dato>
 - **Fuera:** <qué no se toca>
 

@@ -13,6 +13,16 @@ veredicto: GO|NO-GO · juez: <identidad/familia> · head: <sha40|sha256:64hex>
 
 Al citar cada criterio, anota en su celda la unidad usada y compara las rondas en esa misma unidad.
 
+Añade en esa misma celda el texto literal con su ortografía exacta y el hash que comparaste. Con esos tres datos puedes comparar dos rondas sobre la misma unidad y el mismo texto sin volver a abrir el fichero.
+
+El brief debe ordenar las comprobaciones en tres capas. Sigue ese orden al emitir el veredicto.
+
+1. ¿Es el texto acordado? Compara el hash según la convención del brief.
+2. ¿Es cierto lo que afirma? Enumera los elementos o mide el resultado. El hash solo dice «no cambió». Por sí solo no demuestra «es lo que tiene que ser».
+3. ¿Es el alcance previsto? Aplica el criterio de intención del brief.
+
+Si empiezas por el alcance y el texto es incorrecto, vetas algo que aún no has comprobado. Como juez, no sabes qué falló y el siguiente brief no corrige el error.
+
 | # | Criterio | Estado | Evidencia (`ruta:línea@sha` o comando) |
 | :-: | :--- | :---: | :--- |
 | 1 | `<criterio 1>` | `CUMPLE` / `FALLA` | `<ruta:línea@sha>` |

@@ -2,6 +2,10 @@
 
 Registro de versiones del Manual Corporativo de `kaizen-org`. El detalle de cada decisión vive en [decisiones/INDICE.md](decisiones/INDICE.md).
 
+## v0.5.11 · 2026-12-17 · Comprobaciones del brief y del veredicto
+
+- El brief especifica cómo comprobar el texto, las afirmaciones y el alcance, y exige que el mensaje del commit describa la entrega final. El juez registra la unidad, el texto literal y el hash de cada criterio. [Nota de versión](release-notes/2026-12-17-kaizen-org-v0.5.11.md).
+
 ## v0.5.10 · 2026-12-17 · Texto canónico de las notas de release: adaptaciones declaradas y regla precisa
 
 - La cita literal del texto común admite dos adaptaciones declaradas: el nombre propio del repo y sus ejemplos propios. Se enumeran una a una y nada más se aparta del texto común.

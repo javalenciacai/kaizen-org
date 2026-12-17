@@ -19,6 +19,7 @@
 
 ## 4. Alcance
 - Antes de escribir un límite, pregunta «¿En qué unidad cuenta esto?» y exprésalo en la unidad natural del cambio. Una entrada de `CHANGELOG.md` partida en dos líneas cuenta como «una entrada», no como «dos líneas».
+  Si limitas los ficheros, cuenta ficheros en vez de palabras. Si limitas los símbolos, cuenta símbolos en vez de caracteres.
 - **Dentro:** <entregable verificable; si toca lógica o datos, listar rutas/capas que atraviesa el dato>
 - **Fuera:** <qué no se toca>
 
@@ -33,11 +34,18 @@
 - Cero comandos destructivos o con prompt interactivo (`rm -rf`, `git reset --hard`, `git checkout --`, `Remove-Item -Recurse`, `push --force`); si la base avanza, reconciliar por unión (nunca `-X ours` ni `-X theirs`).
 
 ## 7. Evidencias deterministas exigidas
+- Escribe la convención de cada comprobación porque quien la ejecuta no es quien la escribió.
+  - **Texto literal.** Respeta la ortografía del idioma y copia del fichero los acentos, las comillas y los espacios exactos. Antes de despachar, busca letras ajenas al alfabeto latino con una herramienta. Excluye la puntuación y los símbolos legítimos del brief porque un escaneo que marca de más enseña a ignorar la herramienta. Un fallo invisible al leer solo se detecta con una herramienta. Una comprobación que depende de estar atento se cumple por descuido.
+  - **Hash.** Calcula el hash del texto tal cual está en el fichero, incluido su salto de línea final. Si lo calculas de otra forma, la diferencia no constituye un fallo de la entrega.
+  - **Base de comparación.** Para decidir si la entrega cumple, compara el bloque con el de la etiqueta que cita la guía. Mide el desfase respecto de la última etiqueta publicada y repórtalo como hallazgo de seguimiento, sin penalizar la entrega.
+- Ordena las comprobaciones en tres capas según la [plantilla de veredicto](veredicto.md). Comprueba primero el texto acordado, después la veracidad de lo afirmado y por último el alcance previsto.
 - [ ] `<comando>` → exit `0`
 - [ ] `<comando>` → exit `0`
 - [ ] `git status --porcelain` vacío y `git rev-parse HEAD` = `<sha40>`
 
 ## 8. Criterio de cierre (`done-means`)
+El mensaje del commit debe describir lo que entrega el texto final. Publicar un mensaje que lo contradice equivale a publicar una nota que miente. En las cuatro entregas de las guías, cada guía se entrega de una sola vez y no hay versión intermedia que describir. El criterio de evitar referencias a versiones intermedias se cumple por construcción.
+
 1. Entregables comprometidos en un commit limpio en la rama del worktree (nunca en `main`).
 2. Todas las evidencias en verde, con la salida real pegada.
 3. Cierre con [plantillas/acta-entrega.md](acta-entrega.md) (o [plantillas/veredicto.md](veredicto.md) si actúas como juez) y micro-retrospectiva Kaizen (`sin_hallazgos` o 1–2 fricciones).

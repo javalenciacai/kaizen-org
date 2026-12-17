@@ -44,7 +44,7 @@
 - [ ] `git status --porcelain` vacío y `git rev-parse HEAD` = `<sha40>`
 
 ## 8. Criterio de cierre (`done-means`)
-El mensaje del commit debe describir lo que entrega el texto final. Publicar un mensaje que lo contradice equivale a publicar una nota que miente. En las cuatro entregas de las guías, cada guía se entrega de una sola vez y no hay versión intermedia que describir. El criterio de evitar referencias a versiones intermedias se cumple por construcción.
+El mensaje del commit debe describir lo que entrega el texto final. Publicar un mensaje que lo contradice equivale a publicar una nota que miente.
 
 1. Entregables comprometidos en un commit limpio en la rama del worktree (nunca en `main`).
 2. Todas las evidencias en verde, con la salida real pegada.

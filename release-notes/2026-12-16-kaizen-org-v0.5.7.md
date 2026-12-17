@@ -10,7 +10,7 @@ La versión v0.5.7 del 16 de diciembre de 2026 recoge tres causas raíz medidas 
 - Si el host está saturado y aparecen fallos no deterministas en archivos distintos, o el proveedor del juez da error, la medición es inconclusiva: no aprueba el cambio, no lo acusa y no cuenta como ronda. Remide sobre el mismo `head` con el host descargado o, si el proveedor repite el fallo, releva de familia.
 - Los temporales y clones se borran también cuando el trabajo termina con error. Las automatizaciones periódicas se ejecutan sin interacción o terminan su propio proceso al acabar.
 - Un worktree de solo lectura en `HEAD` desligado y sin commits sobre la base ya no queda retenido por PRs abiertos de otras ramas del repositorio.
-- El detector de rutas privadas reconoce más formas (con `/` o `\`, direcciones `file:///`, rutas de WSL y mayúsculas) y deja de marcar rutas relativas legítimas.
+- El detector de rutas privadas reconoce más formas (con `/` o `\`, direcciones `file:///`, rutas de WSL y mayúsculas) y deja de marcar como falsos positivos las rutas relativas verificadas con `./`, `../` o un prefijo relativo previo (por ejemplo, una carpeta con acento o guion).
 
 ## Qué NO cambia
 

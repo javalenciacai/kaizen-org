@@ -42,7 +42,7 @@ BOUNDARY_RULES: List[Tuple[str, Pattern[str]]] = [
     (
         "private_posix_path",
         re.compile(
-            r"(?<![A-Za-z0-9_.])/"
+            r"(?<![\w.-])/"
             + r"(?:(?:home|users|root)/|mnt/[a-z]/"
             + "users"
             + "/)",
@@ -466,6 +466,8 @@ def run_in_memory_tests() -> int:
         "." + sl + "home" + sl + "x",
         ".." + sl + "Users" + sl + "x",
         "docs" + sl + "home" + sl + "index.md",
+        "caf\u00e9" + sl + "users" + sl + "x",
+        "mi-dir" + sl + "home" + sl + "x",
     ]
     for sample in path_misses:
         check(

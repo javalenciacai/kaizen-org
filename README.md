@@ -12,7 +12,7 @@ Sistema organizativo multi-agente nativo sobre **Orca**, diseñado para operar c
 
 El sistema opera de forma homogénea en los entornos lógicos de referencia **`local`** (nodo Linux) y **`windows-local`** (nodo Windows), con higiene multiplataforma estricta (`UTF-8` + `LF`) y frontera de seguridad inviolable.
 
-**Versión del manual:** `v0.5.6` · 2026-12-16 · Ciclo Kaizen #4 — Texto canónico de las notas de release: nombre con versión, citas, nota integrada y fecha de la versión. Historial en [CHANGELOG.md](CHANGELOG.md) y notas de usuario final en [release-notes/README.md](release-notes/README.md).
+**Versión del manual:** `v0.5.7` · 2026-12-16 · Ciclo Kaizen #4 — Medición sana bajo CI co-ubicado, higiene garantizada de temporales y patrones de rutas privadas sin huecos. Historial en [CHANGELOG.md](CHANGELOG.md) y notas de usuario final en [release-notes/README.md](release-notes/README.md).
 
 ## Novedades de `v0.5.0`
 
@@ -73,7 +73,7 @@ Cada entrega cerrada alimenta el bucle **Kaizen por excepción**: micro-retrospe
 - [ROLES.md](ROLES.md) — Organigrama de 3 capas, criterios de escalamiento de estructura y cadena de bloqueos.
 - [MEMORIA-Y-CONTEXTO.md](MEMORIA-Y-CONTEXTO.md) — Protocolo de memoria en 4 capas e higiene preventiva de ventana (~45%).
 - [FLUJO-Y-COMPUERTAS.md](FLUJO-Y-COMPUERTAS.md) — Niveles de riesgo, Vía Directa/Completa, Línea Canónica de Veredicto, validación ciega, merge seguro, relevo, arbitraje acotado, SLA de traspaso, worktree obligatorio y política de harness.
-- [CHANGELOG.md](CHANGELOG.md) — Historial de versiones del manual (`v0.5.5` vigente).
+- [CHANGELOG.md](CHANGELOG.md) — Historial de versiones del manual (`v0.5.7` vigente).
 - [release-notes/README.md](release-notes/README.md) — Convención y notas de versión para usuario final (Owner y operadores).
 - [KAIZEN.md](KAIZEN.md) — Mejora continua por excepción, micro-retrospectivas, telemetría liviana, convergencia obligatoria y reglas técnicas institucionalizadas.
 

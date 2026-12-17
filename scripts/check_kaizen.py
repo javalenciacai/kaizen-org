@@ -36,15 +36,23 @@ UTF8_BOM = b"\xef\xbb\xbf"
 
 # Boundary patterns are built from fragments so this script itself never embeds
 # literal sensitive markers and passes both its own scan and external audits.
+# Out of scope by design: marginal forms such as a "file" URI with an explicit
+# localhost authority or doubled slashes inside the path are not detected.
 BOUNDARY_RULES: List[Tuple[str, Pattern[str]]] = [
     (
         "private_posix_path",
-        re.compile(r"(?<![A-Za-z0-9_])/" + r"(?:home|Users|root)/"),
+        re.compile(
+            r"(?<![A-Za-z0-9_.])/"
+            + r"(?:(?:home|users|root)/|mnt/[a-z]/"
+            + "users"
+            + "/)",
+            re.IGNORECASE,
+        ),
     ),
     (
         "private_windows_path",
         re.compile(
-            r"(?<![A-Za-z0-9_])(?:[CD]:\x5c|[A-Za-z]:\x5c(?:Users|Proyectos))",
+            r"(?<![A-Za-z0-9_])(?:[CD]:[\\/]|[A-Za-z]:[\\/](?:Users|Proyectos))",
             re.IGNORECASE,
         ),
     ),
@@ -435,6 +443,34 @@ def run_in_memory_tests() -> int:
         check(
             any(f"[boundary:{expected_rule}]" in v for v in patch_violations),
             f"In-memory test failed: {expected_rule} not detected in patch text for {sample!r}",
+        )
+
+    sl = "/"
+    path_hits = [
+        ("private_posix_path", sl + "home" + sl + "x"),
+        ("private_posix_path", "file:" + sl + sl + sl + "home" + sl + "x"),
+        ("private_posix_path", sl + "HOME" + sl + "x"),
+        ("private_posix_path", sl + "mnt" + sl + "c" + sl + "Users" + sl + "x"),
+        ("private_windows_path", "C:" + sl + "Users" + sl + "x"),
+        ("private_windows_path", "C:" + chr(92) + "Users" + chr(92) + "x"),
+        ("private_windows_path", "file:" + sl + sl + sl + "C:" + sl + "Users" + sl + "x"),
+        ("private_windows_path", "D:" + sl + "data"),
+    ]
+    for rule_name, sample in path_hits:
+        found = scan_boundary_text("path-case", f"ref {sample} end")
+        check(
+            any(f"[boundary:{rule_name}]" in v for v in found),
+            f"Path test failed: {rule_name} not detected for {sample!r}",
+        )
+    path_misses = [
+        "." + sl + "home" + sl + "x",
+        ".." + sl + "Users" + sl + "x",
+        "docs" + sl + "home" + sl + "index.md",
+    ]
+    for sample in path_misses:
+        check(
+            not scan_boundary_text("path-case", f"ref {sample} end"),
+            f"Path test failed: false positive for {sample!r}",
         )
 
     allowed = b"v1\0tag\0kaizen-org\0<noreply@kaizen-org.local>\0Release\n\nNotes\n\0\n"

@@ -143,3 +143,12 @@ A partir de fricciones repetidas y verificadas en entregas cerradas (Items #11, 
     - *Criterio de verificación (próximas 3 entregas):* acta y veredicto con limpieza confirmada, cero clones desechables, procesos residuales o worktrees elegibles pendientes.
 12. **Base y frontera pública.** Vincular cada `GO` al par de SHAs evaluado, refrescar la base antes de empujar y auditar ramas y tags.
     - *Criterio de verificación (próximas 3 entregas):* comprobar que el par integrado conserva un `GO` vigente con CI verde y que `--check-refs` pasa en un clon completo actualizado del remoto público.
+
+### Ciclo diario Kaizen #4 → v0.5.7
+
+13. **Medición sana bajo CI co-ubicado.** Si el CI comparte host con los workers, limitar la concurrencia a 1 autor y 1 juez y medir con el host descargado. Un fallo inconclusivo (saturación o error de proveedor) ni aprueba, ni acusa, ni consume ronda.
+    - *Criterio de verificación (próximas 3 entregas):* ningún `NO-GO` atribuido a un fallo no determinista en archivos distintos, ninguna ronda consumida por un error de proveedor y ninguna aprobación por agotamiento.
+14. **Higiene garantizada y sin PTY ocioso.** Limpiar temporales y clones al salir por éxito o por fallo, retirar sin demora los worktrees de lectura en `HEAD` desligado con `0` commits sobre la base aunque haya otros PRs abiertos, y ejecutar las automatizaciones periódicas en modo no interactivo o terminando su propio proceso.
+    - *Criterio de verificación (próximas 3 entregas):* cero temporales o clones tras una salida con error, cero worktrees de lectura elegibles retenidos por PRs ajenos y cero PTYs vivos ociosos tras una automatización periódica.
+15. **Patrones de rutas privadas sin huecos.** La frontera pública detecta rutas con `/` y `\`, URIs `file:///`, rutas WSL y variaciones de mayúsculas, sin marcar rutas relativas.
+    - *Criterio de verificación (próximas 3 entregas):* `check_kaizen.py --test` pasa con los casos positivos y negativos de rutas y ninguna ruta relativa legítima se marca como violación.

@@ -28,7 +28,7 @@
 - Solo el worktree hijo asignado (obligatorio); nunca en el checkout canónico ni en la rama principal.
 - Nada de `SOUL.md` reales ni de `CONSTITUCION.md`: si el encargo lo exigiera, detenerse y reportar el bloqueo.
 - Frontera de seguridad (archivos, commits y cuerpo del PR): 0 secretos, 0 tokens, 0 UUIDs internos, 0 identificadores privados, 0 rutas absolutas privadas y 0 correos personales (usar `<ORCA_HOME>` / `<PROJECTS_ROOT>`).
-- Higiene: `UTF-8` sin BOM, saltos `LF`; código compatible con Python 3.8 en Windows y Linux. Usar comandos directos en sandbox compatibles con auto-approve por prefijo y eliminar los temporales propios antes de `worker_done`.
+- Higiene: `UTF-8` sin BOM, saltos `LF`; código compatible con Python 3.8 en Windows y Linux. Usar comandos directos en sandbox compatibles con auto-approve por prefijo y borrar los temporales propios (`trap`) también al salir por error, antes de `worker_done`.
 - Cero comandos destructivos o con prompt interactivo (`rm -rf`, `git reset --hard`, `git checkout --`, `Remove-Item -Recurse`, `push --force`); si la base avanza, reconciliar por unión (nunca `-X ours` ni `-X theirs`).
 
 ## 7. Evidencias deterministas exigidas

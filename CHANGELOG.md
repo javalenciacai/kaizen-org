@@ -2,6 +2,14 @@
 
 Registro de versiones del Manual Corporativo de `kaizen-org`. El detalle de cada decisión vive en [decisiones/INDICE.md](decisiones/INDICE.md).
 
+## v0.5.7 · 2026-12-16 · Medición sana bajo CI co-ubicado, higiene garantizada y patrones de rutas privadas
+
+- Se documenta en [FLUJO-Y-COMPUERTAS.md](FLUJO-Y-COMPUERTAS.md) (§5) la medición bajo CI co-ubicado (1 autor y 1 juez a la vez, host descargado) y el fallo inconclusivo de medición, que no aprueba, no acusa y no consume ronda.
+- En el §6 se exige limpieza de temporales y clones también al salir por error, y automatizaciones periódicas no interactivas o que terminan su propio proceso.
+- En [ROLES.md](ROLES.md) se precisa que un worktree de lectura en `HEAD` desligado con `0` commits sobre la base no queda retenido por PRs abiertos de otras ramas.
+- `check_kaizen.py` detecta rutas privadas con `/` y `\`, `file:///`, rutas WSL y mayúsculas, sin marcar rutas relativas, y amplía `--test` con casos positivos y negativos.
+- [Nota de versión](release-notes/2026-12-16-kaizen-org-v0.5.7.md).
+
 ## v0.5.6 · 2026-12-16 · Texto canónico de las notas de release: nombre con versión, citas, nota integrada y fecha
 
 - Toda nota publicada lleva su versión en el nombre; el nombre base `AAAA-MM-DD-<repo>.md` queda solo para una nota sin publicar. Si se publican dos versiones el mismo día, cada nota lleva la suya.

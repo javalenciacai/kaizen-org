@@ -131,8 +131,11 @@ Ningún frente puede quedar congelado por un empate técnico o por indisponibili
    - **Ronda 3 (última admisible):** al agotarse la ronda 2, con la misma lógica: con convergencia valida el `head` corregido; sin convergencia, otro juez independiente acumula el umbral de más de dos rondas.
    - **Agotamiento de la ronda 3 (fin del ping-pong y entrada al arbitraje):** si la ronda 3 tampoco emite `GO`, el entregable queda en **`NO-GO` por agotamiento** y pasa al **arbitraje acotado** de este §5: son **tres rondas de desacuerdo**, exactamente el umbral «más de dos rondas» de [MATRIZ-AUTONOMIA.md](MATRIZ-AUTONOMIA.md). **No existe ronda 4 ni re-emisión indefinida.**
    - **Relevo por cuota (vía prevista, no excepción):** si en cualquier momento la familia del juez objetivo se queda **sin cuota** o es interrumpida, se activa el **relevo formal** (punto 2 de este §5): otro validador independiente disponible audita el `head` nuevo y cierra el `NO-GO` previo (`cierra: <referencia-veredicto-previo>`) sin esperar indefinidamente el retorno de la familia original. La caída de cuota **no** es un `NO-GO` ni consume rondas.
-2. **Caída de cuota de la familia que emitió `NO-GO`:** una vez subsanados los hallazgos en un nuevo `head`, otro validador independiente disponible puede auditar y cerrar el `NO-GO` previo (`cierra: <referencia-veredicto-previo>`), sin esperar indefinidamente el retorno de la familia original.
-3. **Resolución vinculante:**
+2. **Medición sana bajo CI co-ubicado y fallo inconclusivo de medición.**
+   - *Medición sana:* antes de pedir `GO` o de re-ejecutar checks, se comprueba si el runner de CI comparte host con los workers. Si lo comparte, se limita la concurrencia a 1 autor y 1 juez a la vez y se mide con la máquina descargada, sin otros CI pesados en el mismo runner.
+   - *Fallo inconclusivo:* la saturación del host con fallos no deterministas en archivos distintos, o un error de proveedor del juez, **no aprueba, no acusa al cambio y no consume ronda** del tope de 3. Se remide sobre el mismo `head` con el host descargado o, si el proveedor repite el fallo, se releva de familia (punto 1, relevo por cuota). Mientras la línea 1 siga en `GO|NO-GO`, **nunca se aprueba por agotamiento**.
+3. **Caída de cuota de la familia que emitió `NO-GO`:** una vez subsanados los hallazgos en un nuevo `head`, otro validador independiente disponible puede auditar y cerrar el `NO-GO` previo (`cierra: <referencia-veredicto-previo>`), sin esperar indefinidamente el retorno de la familia original.
+4. **Resolución vinculante:**
    - En riesgo `BAJO`, `MEDIO` y `ALTO` (regla 6 de [CONSTITUCION.md](CONSTITUCION.md)): decide **Subdirección o un tercer validador independiente**, con justificación verificable en el Item. En `ALTO` lo designa o ejerce el Subdirector responsable; en `BAJO`/`MEDIO` por Vía Directa `bot:Director General` **solo designa** al tercer validador independiente (o deriva a una Subdirección): **no arbitra él mismo** el fondo técnico.
    - En riesgo `MUY ALTO`: se escala al Owner vía `Needs you` (≤5 líneas de contexto, pregunta clara y opciones con recomendación).
 
@@ -152,7 +155,9 @@ orca bot item link <n> dispatch:<id>
 ### Cierre de recursos efímeros
 - Tras `worker_done` y la integración o cierre del PR, el coordinador marca cada worktree `new-child` de autor o juez para cierre y purga inmediata bajo las cuatro salvaguardas de [ROLES.md](ROLES.md).
 - Cada worker elimina los archivos, directorios y clones desechables que creó (incluidos los de `mktemp -d`) antes de emitir `worker_done`. El coordinador elimina los suyos antes de cerrar la corrida y verifica en el acta y el veredicto la declaración de limpieza de temporales y clones desechables antes de cerrar el Item.
+- La limpieza de temporales y clones se garantiza al salir por éxito **o por fallo** (`trap ... EXIT` en shell, `try/finally` en Python): un fallo a mitad de corrida no deja `mktemp -d` ni clones sin borrar.
 - Toda automatización con TUI o sesión persistente debe terminar el proceso real al salir y comprobar que terminó. Un texto de despedida no acredita el cierre.
+- Una automatización periódica se ejecuta en modo no interactivo o termina explícitamente su propio proceso al concluir. No delega el cierre del PTY a la corrida siguiente.
 - Toda automatización periódica comienza con un precheck barato. Si no hay señal de trabajo, termina sin reintentos en bucle. En toda salida, incluso por error o sin señal, cierra sus sesiones y terminales sin dejar PTYs vivos.
 
 ### Higiene y política de artefactos efímeros (`.atl/`)

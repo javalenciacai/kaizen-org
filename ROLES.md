@@ -68,7 +68,7 @@ Al integrarse o cerrarse el PR, el worktree efímero es elegible para limpieza i
 
 `Workspace cleanup` nunca ejecuta borrados masivos ciegos ni cron destructivo. Un worktree o rama es elegible para limpieza **únicamente** si se verifican de forma determinista las 4 condiciones:
 1. **Rama mergeada en remoto/base:** el `head` de la rama ya está contenido en la rama base o remoto objetivo con PR cerrado o mergeado. Para worktrees efímeros de solo lectura (jueces o auditoría) en ramas desechables sin commits propios, basta verificar que `git rev-list --count <base>..HEAD` devuelve `0`. Si también se cumplen las salvaguardas 2, 3 y 4, la limpieza es inmediata, sin esperar integración ni 30 días.
-2. **Sin PR abierto:** no existe ningún Pull Request abierto asociado a esa rama.
+2. **Sin PR abierto:** no existe ningún Pull Request abierto asociado a esa rama. Un worktree efímero de solo lectura en `HEAD` desligado con `git rev-list --count <base>..HEAD` igual a `0` no tiene rama propia, por lo que los PRs abiertos de otras ramas del repositorio no lo retienen (siempre que cumpla las salvaguardas 1, 3 y 4).
 3. **Sin Item activo vinculado:** ningún Item de Orca en estado `in-progress`, `waiting` o `needs-you` referencia esa rama o worktree.
 4. **Árbol limpio y sin agente vivo:** `git status --porcelain` está vacío (sin cambios sin commitear ni untracked relevantes), `0` commits sin push y no hay ningún proceso de worker/agente activo o `idle` ejecutándose en ese worktree.
 

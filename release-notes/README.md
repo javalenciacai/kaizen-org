@@ -12,7 +12,7 @@ Este directorio conserva las notas de versión orientadas al usuario final (Owne
 
 **La parte `AAAA-MM-DD` del nombre es la fecha que la nota lleva desde que se escribió**: no se re-deriva (ni del commit que la añadió ni de su etiqueta). Al publicarse, el nombre **gana el sufijo de versión** y **no cambia esa fecha**. La **fecha de publicación de una versión** es la de **su etiqueta**: es un dato distinto.
 
-Las **tres primeras viñetas** de este apartado son **texto común**: los repos las citan literalmente. Las **dos últimas** describen **la higiene y la frontera de este repositorio** (codificación y frontera pública) → cada repo declara las suyas → y las que no tenga, puede escribirlas.
+El texto común de este apartado son **las tres viñetas de nombres** (la codificación y la frontera son de cada repo) → y se cita literal.
 
 **Cuando el canónico cambie, los repos que lo citan deben actualizar su cita en la misma ronda.** Una cita literal de un texto viejo deja de ser literal: el texto común deja de ser común hasta que los repos la actualizan. Por eso el cambio del canónico y la actualización de las citas van juntos, no en momentos distintos.
 

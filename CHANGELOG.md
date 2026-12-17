@@ -2,6 +2,13 @@
 
 Registro de versiones del Manual Corporativo de `kaizen-org`. El detalle de cada decisión vive en [decisiones/INDICE.md](decisiones/INDICE.md).
 
+## v0.5.9 · 2026-12-17 · Texto canónico de las notas de release: cuatro añadidos
+
+- Se añade al texto canónico la regla de citar el nombre que la nota tiene en su etiqueta cuando fue renombrada, y la de citar la versión actual por el commit que la añadió.
+- Se distingue la fecha del nombre de la nota (la de su escritura, que no cambia al publicarla) de la fecha de publicación de una versión (la de su etiqueta).
+- Se delimita qué viñetas de «Convención de nombres» son texto común y cuáles describen la higiene y la frontera de cada repo, y se exige que los repos actualicen su cita en la misma ronda en que cambie el canónico.
+- Solo se añaden textos: ninguna palabra del texto canónico ya publicado cambia. [Nota de versión](release-notes/2026-12-17-kaizen-org-v0.5.9.md).
+
 ## Sin publicar
 
 - El brief expresa cada límite en la unidad natural del cambio y el juez anota esa unidad para comparar rondas. [Nota de versión](release-notes/2026-12-17-kaizen-org-v0.5.8.md).

@@ -10,6 +10,12 @@ Este directorio conserva las notas de versión orientadas al usuario final (Owne
 - Codificación `UTF-8` sin BOM y saltos de línea `LF`.
 - Frontera pública estricta: `0` secretos, `0` UUIDs internos, `0` identificadores de sesión o despacho, `0` rutas absolutas privadas, `0` correos personales y `0` nombres de entidades, marcas u organizaciones sin que conste el permiso para nombrarlas. Se puede nombrar el producto propio y a terceros que publican su API o su producto y no restringen el uso de su nombre.
 
+**La parte `AAAA-MM-DD` del nombre es la fecha que la nota lleva desde que se escribió**: no se re-deriva (ni del commit que la añadió ni de su etiqueta). Al publicarse, el nombre **gana el sufijo de versión** y **no cambia esa fecha**. La **fecha de publicación de una versión** es la de **su etiqueta**: es un dato distinto.
+
+Las **tres primeras viñetas** de este apartado son **texto común**: los repos las citan literalmente. Las **dos últimas** describen **la higiene y la frontera de este repositorio** (codificación y frontera pública) → cada repo declara las suyas → y las que no tenga, puede escribirlas.
+
+**Cuando el canónico cambie, los repos que lo citan deben actualizar su cita en la misma ronda.** Una cita literal de un texto viejo deja de ser literal: el texto común deja de ser común hasta que los repos la actualizan. Por eso el cambio del canónico y la actualización de las citas van juntos, no en momentos distintos.
+
 ### Nombres propios y cierre de pendientes
 
 1. **Cambios visibles en nombres propios.** Si no consta el permiso para nombrar a una entidad, marca u organización, la nota omite su nombre. Si el cambio se ve en pantalla y afecta a nombres propios, la nota lo describe en general, sin enumerarlos. La lista exacta queda en el PR. Quien usa el software lee la nota. Repetir los nombres en ella vuelve a mostrar lo que la entrega quería quitar y revela qué había antes.
@@ -30,6 +36,8 @@ Cuando el contenido de una nota se integró en la nota definitiva de su versión
 3. **Nota sin publicar:** no se cita como publicada; se referencia por el PR que la introduce.
 
 Antes de enlazar, **comprueba que el fichero existe en el destino elegido** (etiqueta o commit): `git cat-file -e <destino>:release-notes/<nombre>.md` no debe dar error.
+
+**Cuando la nota ya cambió de nombre, cita el nombre que tiene en la etiqueta.** El árbol de una etiqueta conserva el nombre que la nota tenía cuando se publicó: si después se renombró (por ejemplo, al pasar a llevar su versión), **el nombre del árbol de esa etiqueta no cambia**. Por eso la cita va al fichero **con el nombre que tiene en esa etiqueta**, y si además se quiere la versión actual, esa se cita **por el commit** que la añadió. Es decir: **una guía no cita un nombre, cita un nombre-con-su-etiqueta**.
 
 ### Fecha de una versión
 

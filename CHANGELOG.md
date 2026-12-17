@@ -2,6 +2,15 @@
 
 Registro de versiones del Manual Corporativo de `kaizen-org`. El detalle de cada decisión vive en [decisiones/INDICE.md](decisiones/INDICE.md).
 
+## v0.5.10 · 2026-12-17 · Texto canónico de las notas de release: adaptaciones declaradas y regla precisa
+
+- La cita literal del texto común admite dos adaptaciones declaradas: el nombre propio del repo y sus ejemplos propios. Se enumeran una a una y nada más se aparta del texto común.
+- Cuando el canónico cambia, los repos actualizan su cita en la ronda en que se publicó el cambio, y el bloque que se compara es el de la última etiqueta publicada.
+- La declaración del texto común pasa a la forma corta («las tres viñetas de nombres»), que nombra las viñetas por su materia y no por su posición, y por eso no se rompe cuando la lista cambia.
+- El párrafo de «Cómo citar una nota» pasa a decir «tiene en su etiqueta» (antes, «en la etiqueta»), porque la v0.5.9 ya lo había explicado con esa palabra en su propia prosa y el texto es lo que se cita.
+- Qué NO cambia: esta versión sí cambia palabras del texto publicado, solo tres (la línea de la declaración, la primera frase de la regla de la cita y la palabra «su» de ese párrafo) y añade un párrafo. No rompe las citas: la declaración y la regla no son texto citado, y los repos copian el párrafo de esta versión (no tienen el de la v0.5.9), por eso actualizan su cita en esta misma ronda; los otros cuatro bloques citados no cambian.
+- [Nota de versión](release-notes/2026-12-17-kaizen-org-v0.5.10.md).
+
 ## v0.5.9 · 2026-12-17 · Texto canónico de las notas de release: cuatro añadidos
 
 - Se añade al texto canónico la regla de citar el nombre que la nota tiene en su etiqueta cuando fue renombrada, y la de citar la versión actual por el commit que la añadió.

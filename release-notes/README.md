@@ -14,7 +14,9 @@ Este directorio conserva las notas de versión orientadas al usuario final (Owne
 
 El texto común de este apartado son **las tres viñetas de nombres** (la codificación y la frontera son de cada repo) → y se cita literal.
 
-**Cuando el canónico cambie, los repos que lo citan deben actualizar su cita en la misma ronda.** Una cita literal de un texto viejo deja de ser literal: el texto común deja de ser común hasta que los repos la actualizan. Por eso el cambio del canónico y la actualización de las citas van juntos, no en momentos distintos.
+El texto común se cita literalmente, salvo dos adaptaciones que cada repo declara: el nombre propio del repo (donde el canónico pone el suyo) y sus ejemplos propios. Esas diferencias se enumeran una a una y nada más se aparta del texto común.
+
+**Cuando el canónico cambie, los repos que lo citan actualizan su cita en la ronda en que se publicó el cambio, y el bloque que se compara es el de la última etiqueta publicada del canónico.** Una cita literal de un texto viejo deja de ser literal: el texto común deja de ser común hasta que los repos la actualizan. Por eso el cambio del canónico y la actualización de las citas van juntos, no en momentos distintos.
 
 ### Nombres propios y cierre de pendientes
 
@@ -37,7 +39,7 @@ Cuando el contenido de una nota se integró en la nota definitiva de su versión
 
 Antes de enlazar, **comprueba que el fichero existe en el destino elegido** (etiqueta o commit): `git cat-file -e <destino>:release-notes/<nombre>.md` no debe dar error.
 
-**Cuando la nota ya cambió de nombre, cita el nombre que tiene en la etiqueta.** El árbol de una etiqueta conserva el nombre que la nota tenía cuando se publicó: si después se renombró (por ejemplo, al pasar a llevar su versión), **el nombre del árbol de esa etiqueta no cambia**. Por eso la cita va al fichero **con el nombre que tiene en esa etiqueta**, y si además se quiere la versión actual, esa se cita **por el commit** que la añadió. Es decir: **una guía no cita un nombre, cita un nombre-con-su-etiqueta**.
+**Cuando la nota ya cambió de nombre, cita el nombre que tiene en su etiqueta.** El árbol de una etiqueta conserva el nombre que la nota tenía cuando se publicó: si después se renombró (por ejemplo, al pasar a llevar su versión), **el nombre del árbol de esa etiqueta no cambia**. Por eso la cita va al fichero **con el nombre que tiene en esa etiqueta**, y si además se quiere la versión actual, esa se cita **por el commit** que la añadió. Es decir: **una guía no cita un nombre, cita un nombre-con-su-etiqueta**.
 
 ### Fecha de una versión
 

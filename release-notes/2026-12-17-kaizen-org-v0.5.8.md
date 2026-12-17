@@ -10,6 +10,9 @@ Si preparas el brief, identifica qué vas a contar antes de fijar el límite. Si
 
 ## Qué NO cambia
 
+El cambio es exclusivamente documental y deja intactos el comportamiento de las comprobaciones, el contenido del texto canónico publicado y las reglas de código.
+Hay una limitación conocida: ninguna comprobación automática verifica que el juez anote la unidad, así que cumplir este paso depende del propio juez.
+
 El límite sigue vigente aunque cambie el formato. Dos entradas en una sola línea siguen excediendo un máximo de una entrada.
 
 ## Verificación y seguimiento

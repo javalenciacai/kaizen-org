@@ -152,3 +152,12 @@ A partir de fricciones repetidas y verificadas en entregas cerradas (Items #11, 
     - *Criterio de verificación (próximas 3 entregas):* cero temporales o clones tras una salida con error, cero worktrees de lectura elegibles retenidos por PRs ajenos y cero PTYs vivos ociosos tras una automatización periódica.
 15. **Patrones de rutas privadas sin huecos.** La frontera pública detecta rutas con `/` y `\`, URIs `file:///`, rutas WSL y variaciones de mayúsculas, sin marcar rutas relativas.
     - *Criterio de verificación (próximas 3 entregas):* `check_kaizen.py --test` pasa con los casos positivos y negativos de rutas y ninguna ruta relativa legítima se marca como violación.
+
+### Ciclo diario Kaizen #5 → v0.5.12
+
+16. **Escaneo determinista de letras no latinas y orden del historial.** `check_kaizen.py` rechaza letras no latinas (por defecto y con `--check-text`) y un `## Sin publicar` ubicado debajo de una versión en `CHANGELOG.md`.
+    - *Criterio de verificación (próximas 3 entregas):* `check_kaizen.py` y `--check-text` sobre el cuerpo del PR pasan con `0` letras no latinas y `CHANGELOG.md` conserva `## Sin publicar` solo arriba de las versiones o ausente.
+17. **Estado vivo paginado y sin ocio.** Los Items con varias páginas de eventos llevan un puntero `--after <id>` al último evento, los identificadores efímeros se revalidan contra la fuente viva y una automatización recurrente verificada no queda en `in-progress`.
+    - *Criterio de verificación (próximas 3 entregas):* ningún diagnóstico basado en la primera página de un Item paginado y ningún Item de automatización verificada ocioso en `in-progress`.
+18. **Retención acotada, chat dedicado y preflight de CI.** Las automatizaciones conservan como máximo la versión vigente y una previa, usan conversación dedicada y no disparan turnos en vacío; antes de fusionar workflows se comprueba que cada `runs-on` exista y que la configuración local de herramientas esté excluida.
+    - *Criterio de verificación (próximas 3 entregas):* ninguna ejecución encolada por una etiqueta de runner inexistente, ningún directorio local de herramientas rastreado y ningún artefacto de reversión por encima de dos versiones.

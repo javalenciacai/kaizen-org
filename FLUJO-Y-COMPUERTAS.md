@@ -159,6 +159,8 @@ orca bot item link <n> dispatch:<id>
 - Toda automatización con TUI o sesión persistente debe terminar el proceso real al salir y comprobar que terminó. Un texto de despedida no acredita el cierre.
 - Una automatización periódica se ejecuta en modo no interactivo o termina explícitamente su propio proceso al concluir. No delega el cierre del PTY a la corrida siguiente.
 - Toda automatización periódica comienza con un precheck barato. Si no hay señal de trabajo, termina sin reintentos en bucle. En toda salida, incluso por error o sin señal, cierra sus sesiones y terminales sin dejar PTYs vivos.
+- **Retención acotada de artefactos de reversión y prechecks accionables:** toda automatización que descarga paquetes o copias de reversión conserva como máximo la versión vigente y una previa inmediata, y purga el resto en la misma corrida. Su precheck comprueba cambio real o candidatos elegibles en lugar de disparar turnos en vacío.
+- **Aislamiento de chat en automatizaciones periódicas:** las automatizaciones periódicas se ejecutan en una conversación nueva o dedicada, para evitar colisiones por respuestas agrupadas que impidan publicar su resultado.
 
 ### Higiene y política de artefactos efímeros (`.atl/`)
 Tras la integración y cierre del Item, la higiene del worktree (`Workspace cleanup`) se ejecuta bajo las 4 salvaguardas estrictas ([ROLES.md](ROLES.md)). Si existen carpetas efímeras no versionadas generadas por herramientas de sesión (`.atl/`), pueden descartarse **únicamente** cuando se verifiquen simultáneamente: rama integrada en base con PR cerrado/mergeado, `0` cambios locales fuera de `.atl/`, `0` commits pendientes de push, `0` agentes abiertos o `idle`, `0` Items activos y confirmación de que el worktree no corresponde a un checkout canónico de lectura de una automatización vigente.
@@ -188,6 +190,10 @@ Un handoff que nadie recoge es un fallo de proceso, no una espera legítima. Evi
 
 ### Comandos compatibles con sandbox y auto-approve por prefijo
 Ejecuta siempre primero en sandbox. Invoca directamente el binario con valores literales y evita sustituciones `$()`, backticks, `eval`, wrappers innecesarios y cadenas largas que impidan reconocer el prefijo aprobado. Si es indispensable y está autorizado salir del sandbox, aísla únicamente el comando mínimo. Nunca eleves un bloque encadenado con `&&` o `;` ni relajes controles de seguridad.
+
+### Preflight de CI y exclusión de configuración local de herramientas
+- Antes de fusionar cambios en workflows, comprobar que toda etiqueta de runner (`runs-on`) exista en la flota, para evitar ejecuciones encoladas indefinidamente.
+- Excluir en `.gitignore` los directorios locales de configuración de herramientas o agentes, y rotar de inmediato cualquier credencial que toque un repositorio.
 
 ### Política de harness
 - **Diversidad por carga.** Evitar que Dirección y todas las Subdirecciones dependan de una sola cuota. Asignar la coordinación de iniciativas largas o de varias rondas a harnesses con cuotas independientes y reservar el compartido para frentes ligeros o de ciclo.

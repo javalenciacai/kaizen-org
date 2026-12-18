@@ -28,6 +28,8 @@ Capa 4 · Memoria Destilada        (MEMORY.md + memory/<tema>.md)         → Qu
   - Estado fiel a la realidad: `in-progress`, `waiting` (declarando el evento despertador), `needs-you` o `done`.
   - Referencias trazables: enlace al despacho activo, repositorio, rama, `head` (`sha40`), PR y estado de CI/validación.
   - `done-means` explícito y verificable.
+- **Puntero de estado en Items paginados:** cuando un Item supera una página de eventos, su descripción mantiene un puntero breve al último evento con el comando de paginación (`--after <id>`). Nunca se toma la primera página como estado vigente sin paginar hasta el final.
+- **Identificadores efímeros como foto con marca de tiempo:** los nombres autogenerados de runners, contenedores o sesiones son instantáneas con fecha, nunca una referencia permanente. Antes de diagnosticar o actuar, se revalidan contra la fuente viva.
 - **Regla de oro:** si un dato de avance solo existe en una conversación y no en el Item o en Git, operativamente no existe.
 
 ## Capa 3 · Contratos de Traspaso (Cero arrastre de chats ruidosos)

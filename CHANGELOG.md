@@ -2,6 +2,12 @@
 
 Registro de versiones del Manual Corporativo de `kaizen-org`. El detalle de cada decisión vive en [decisiones/INDICE.md](decisiones/INDICE.md).
 
+## v0.5.12 · 2026-12-17 · Escaneo no latino, estado paginado e higiene de automatizaciones y CI
+
+- `scripts/check_kaizen.py` detecta letras no latinas en los archivos rastreados y en los textos externos (`--check-text`), y comprueba que `## Sin publicar` no quede debajo de una versión en este historial.
+- El estado vivo de un Item con varias páginas de eventos lleva un puntero al último evento, y los identificadores autogenerados se tratan como fotos con fecha. Una automatización recurrente ya verificada no se queda ociosa en `in-progress`.
+- Las automatizaciones que descargan paquetes o copias de reversión conservan solo la versión vigente y la previa, se ejecutan en conversación dedicada, y antes de fusionar cambios en workflows se comprueba que cada etiqueta de runner exista y que la configuración local de herramientas esté excluida. [Nota de versión](release-notes/2026-12-17-kaizen-org-v0.5.12.md).
+
 ## v0.5.11 · 2026-12-17 · Comprobaciones del brief y del veredicto
 
 - El brief especifica cómo comprobar el texto, las afirmaciones y el alcance, y exige que el mensaje del commit describa la entrega final. El juez registra la unidad, el texto literal y el hash de cada criterio. [Nota de versión](release-notes/2026-12-17-kaizen-org-v0.5.11.md).
@@ -22,7 +28,7 @@ Registro de versiones del Manual Corporativo de `kaizen-org`. El detalle de cada
 - Se delimita qué viñetas de «Convención de nombres» son texto común y cuáles describen la higiene y la frontera de cada repo, y se exige que los repos actualicen su cita en la misma ronda en que cambie el canónico.
 - Solo se añaden textos: ninguna palabra del texto canónico ya publicado cambia. [Nota de versión](release-notes/2026-12-17-kaizen-org-v0.5.9.md).
 
-## Sin publicar
+## v0.5.8 · 2026-12-17 · Expresar los límites en la unidad natural del cambio
 
 - El brief expresa cada límite en la unidad natural del cambio y el juez anota esa unidad para comparar rondas. [Nota de versión](release-notes/2026-12-17-kaizen-org-v0.5.8.md).
 

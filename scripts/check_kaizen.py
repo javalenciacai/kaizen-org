@@ -6,15 +6,17 @@ and never walk `.git` or rely on OS-specific kernel filesystems or Unix-only std
 
 Checks: UTF-8 validity, zero CR bytes, zero UTF-8 BOM, CONSTITUCION.md
 length, canonical verdict line, public repository boundary (files + full git
-log patches + annotated tagger emails) and relative Markdown links.
+log patches + annotated tagger emails), relative Markdown links, letras no
+latinas (cualquier letra Unicode que no sea latina) y posicion del encabezado
+`## Sin publicar` en CHANGELOG.md.
 Optional flags keep default semantics unchanged when omitted:
   - `--evidencia <ruta>`: validates a delivery evidence file via `check_evidencia.py`.
   - `--check-ff <base> <head>`: verifies strict fast-forward (`merge-base --is-ancestor`),
     linear history (no merge commits) and public boundary across `<base>..<head>`.
   - `--repo <ruta>`: with `--check-refs` or `--check-ff`, checks the repository at <ruta>
     instead of the one that contains this script.
-  - `--check-text <ruta>`: checks UTF-8/LF/no-BOM and public boundary on an external
-    text file (e.g. a PR description before publishing).
+  - `--check-text <ruta>`: checks UTF-8/LF/no-BOM, public boundary and non-Latin
+    letters on an external text file (e.g. a PR description before publishing).
 """
 
 from __future__ import annotations
@@ -23,6 +25,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import unicodedata
 from pathlib import Path
 from typing import Dict, List, Optional, Pattern, Tuple
 from urllib.parse import unquote
@@ -129,6 +132,9 @@ BOUNDARY_RULES: List[Tuple[str, Pattern[str]]] = [
     ),
 ]
 
+CHANGELOG_VERSION_HEADING_RE = re.compile(r"^## v\d+\.\d+\.\d+(?:\s|$)")
+CHANGELOG_UNRELEASED_HEADING_RE = re.compile(r"^## Sin publicar\s*$")
+
 EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\x2e[A-Za-z]{2,}\b")
 LINK_RE = re.compile(r"!?\[[^\]]*\]\(([^)]+)\)")
 INLINE_CODE_RE = re.compile(r"`[^`]*`")
@@ -206,6 +212,38 @@ def scan_boundary_text(source_label: str, text: str) -> List[str]:
                 violations.append(
                     f"[boundary:personal_email] {source_label}:{line_no} matched {email!r}"
                 )
+    return violations
+
+
+def scan_non_latin_letters(source_label: str, text: str) -> List[str]:
+    """Reporta letras Unicode no latinas (p. ej. Hangul, CJK, Cirilico) linea a linea.
+
+    Puntuacion, espacios, numeros, simbolos, emojis y letras latinas acentuadas pasan.
+    """
+    violations: List[str] = []
+    for line_no, line in enumerate(text.splitlines(), start=1):
+        for column, ch in enumerate(line, start=1):
+            if unicodedata.category(ch).startswith("L") and "LATIN" not in unicodedata.name(ch, ""):
+                violations.append(
+                    f"[hygiene:non_latin] {source_label}:{line_no}:{column} "
+                    f"non-Latin letter U+{ord(ch):04X}"
+                )
+                break
+    return violations
+
+
+def check_changelog_order(text: str) -> List[str]:
+    """Verifica que `## Sin publicar` no aparezca despues de un encabezado versionado."""
+    violations: List[str] = []
+    seen_version = False
+    for line_no, line in enumerate(text.splitlines(), start=1):
+        if CHANGELOG_VERSION_HEADING_RE.match(line):
+            seen_version = True
+        elif CHANGELOG_UNRELEASED_HEADING_RE.match(line) and seen_version:
+            violations.append(
+                f"[changelog:misplaced_unreleased] CHANGELOG.md:{line_no} "
+                "'## Sin publicar' appears below a versioned heading"
+            )
     return violations
 
 
@@ -339,6 +377,7 @@ def scan_text_bytes(source_label: str, raw_bytes: bytes) -> List[str]:
         violations.append(f"[hygiene:utf8] {source_label} is not valid UTF-8: {exc}")
         return violations
     violations.extend(scan_boundary_text(source_label, text))
+    violations.extend(scan_non_latin_letters(source_label, text))
     return violations
 
 
@@ -530,6 +569,52 @@ def run_in_memory_tests() -> int:
             f"In-memory test failed: {expected} not detected in synthetic PR body",
         )
 
+    # Letras no latinas: muestras sinteticas con escapes para que este archivo pase su propio escaneo.
+    non_latin_samples = [
+        "\ud55c\uad6d\uc5b4",  # Hangul
+        "\u4e2d\u6587",  # CJK
+        "\u041f\u0440\u0438\u0432\u0435\u0442",  # Cirilico
+    ]
+    for sample in non_latin_samples:
+        found = scan_non_latin_letters("synthetic", f"texto {sample} fin\n")
+        check(
+            len(found) == 1 and "[hygiene:non_latin] synthetic:1:" in found[0],
+            f"In-memory test failed: non-Latin letters not detected for U+{ord(sample[0]):04X}",
+        )
+        check(
+            any("[hygiene:non_latin]" in v for v in scan_text_bytes("synthetic", sample.encode("utf-8"))),
+            "In-memory test failed: non-Latin letters not detected via scan_text_bytes",
+        )
+    legit_text = (
+        "Espa\u00f1ol acentuado: \u00e1\u00e9\u00ed\u00f3\u00fa\u00fc\u00f1 \u00c1\u00c9\u00cd\u00d3\u00da\u00dc\u00d1.\n"
+        "\u00abcomillas\u00bb \u00b7 \u2192 \u2194 \u2264 \u2265 \u2260 \U0001f680 123 `c\u00f3digo`\n"
+    )
+    check(
+        not scan_non_latin_letters("synthetic", legit_text),
+        "In-memory test failed: non-Latin scan flagged legitimate Spanish text or symbols",
+    )
+    check(
+        not scan_text_bytes("synthetic", legit_text.encode("utf-8")),
+        "In-memory test failed: scan_text_bytes flagged legitimate Spanish text or symbols",
+    )
+
+    # Orden de CHANGELOG.md: `## Sin publicar` solo puede ir arriba de las versiones o faltar.
+    check(
+        not check_changelog_order("# Cambios\n\n## v0.5.1 \u00b7 2026-01-01 \u00b7 A\n\n- x\n"),
+        "In-memory test failed: changelog without Sin publicar rejected",
+    )
+    check(
+        not check_changelog_order("# Cambios\n\n## Sin publicar\n\n- x\n\n## v0.5.1 \u00b7 2026-01-01 \u00b7 A\n"),
+        "In-memory test failed: changelog with Sin publicar on top rejected",
+    )
+    misplaced = check_changelog_order(
+        "# Cambios\n\n## v0.5.1 \u00b7 2026-01-01 \u00b7 A\n\n## Sin publicar\n\n- x\n"
+    )
+    check(
+        len(misplaced) == 1 and "[changelog:misplaced_unreleased] CHANGELOG.md:5" in misplaced[0],
+        "In-memory test failed: misplaced Sin publicar not detected",
+    )
+
     # Historia lineal fast-forward: detecta commits con >1 padre y acepta commits lineales.
     linear_parents = (
         "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n"
@@ -670,7 +755,7 @@ def main() -> int:
         if "--test" in sys.argv:
             print(
                 f"PASS: in-memory unit tests verified {checks}/{checks} checks "
-                "(boundary, taggers, refs, hygiene, text, fast-forward)."
+                "(boundary, taggers, refs, hygiene, non-Latin letters, changelog order, text, fast-forward)."
             )
             return 0
         if ruta_texto is not None:
@@ -680,7 +765,7 @@ def main() -> int:
                 for item in text_violations:
                     print(f"  - {item}")
                 return 1
-            print(f"PASS: check_kaizen --check-text verified {ruta_texto} (UTF-8/LF/no BOM, 0 boundary violations).")
+            print(f"PASS: check_kaizen --check-text verified {ruta_texto} (UTF-8/LF/no BOM, 0 boundary violations, 0 non-Latin letters).")
             return 0
         repo_root = get_repo_root(repo_arg)
         if "--check-refs" in sys.argv:
@@ -756,6 +841,10 @@ def main() -> int:
     # (d) Public repository boundary on tracked files, history with patches and annotated tags.
     for rel_path, text in decoded_files.items():
         violations.extend(scan_boundary_text(rel_path, text))
+        violations.extend(scan_non_latin_letters(rel_path, text))
+
+    if "CHANGELOG.md" in decoded_files:
+        violations.extend(check_changelog_order(decoded_files["CHANGELOG.md"]))
 
     git_log_raw = run_git(repo_root, ["log", "--format=%H%n%an <%ae>%n%cn <%ce>%n%B"])
     try:
@@ -825,6 +914,7 @@ def main() -> int:
         f"CONSTITUCION.md ({const_lines}/{MAX_CONSTITUTION_LINES} lines), "
         f"{verdict_path} (canonical line 1 + blank line 2), "
         f"public boundary (files + git log + taggers: 0 violations), "
+        f"0 non-Latin letters, CHANGELOG.md order, "
         f"and {total_links} relative Markdown links across {md_files} .md files."
         + (" Evidencia de entrega verificada." if evidencia_validada else "")
     )

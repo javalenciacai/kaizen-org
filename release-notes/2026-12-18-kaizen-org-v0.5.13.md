@@ -18,4 +18,4 @@ La Constitución, la Matriz de Autonomía, la convención de las notas de versi�
 
 ## Verificación y seguimiento
 
-`python3 scripts/check_kaizen.py --test` pasa con 85 de 85 comprobaciones, que incluyen casos positivos y negativos de `--check-workflow`. En las próximas 3 entregas, revisa que ningún precheck devuelva códigos distintos de `0` y `1`, que ningún workflow sin disparador o sin job válido se fusione y que cada `Needs you` y cada `waiting` por dependencia cumplan las reglas nuevas.
+`python3 scripts/check_kaizen.py --test` pasa con 106 de 106 comprobaciones, que incluyen casos positivos y negativos de `--check-workflow`. En las próximas 3 entregas, revisa que ningún precheck devuelva códigos distintos de `0` y `1`, que ningún workflow sin disparador o sin job válido se fusione y que cada `Needs you` y cada `waiting` por dependencia cumplan las reglas nuevas.

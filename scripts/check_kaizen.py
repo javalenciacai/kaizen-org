@@ -409,8 +409,39 @@ _WORKFLOW_KEY_RE = re.compile(r"""^(\s*)("[^"]+"|'[^']+'|[^\s:#][^:#]*?)\s*:\s*(
 
 
 def _workflow_value(raw_value: str) -> str:
-    """Devuelve el valor de una clave YAML sin comentario final."""
-    return raw_value.split(" #", 1)[0].strip()
+    """Devuelve el valor de una clave YAML sin comentario en linea (`#` fuera de comillas)."""
+    quote = ""
+    for index, char in enumerate(raw_value):
+        if quote:
+            if char == quote:
+                quote = ""
+        elif char in ("'", '"'):
+            quote = char
+        elif char == "#" and (index == 0 or raw_value[index - 1].isspace()):
+            return raw_value[:index].strip()
+    return raw_value.strip()
+
+
+def _workflow_scalar_is_empty(value: str) -> bool:
+    """True si el valor esta vacio, es comilla vacia, nulo o una secuencia flow sin elementos."""
+    if value in ("", '""', "''", "null", "Null", "NULL", "~"):
+        return True
+    if value.startswith("[") and value.endswith("]"):
+        return all(_workflow_scalar_is_empty(item.strip()) for item in value[1:-1].split(","))
+    return False
+
+
+def _workflow_block_list_has_item(job_lines: List[Tuple[int, str]], key_indent: int) -> bool:
+    """True si las lineas dadas forman una lista en bloque con al menos un `- <valor>` no vacio."""
+    for _, line in job_lines:
+        indent = len(line) - len(line.lstrip())
+        stripped = line.lstrip()
+        is_item = stripped == "-" or stripped.startswith("- ")
+        if indent < key_indent or (indent == key_indent and not is_item):
+            return False
+        if is_item and not _workflow_scalar_is_empty(_workflow_value(stripped[1:])):
+            return True
+    return False
 
 
 def check_workflow_text(label: str, text: str) -> List[str]:
@@ -462,16 +493,11 @@ def check_workflow_text(label: str, text: str) -> List[str]:
             if indent != child_indent or not match or line.lstrip().startswith("-"):
                 continue
             key, value = match.group(2), _workflow_value(match.group(3))
-            if key == "uses" and value:
+            if key in ("uses", "runs-on") and not _workflow_scalar_is_empty(value):
                 valid = True
-            elif key == "runs-on":
-                if value:
+            elif key == "runs-on" and value == "":
+                if _workflow_block_list_has_item(job_lines[position + 1:], child_indent):
                     valid = True
-                else:
-                    for _, following in job_lines[position + 1:]:
-                        if len(following) - len(following.lstrip()) > child_indent:
-                            valid = True
-                        break
         if not valid:
             violations.append(f"[workflow:job_without_runner] {label}:{number} job `{name}` sin `runs-on:` ni `uses:`")
     return violations
@@ -798,6 +824,42 @@ def run_in_memory_tests() -> int:
             any(etiqueta in item for item in resultado),
             f"In-memory test failed: invalid workflow not detected ({nombre})",
         )
+    # Regresion: valores vacios o solo comentario, y listas en bloque con sangria igual.
+    wf_prefix = "on: push\njobs:\n  test:\n    "
+    for nombre, cuerpo in (
+        ("uses solo comentario", "uses: # pendiente\n"),
+        ("uses comillas dobles vacias", 'uses: ""\n'),
+        ("uses comillas simples vacias", "uses: ''\n"),
+        ("uses null", "uses: null\n"),
+        ("uses tilde", "uses: ~\n"),
+        ("runs-on lista flow vacia", "runs-on: []\n"),
+        ("runs-on lista flow con espacio", "runs-on: [ ]\n"),
+        ("runs-on lista flow con cadena vacia", 'runs-on: [""]\n'),
+        ("runs-on solo comentario", "runs-on: # pendiente\nsteps:\n  - run: x\n"),
+        ("runs-on comillas vacias", 'runs-on: ""\n'),
+        ("runs-on comillas simples vacias", "runs-on: ''\n"),
+        ("runs-on lista con elemento vacio", "runs-on:\n    -\n    steps:\n      - run: x\n"),
+        ("runs-on lista con cadena vacia", 'runs-on:\n    - ""\n'),
+        ("runs-on lista con comentario", "runs-on:\n    - # comentario\n"),
+        ("runs-on seguido de steps sin elementos", "runs-on:\n    steps:\n      - run: x\n"),
+    ):
+        check(
+            any("[workflow:job_without_runner]" in item for item in check_workflow_text("wf.yml", wf_prefix + cuerpo)),
+            f"In-memory test failed: empty workflow value accepted ({nombre})",
+        )
+    for nombre, cuerpo in (
+        ("lista en bloque con sangria igual", "runs-on:\n    - self-hosted\n    - linux\n    steps:\n      - run: echo ok\n"),
+        ("lista en bloque con sangria mayor", "runs-on:\n      - self-hosted\n    steps:\n      - run: echo ok\n"),
+        ("runs-on con comentario en linea", "runs-on: ubuntu-latest # runner\n"),
+        ("runs-on con almohadilla entrecomillada", "runs-on: 'x#y'\n"),
+        ("lista flow con elemento", "runs-on: [self-hosted, linux]\n"),
+        ("uses con comentario en linea", "uses: ./.github/workflows/base.yml # base\n"),
+    ):
+        check(
+            not check_workflow_text("wf.yml", wf_prefix + cuerpo),
+            f"In-memory test failed: valid workflow value rejected ({nombre})",
+        )
+
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
         good = base / "good.yml"

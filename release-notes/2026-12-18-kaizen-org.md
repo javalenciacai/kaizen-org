@@ -19,7 +19,7 @@ La tabla de formas vetadas, los motivos que recibe el agente y los dos comandos 
 
 - **El veto es parcial.** Funciona por la vía de Orca: lo que se envía a un terminal (`terminal.send`) se rechaza con `denied_by_plugin` y su motivo. En una prueba real **no frenó** a un Claude Code lanzado como worker estructurado: el hook `agent.tool.before` no se disparó en esa sesión y la causa no está determinada. Quien necesite ese freno no debe apoyarse en el plugin para ese caso.
 - **La importación del bot Kaizen en un segundo Orca no se ha verificado.** Los comandos de la guía se comprobaron contra la ayuda de la CLI, no con una importación completa, y el panel tampoco se ha seguido de principio a fin en otro Orca.
-- **El panel no se ha probado todavía en un Orca real**: se comprobó con el kit de pruebas de Orca y con capturas.
+- **El panel se cargó en un Orca real solo para una captura**, sin pulsar el botón ni tocar automatizaciones: dibujó el estado del ciclo y el estado sin vetos. El botón y el registro de vetos con tráfico real no se han probado ahí, solo con el kit de pruebas de Orca.
 
 ## Verificación y seguimiento
 

@@ -168,7 +168,7 @@ La lista del método **siempre manda y no se puede quitar**: las líneas del aju
 Las pruebas del repositorio ejecutan los hooks con el kit de pruebas de Orca (`orca/testing`): comprueban la decisión, el texto del motivo que se entrega y su longitud, pero **no** un Orca ni un agente reales. Quedan sin verificar, en este orden:
 
 1. **El veto con un Claude Code vivo:** que el rechazo llega al agente y que este continúa por la vía alternativa en lugar de quedarse esperando. La vía `terminal.send` funciona en Orca (`denied_by_plugin`, con el motivo); la vía `agent.tool.before` **no frenó** a un Claude Code lanzado como worker estructurado en una prueba real: el hook no se disparó en esa sesión y la causa no está determinada. De momento solo se comprueba que el motivo que Orca le pasaría es una instrucción válida (y menor de 500 caracteres).
-2. **Los comandos de paleta** sí se probaron en un Orca real de Windows (los dos). **El panel lateral** se probó con el host simulado y con `orca plugin shot`, no en un Orca real.
+2. **Los comandos de paleta** sí se probaron en un Orca real de Windows (los dos). **El panel lateral** se probó con el host simulado y se cargó una vez en un Orca real solo para una captura (`orca plugin shot`), sin usar el botón: el botón y el registro de vetos con tráfico real no se han probado ahí.
 3. **La importación completa en un segundo Orca:** los comandos de `LEEME.md` se comprobaron contra `--help`, sin ejecutar una importación; la guía del panel no se ha seguido de principio a fin en otro Orca.
 
 ### Qué garantizan las pruebas, y hasta dónde

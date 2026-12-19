@@ -4,6 +4,15 @@ import { comandosDeHerramienta, evaluar, extrasDelAjuste } from './guard'
 
 const PROYECTO_POR_DEFECTO = 'kaizen-org'
 
+const SIN_CICLO =
+  'No hay ciclo Kaizen activado en este Orca. Para activarlo usa el comando "Kaizen: activar el ciclo semanal" de la paleta.'
+
+// El ciclo se reconoce por su nombre, el mismo criterio con el que lo busca "activar": el que importa
+// el bot tambien lo lleva y no es obra del plugin. Nunca por posicion en la lista.
+function esDelCiclo(a: { name: string }): boolean {
+  return a.name === CICLO_NOMBRE
+}
+
 function fecha(ms: number | null): string {
   if (ms === null) return 'nunca'
   return new Date(ms).toLocaleString('es-CO', { timeZone: CICLO_ZONA, hour12: false }) + ` (${CICLO_ZONA})`
@@ -54,7 +63,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const avisoLista = truncated
       ? ' Aviso: la lista de automatizaciones viene truncada; puede haber copias que no se ven.'
       : ''
-    const iguales = automations.filter((a) => a.name === CICLO_NOMBRE)
+    const iguales = automations.filter(esDelCiclo)
     if (iguales.some((a) => a.enabled)) {
       return aviso(`El ciclo ya existe y esta activo; no se crea un duplicado.${avisoLista}`)
     }
@@ -84,7 +93,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const { projects } = await orca.host.call('project.list', {})
     const proyecto = projects.find((p) => p.name === nombreProyecto && !p.hidden)
     if (!proyecto) {
-      return aviso(`No hay un proyecto de Orca llamado "${nombreProyecto}"; ajusta "Proyecto del repo" en los ajustes del plugin.`)
+      return aviso(`No hay un proyecto de Orca llamado "${nombreProyecto}"; ajusta "Proyecto del repo" (clave \`proyecto\`) en los ajustes del plugin Kaizen Method y repite el comando.`)
     }
     // Sin workspaceId la automatizacion crea un workspace nuevo en cada corrida.
     await orca.host.call('automation.create', {
@@ -103,13 +112,15 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   orca.commands.register('kaizen.estadoCiclo', async () => {
     const { automations, truncated } = await orca.host.call('automation.list', {})
+    // Solo el ciclo del plugin: las demas automatizaciones del Orca no son asunto del metodo.
+    const ciclos = automations.filter(esDelCiclo)
     const lineas =
-      automations.length === 0
-        ? ['No hay automatizaciones.']
-        : automations.map(
+      ciclos.length === 0
+        ? [SIN_CICLO]
+        : ciclos.map(
             (a) => `${a.name} (${a.enabled ? 'activa' : 'desactivada'}): proxima ${fecha(a.nextRunAt)}; ultima ${fecha(a.lastRunAt)}`
           )
-    if (truncated) lineas.push('Aviso: la lista viene truncada; hay mas automatizaciones de las que se muestran.')
+    if (truncated) lineas.push('Aviso: la lista viene truncada; puede haber copias del ciclo que no se ven.')
     const cuerpo = lineas.join('\n')
     await orca.host.call('notifications.show', { title: 'Kaizen: estado del ciclo', body: cuerpo })
     return cuerpo

@@ -1,4 +1,4 @@
-# Plugin de Orca · `kaizen-method` v0.2.4
+# Plugin de Orca · `kaizen-method` v0.2.5
 
 Convierte en máquina una parte de las reglas del método que hoy son prosa. [`plantillas/brief.md`](../../plantillas/brief.md) prohíbe `rm -rf`, `git reset --hard`, `git checkout --`, `Remove-Item -Recurse` y `push --force`, y la sección 4 de [`FLUJO-Y-COMPUERTAS.md`](../../FLUJO-Y-COMPUERTAS.md) prohíbe forzar el push sobre la rama base. Un documento no impide nada; un hook sí.
 
@@ -142,7 +142,8 @@ Los dos comandos no llevan `action`, así que el worker se arranca al usarlos.
   - **Existe desactivado** (por ejemplo, el importado en pausa): lo **activa** con `automation.update`, tras una notificación que lo anuncia, y informa del resultado. Si Orca no deja activarlo (`updated: false`), lo dice y no finge éxito.
   - **Existe y está activo:** informa y no toca nada.
   - Si `automation.list` viene **truncado**, avisa en la notificación; con la lista completa no avisa. Truncada y sin ciclo visible, no crea nada.
-- **Kaizen: estado del ciclo** lista las automatizaciones y muestra en una notificación el nombre, si está activa o desactivada, la próxima corrida y la última (y avisa si la lista viene truncada).
+- **Kaizen: estado del ciclo** informa **solo del Ciclo de Gobierno semanal** (lo reconoce por su nombre, el mismo criterio con el que lo busca «activar», nunca por su posición en la lista): muestra en una notificación si está activo o desactivado, la próxima corrida y la última. Las demás automatizaciones del Orca no se muestran. Si no hay ciclo, lo dice y remite al comando «Kaizen: activar el ciclo semanal». Avisa si la lista viene truncada.
+- Si el proyecto del ajuste `proyecto` no existe, «activar» lo dice y señala el ajuste «Proyecto del repo» de los ajustes del plugin Kaizen Method.
 
 ### Ajustes
 

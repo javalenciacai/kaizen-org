@@ -2,6 +2,10 @@
 
 Registro de versiones del Manual Corporativo de `kaizen-org`. El detalle de cada decisión vive en [decisiones/INDICE.md](decisiones/INDICE.md).
 
+## Sin publicar
+
+- Plugin `kaizen-method` v0.2.5: el comando «Kaizen: estado del ciclo» informaba de todas las automatizaciones del Orca, también de las ajenas al método; ahora informa solo del Ciclo de Gobierno semanal y, si no existe, dice que no hay ciclo activado y cómo activarlo. El aviso de «activar» sobre un proyecto inexistente señala dónde están los ajustes del plugin.
+
 ## v0.5.13 · 2026-12-18 · Contrato de prechecks, preflight de workflows/identidad y Needs you/waiting autosuficientes
 
 - Los prechecks de automatizaciones siguen un contrato binario (`exit 0` con trabajo o fallo indeterminado, `exit 1` sin trabajo confirmado) y, fuera de sesión de bot, consultan cada bot de forma explícita y se prueban en entorno limpio.

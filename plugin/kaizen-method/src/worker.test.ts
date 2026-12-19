@@ -207,6 +207,55 @@ test('el estado del ciclo muestra nombre, proxima y ultima corrida', async () =>
   await worker.deactivate()
 })
 
+const AJENA = {
+  ...AUTO,
+  id: 'x1',
+  name: 'Orca auto-update windows-local (cada 2 dias)',
+  schedule: '0 0 */2 * *',
+  createdByThisPlugin: false
+}
+
+test('el estado ignora las automatizaciones ajenas y dice que no hay ciclo', async () => {
+  const host = mockHost({
+    capabilities: CAPS,
+    results: { 'automation.list': { automations: [AJENA], truncated: false } }
+  })
+  const worker = await mountWorker(main, { host, commands: COMANDOS })
+  const salida = String(await worker.command('kaizen.estadoCiclo'))
+  assert.ok(!salida.includes('auto-update'), salida)
+  assert.match(salida, /No hay ciclo Kaizen activado/)
+  assert.match(salida, /Kaizen: activar el ciclo semanal/)
+  await worker.deactivate()
+})
+
+test('el estado muestra solo el ciclo aunque haya automatizaciones ajenas delante', async () => {
+  const host = mockHost({
+    capabilities: CAPS,
+    results: { 'automation.list': { automations: [AJENA, { ...AUTO, enabled: false }], truncated: false } }
+  })
+  const worker = await mountWorker(main, { host, commands: COMANDOS })
+  const salida = String(await worker.command('kaizen.estadoCiclo'))
+  assert.ok(!salida.includes('auto-update'), salida)
+  assert.match(salida, /Kaizen · Ciclo de Gobierno semanal \(desactivada\)/)
+  assert.equal(salida.split('\n').length, 1)
+  await worker.deactivate()
+})
+
+test('activar sin el proyecto indica donde estan los ajustes del plugin', async () => {
+  const host = mockHost({
+    capabilities: CAPS,
+    results: {
+      'automation.list': { automations: [AJENA], truncated: false },
+      'project.list': { projects: [], truncated: false }
+    }
+  })
+  const worker = await mountWorker(main, { host, commands: COMANDOS })
+  const salida = String(await worker.command('kaizen.activarCiclo'))
+  assert.equal(host.callsOf('automation.create').length, 0)
+  assert.match(salida, /No hay un proyecto de Orca llamado "kaizen-org".*ajustes del plugin Kaizen Method/)
+  await worker.deactivate()
+})
+
 test('el rechazo de un push forzado explica la regla de la rama base y ofrece alternativa', async () => {
   const worker = await mountWorker(main, { hooks: HOOKS })
   const r = await worker.hooks.fire('terminal.send', send('git push --force-with-lease origin main'))

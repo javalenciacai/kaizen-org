@@ -87,9 +87,14 @@ export default function Panel() {
       <Card title="Ciclo de Gobierno semanal">
         <Stack gap="md">
           {datos === null ? read(cargando) ? <Spinner label="Leyendo el estado" /> : null : <Ciclo datos={datos} />}
-          <Button icon="play" disabled={read(activando) || datos === null} onPress={() => void activar()}>
-            Activar ciclo semanal
-          </Button>
+          <Row gap="sm">
+            <Button icon="play" disabled={read(activando) || datos === null} onPress={() => void activar()}>
+              Activar ciclo semanal
+            </Button>
+            <Button icon="refresh" variant="outline" tooltip="Vuelve a leer el estado del ciclo" onPress={() => void refrescar()}>
+              Actualizar
+            </Button>
+          </Row>
           {read(mensaje) !== null ? <Callout tone="accent">{read(mensaje)}</Callout> : null}
         </Stack>
       </Card>

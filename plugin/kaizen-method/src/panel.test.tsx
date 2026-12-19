@@ -66,3 +66,15 @@ test('si el worker falla, el panel lo muestra y no finge estado', async () => {
   panel = await mount(panelModule, { host })
   assert.match(texto(panel), /No se pudo leer el estado/)
 })
+
+test('el boton Actualizar vuelve a leer el ciclo cuando cambia fuera del panel', async () => {
+  let ciclos: unknown[] = []
+  const host = mockHost({ requests: { 'kaizen.estado': () => ({ ciclos, truncated: false, vetos: [] }) } as never })
+  panel = await mount(panelModule, { host })
+  assert.match(texto(panel), /No hay ciclo Kaizen activado/)
+  ciclos = [{ ...CICLO, enabled: false }]
+  await panel.press({ text: 'Actualizar' })
+  const t = texto(panel)
+  assert.match(t, /desactivado/)
+  assert.ok(!/No hay ciclo Kaizen activado/.test(t))
+})

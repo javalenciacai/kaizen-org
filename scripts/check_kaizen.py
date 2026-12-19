@@ -929,7 +929,11 @@ def run_in_memory_tests() -> int:
     )
 
     man = '{"id": "kaizen-method", "version": "0.3.0"}'
-    cat = lambda vs: json.dumps({"plugins": [{"id": "javalenciacai.kaizen-method", "releases": [{"version": v} for v in vs]}]})
+
+    def cat(vs: List[str]) -> str:
+        releases = [{"version": v} for v in vs]
+        return json.dumps({"plugins": [{"id": "javalenciacai.kaizen-method", "releases": releases}]})
+
     check(check_plugin_catalog(man, cat(["0.3.0", "0.2.5"])) == [], "In-memory test failed: valid catalog rejected")
     check(any("[catalog:release]" in v for v in check_plugin_catalog(man, cat(["0.2.5"]))), "In-memory test failed: missing release not detected")
     check(any("[catalog:order]" in v for v in check_plugin_catalog(man, cat(["0.2.5", "0.3.0"]))), "In-memory test failed: wrong order not detected")

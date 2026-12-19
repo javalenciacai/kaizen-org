@@ -17,6 +17,9 @@ Optional flags keep default semantics unchanged when omitted:
     instead of the one that contains this script.
   - `--check-text <ruta>`: checks UTF-8/LF/no-BOM, public boundary and non-Latin
     letters on an external text file (e.g. a PR description before publishing).
+  - `--check-workflow <ruta>`: preflight of a CI workflow file (UTF-8/LF/no BOM, root
+    trigger `on:`, root `jobs:` with at least one job and `runs-on:` or `uses:` in each job)
+    to catch silent truncations that leave a repository without a CI gate.
 """
 
 from __future__ import annotations
@@ -400,6 +403,102 @@ def check_text_file(text_path: Path) -> List[str]:
     return scan_text_bytes(str(text_path), text_path.read_bytes())
 
 
+_WORKFLOW_ON_RE = re.compile(r"""^(?:on|"on"|'on')\s*:""")
+_WORKFLOW_JOBS_RE = re.compile(r"^jobs\s*:\s*(?:#.*)?$")
+_WORKFLOW_KEY_RE = re.compile(r"""^(\s*)("[^"]+"|'[^']+'|[^\s:#][^:#]*?)\s*:\s*(.*)$""")
+
+
+def _workflow_value(raw_value: str) -> str:
+    """Devuelve el valor de una clave YAML sin comentario final."""
+    return raw_value.split(" #", 1)[0].strip()
+
+
+def check_workflow_text(label: str, text: str) -> List[str]:
+    """Valida la estructura minima de un workflow: disparador, jobs y runner por job."""
+    lines = text.split("\n")
+    content = [
+        (number, line)
+        for number, line in enumerate(lines, start=1)
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+    violations: List[str] = []
+    if not any(_WORKFLOW_ON_RE.match(line) for _, line in content):
+        violations.append(f"[workflow:missing_on] {label}: falta el disparador raiz `on:` en la columna 0")
+    jobs_index = next((i for i, (_, line) in enumerate(content) if _WORKFLOW_JOBS_RE.match(line)), None)
+    if jobs_index is None:
+        violations.append(
+            f"[workflow:missing_jobs] {label}: falta la clave raiz `jobs:` en la columna 0 (workflow truncado)"
+        )
+        return violations
+    body: List[Tuple[int, str]] = []
+    for number, line in content[jobs_index + 1:]:
+        if not line[0].isspace():
+            break
+        body.append((number, line))
+    if not body:
+        violations.append(f"[workflow:empty_jobs] {label}: `jobs:` no define ningun job")
+        return violations
+    job_indent = len(body[0][1]) - len(body[0][1].lstrip())
+    jobs: List[Tuple[int, str, List[Tuple[int, str]]]] = []
+    for number, line in body:
+        indent = len(line) - len(line.lstrip())
+        match = _WORKFLOW_KEY_RE.match(line)
+        if indent == job_indent and match and not line.lstrip().startswith("-"):
+            jobs.append((number, match.group(2).strip("\"'"), []))
+        elif jobs:
+            jobs[-1][2].append((number, line))
+    if not jobs:
+        violations.append(f"[workflow:empty_jobs] {label}: `jobs:` no define ningun job")
+        return violations
+    for number, name, job_lines in jobs:
+        if not job_lines:
+            violations.append(f"[workflow:job_without_runner] {label}:{number} job `{name}` sin `runs-on:` ni `uses:`")
+            continue
+        child_indent = len(job_lines[0][1]) - len(job_lines[0][1].lstrip())
+        valid = False
+        for position, (_, line) in enumerate(job_lines):
+            indent = len(line) - len(line.lstrip())
+            match = _WORKFLOW_KEY_RE.match(line)
+            if indent != child_indent or not match or line.lstrip().startswith("-"):
+                continue
+            key, value = match.group(2), _workflow_value(match.group(3))
+            if key == "uses" and value:
+                valid = True
+            elif key == "runs-on":
+                if value:
+                    valid = True
+                else:
+                    for _, following in job_lines[position + 1:]:
+                        if len(following) - len(following.lstrip()) > child_indent:
+                            valid = True
+                        break
+        if not valid:
+            violations.append(f"[workflow:job_without_runner] {label}:{number} job `{name}` sin `runs-on:` ni `uses:`")
+    return violations
+
+
+def check_workflow_file(workflow_path: Path) -> List[str]:
+    """Preflight de un workflow de CI: existencia, UTF-8/LF/sin BOM, disparador y jobs validos."""
+    if not workflow_path.exists():
+        return [f"[workflow:missing] {workflow_path} does not exist"]
+    if not workflow_path.is_file():
+        return [f"[workflow:not_file] {workflow_path} is not a file"]
+    raw = workflow_path.read_bytes()
+    label = str(workflow_path)
+    encoding_violations: List[str] = []
+    if raw.startswith(b"\xef\xbb\xbf"):
+        encoding_violations.append(f"[workflow:bom] {label}: contiene BOM UTF-8")
+    if b"\r" in raw:
+        encoding_violations.append(f"[workflow:crlf] {label}: contiene retornos de carro (CRLF); usa LF")
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return encoding_violations + [f"[workflow:utf8] {label}: no es UTF-8 valido"]
+    if encoding_violations:
+        return encoding_violations
+    return check_workflow_text(label, text)
+
+
 def check_fast_forward(repo_root: Path, base_ref: str, head_ref: str) -> List[str]:
     """Verifica precondicion fast-forward, historia lineal y frontera en `<base>..<head>`."""
     violations: List[str] = []
@@ -669,6 +768,77 @@ def run_in_memory_tests() -> int:
             "In-memory test failed: --repo did not resolve to the target repository",
         )
 
+    # Preflight de workflows: disparador, jobs y runner por job.
+    wf_ok = "name: ci\non:\n  push:\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n"
+    wf_list = "on: [push]\njobs:\n  test:\n    runs-on:\n      - self-hosted\n      - linux\n    steps:\n      - run: echo hi\n"
+    wf_reusable = "on:\n  pull_request:\njobs:\n  call:\n    uses: ./.github/workflows/base.yml\n"
+    wf_quoted = "\"on\":\n  push:\njobs:\n  a:\n    runs-on: ubuntu-latest\n"
+    wf_comments = "# cabecera\n\non:\n  push:\n\n# jobs\njobs:\n  # primero\n  a:\n    runs-on: ubuntu-latest # runner\n"
+    for nombre, texto in (("normal", wf_ok), ("lista", wf_list), ("reutilizable", wf_reusable), ("on entrecomillado", wf_quoted), ("comentarios", wf_comments)):
+        check(
+            not check_workflow_text("wf.yml", texto),
+            f"In-memory test failed: valid workflow rejected ({nombre})",
+        )
+    wf_truncated = "name: ci\non:\n  push:\n"
+    wf_empty_jobs = "on:\n  push:\njobs:\n"
+    wf_no_on = "jobs:\n  a:\n    runs-on: ubuntu-latest\n"
+    wf_no_runner = "on:\n  push:\njobs:\n  a:\n    steps:\n      - uses: actions/checkout@v4\n"
+    wf_empty_runs_on = "on:\n  push:\njobs:\n  a:\n    runs-on:\n    steps:\n      - run: x\n"
+    wf_second_job = "on:\n  push:\njobs:\n  a:\n    runs-on: ubuntu-latest\n  b:\n    steps:\n      - run: x\n"
+    for nombre, texto, etiqueta in (
+        ("truncado", wf_truncated, "[workflow:missing_jobs]"),
+        ("jobs vacio", wf_empty_jobs, "[workflow:empty_jobs]"),
+        ("sin on", wf_no_on, "[workflow:missing_on]"),
+        ("job sin runner", wf_no_runner, "[workflow:job_without_runner]"),
+        ("runs-on vacio", wf_empty_runs_on, "[workflow:job_without_runner]"),
+        ("segundo job sin runner", wf_second_job, "[workflow:job_without_runner]"),
+    ):
+        resultado = check_workflow_text("wf.yml", texto)
+        check(
+            any(etiqueta in item for item in resultado),
+            f"In-memory test failed: invalid workflow not detected ({nombre})",
+        )
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        good = base / "good.yml"
+        good.write_bytes(wf_ok.encode("utf-8"))
+        bom = base / "bom.yml"
+        bom.write_bytes(b"\xef\xbb\xbf" + wf_ok.encode("utf-8"))
+        crlf = base / "crlf.yml"
+        crlf.write_bytes(wf_ok.replace("\n", "\r\n").encode("utf-8"))
+        check(not check_workflow_file(good), "In-memory test failed: valid workflow file rejected")
+        check(
+            any("[workflow:bom]" in item for item in check_workflow_file(bom)),
+            "In-memory test failed: workflow with BOM not detected",
+        )
+        check(
+            any("[workflow:crlf]" in item for item in check_workflow_file(crlf)),
+            "In-memory test failed: workflow with CRLF not detected",
+        )
+        check(
+            any("[workflow:missing]" in item for item in check_workflow_file(base / "nope.yml")),
+            "In-memory test failed: missing workflow file not detected",
+        )
+    check(
+        ruta_workflow_desde_argv(["--check-workflow", "w.yml"]) == "w.yml"
+        and ruta_workflow_desde_argv([]) is None,
+        "In-memory test failed: --check-workflow not parsed from argv",
+    )
+    for invalida in (
+        ["--check-workflow", "w.yml", "--repo", "."],
+        ["--check-workflow", "w.yml", "--check-text", "x"],
+        ["--check-workflow", "w.yml", "--test"],
+        ["--check-workflow", "w.yml", "--check-refs"],
+    ):
+        check(
+            validar_modos(invalida) is not None,
+            f"In-memory test failed: invalid --check-workflow combination accepted: {invalida}",
+        )
+    check(
+        validar_modos(["--check-workflow", "w.yml"]) is None,
+        "In-memory test failed: valid --check-workflow rejected",
+    )
+
     return checks
 
 
@@ -702,6 +872,16 @@ def ruta_texto_desde_argv(argv: List[str]) -> Optional[str]:
     return None
 
 
+def ruta_workflow_desde_argv(argv: List[str]) -> Optional[str]:
+    """Extrae la ruta de `--check-workflow <ruta>` si el flag esta presente."""
+    for indice, arg in enumerate(argv):
+        if arg == "--check-workflow":
+            if indice + 1 >= len(argv):
+                raise ValueError("--check-workflow requiere una ruta de fichero")
+            return argv[indice + 1]
+    return None
+
+
 def refs_ff_desde_argv(argv: List[str]) -> Optional[Tuple[str, str]]:
     """Extrae `<base> <head>` de `--check-ff <base> <head>` si esta presente."""
     for indice, arg in enumerate(argv):
@@ -722,7 +902,7 @@ def repo_desde_argv(argv: List[str]) -> Optional[str]:
     return None
 
 
-MODOS_EXCLUSIVOS = ("--test", "--check-refs", "--check-ff", "--check-text")
+MODOS_EXCLUSIVOS = ("--test", "--check-refs", "--check-ff", "--check-text", "--check-workflow")
 
 
 def validar_modos(argv: List[str]) -> Optional[str]:
@@ -743,6 +923,7 @@ def main() -> int:
         repo_arg = repo_desde_argv(sys.argv)
         ruta_evidencia = ruta_evidencia_desde_argv(sys.argv)
         ruta_texto = ruta_texto_desde_argv(sys.argv)
+        ruta_workflow = ruta_workflow_desde_argv(sys.argv)
         refs_ff = refs_ff_desde_argv(sys.argv)
     except ValueError as exc:
         print(f"FAIL: {exc}", file=sys.stderr)
@@ -755,7 +936,7 @@ def main() -> int:
         if "--test" in sys.argv:
             print(
                 f"PASS: in-memory unit tests verified {checks}/{checks} checks "
-                "(boundary, taggers, refs, hygiene, non-Latin letters, changelog order, text, fast-forward)."
+                "(boundary, taggers, refs, hygiene, non-Latin letters, changelog order, text, fast-forward, workflow)."
             )
             return 0
         if ruta_texto is not None:
@@ -766,6 +947,15 @@ def main() -> int:
                     print(f"  - {item}")
                 return 1
             print(f"PASS: check_kaizen --check-text verified {ruta_texto} (UTF-8/LF/no BOM, 0 boundary violations, 0 non-Latin letters).")
+            return 0
+        if ruta_workflow is not None:
+            workflow_violations = check_workflow_file(Path(ruta_workflow))
+            if workflow_violations:
+                print(f"FAIL: check_kaizen --check-workflow found {len(workflow_violations)} violation(s):")
+                for item in workflow_violations:
+                    print(f"  - {item}")
+                return 1
+            print(f"PASS: check_kaizen --check-workflow verified {ruta_workflow} (UTF-8/LF/no BOM, trigger `on:`, jobs with `runs-on:` or `uses:`).")
             return 0
         repo_root = get_repo_root(repo_arg)
         if "--check-refs" in sys.argv:

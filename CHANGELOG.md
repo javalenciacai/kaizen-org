@@ -2,6 +2,12 @@
 
 Registro de versiones del Manual Corporativo de `kaizen-org`. El detalle de cada decisión vive en [decisiones/INDICE.md](decisiones/INDICE.md).
 
+## v0.5.13 · 2026-12-18 · Contrato de prechecks, preflight de workflows/identidad y Needs you/waiting autosuficientes
+
+- Los prechecks de automatizaciones siguen un contrato binario (`exit 0` con trabajo o fallo indeterminado, `exit 1` sin trabajo confirmado) y, fuera de sesión de bot, consultan cada bot de forma explícita y se prueban en entorno limpio.
+- Se prefiere el fast-forward verificado frente al `squash` o `merge` de plataforma en cualquier repositorio con identidad institucional. `scripts/check_kaizen.py --check-workflow <ruta>` comprueba que un workflow conserve su disparador y un job válido, y la remediación de credenciales barre todo el repositorio antes del PR.
+- Las escalaciones `Needs you` llegan autosuficientes en un solo turno y todo Item en `waiting` por coordinación o cierre de otro Item enlaza un recordatorio nativo de respaldo. [Nota de versión](release-notes/2026-12-18-kaizen-org-v0.5.13.md).
+
 ## v0.5.12 · 2026-12-17 · Escaneo no latino, estado paginado e higiene de automatizaciones y CI
 
 - `scripts/check_kaizen.py` detecta letras no latinas en los archivos rastreados y en los textos externos (`--check-text`), y comprueba que `## Sin publicar` no quede debajo de una versión en este historial.

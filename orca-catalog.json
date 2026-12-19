@@ -13,6 +13,77 @@
       },
       "releases": [
         {
+          "version": "0.3.0",
+          "commit": "e8d95f309101a6d57067387daf7858a7dfc40a7d",
+          "contentHash": "eae38468981c0f0bce33a647c82c1d29657970a781a71695d15d0f6fe3e53807",
+          "execution": "trusted-worker",
+          "minimumOrca": "1.4.276",
+          "name": "Kaizen Method",
+          "contributes": [
+            {
+              "kind": "panels",
+              "name": "Kaizen"
+            },
+            {
+              "kind": "commands",
+              "name": "Kaizen: activar el ciclo semanal"
+            },
+            {
+              "kind": "commands",
+              "name": "Kaizen: estado del ciclo"
+            },
+            {
+              "kind": "hooks",
+              "name": "terminal.send"
+            },
+            {
+              "kind": "hooks",
+              "name": "agent.tool.before"
+            }
+          ],
+          "capabilities": [
+            "workspace:read",
+            "automation:read",
+            "automation:write",
+            "settings:own",
+            "notifications:show",
+            "storage:own"
+          ]
+        },
+        {
+          "version": "0.2.5",
+          "commit": "46b97657004fdb7e5f01839969fe3b1ef2f092c3",
+          "contentHash": "86f23a6b1ba0cfabef4cd881a042f4d5518e06c6371546d9b8563b9da526dcbb",
+          "execution": "trusted-worker",
+          "minimumOrca": "1.4.276",
+          "name": "Kaizen Method",
+          "contributes": [
+            {
+              "kind": "commands",
+              "name": "Kaizen: activar el ciclo semanal"
+            },
+            {
+              "kind": "commands",
+              "name": "Kaizen: estado del ciclo"
+            },
+            {
+              "kind": "hooks",
+              "name": "terminal.send"
+            },
+            {
+              "kind": "hooks",
+              "name": "agent.tool.before"
+            }
+          ],
+          "capabilities": [
+            "workspace:read",
+            "automation:read",
+            "automation:write",
+            "settings:own",
+            "notifications:show"
+          ]
+        },
+        {
           "version": "0.2.4",
           "commit": "f1649a2df4809df4e299f99970f670ffdcebf669",
           "contentHash": "41480e07dc682473f4520a104c16ca51af6ac276a975453702d7af78418b7fd4",

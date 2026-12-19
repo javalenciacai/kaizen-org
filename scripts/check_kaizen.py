@@ -24,6 +24,7 @@ Optional flags keep default semantics unchanged when omitted:
 
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 import sys
@@ -572,6 +573,32 @@ def check_fast_forward(repo_root: Path, base_ref: str, head_ref: str) -> List[st
     return violations
 
 
+def check_plugin_catalog(manifest_text: str, catalog_text: str) -> List[str]:
+    """La version del plugin debe tener su entrada en orca-catalog.json (la mas nueva primero)."""
+    try:
+        manifest = json.loads(manifest_text)
+        catalog = json.loads(catalog_text)
+    except ValueError as exc:
+        return [f"[catalog:json] manifiesto o catalogo no son JSON validos: {exc}"]
+    plugin_id = f"javalenciacai.{manifest.get('id')}"
+    version = manifest.get("version")
+    entradas = [p for p in catalog.get("plugins", []) if p.get("id") == plugin_id]
+    if len(entradas) != 1:
+        return [f"[catalog:plugin] orca-catalog.json debe listar {plugin_id} exactamente una vez"]
+    versiones = [r.get("version") for r in entradas[0].get("releases", [])]
+    out: List[str] = []
+    if version not in versiones:
+        out.append(
+            f"[catalog:release] plugin/kaizen-method es {version} pero orca-catalog.json no tiene "
+            f"esa release: genera la entrada con 'orca plugin release-entry' (receta A del README del plugin)"
+        )
+    elif versiones[0] != version:
+        out.append(f"[catalog:order] la release {version} debe ser la primera del catalogo, no {versiones[0]}")
+    if len(versiones) != len(set(versiones)):
+        out.append("[catalog:duplicate] orca-catalog.json tiene versiones repetidas")
+    return out
+
+
 def run_in_memory_tests() -> int:
     checks = 0
 
@@ -901,6 +928,13 @@ def run_in_memory_tests() -> int:
         "In-memory test failed: valid --check-workflow rejected",
     )
 
+    man = '{"id": "kaizen-method", "version": "0.3.0"}'
+    cat = lambda vs: json.dumps({"plugins": [{"id": "javalenciacai.kaizen-method", "releases": [{"version": v} for v in vs]}]})
+    check(check_plugin_catalog(man, cat(["0.3.0", "0.2.5"])) == [], "In-memory test failed: valid catalog rejected")
+    check(any("[catalog:release]" in v for v in check_plugin_catalog(man, cat(["0.2.5"]))), "In-memory test failed: missing release not detected")
+    check(any("[catalog:order]" in v for v in check_plugin_catalog(man, cat(["0.2.5", "0.3.0"]))), "In-memory test failed: wrong order not detected")
+    check(any("[catalog:duplicate]" in v for v in check_plugin_catalog(man, cat(["0.3.0", "0.3.0"]))), "In-memory test failed: duplicate not detected")
+
     return checks
 
 
@@ -1126,6 +1160,15 @@ def main() -> int:
             count, link_violations = check_markdown_links(repo_root, rel_path, text)
             total_links += count
             violations.extend(link_violations)
+
+    # (e2) La version del plugin debe tener su release en el catalogo.
+    if "plugin/kaizen-method/orca-plugin.json" in decoded_files and "orca-catalog.json" in decoded_files:
+        violations.extend(
+            check_plugin_catalog(
+                decoded_files["plugin/kaizen-method/orca-plugin.json"],
+                decoded_files["orca-catalog.json"],
+            )
+        )
 
     # (f) Evidencia de entrega (opcional): la semántica por defecto no cambia.
     evidencia_validada = False

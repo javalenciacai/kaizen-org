@@ -12,7 +12,7 @@ import { CONSULTAS, MAX_MOTIVO, PATRONES_DEL_METODO, REGLAS, type Condicion, typ
 export { MAX_MOTIVO, PATRONES_DEL_METODO }
 
 /** Lo que devuelve un deniego: la fila (o `local:<patron>`) y el texto exacto para el agente. */
-export type Veredicto = { id: string; motivo: string }
+export type Veredicto = { id: string; motivo: string; forma: string }
 
 const CANONICAS = new Set(PATRONES_DEL_METODO.map(normaliza))
 
@@ -426,10 +426,10 @@ export function reglaQueDeniega(comando: string): Regla | undefined {
 /** Veredicto de rechazo (fila + motivo) o `undefined` si el comando puede pasar. Sincrono: decide antes de cualquier espera. */
 export function evaluar(comando: string, extras: readonly string[] = []): Veredicto | undefined {
   const regla = evaluarComando(comando, 0)
-  if (regla) return { id: regla.id, motivo: regla.motivo }
+  if (regla) return { id: regla.id, motivo: regla.motivo, forma: regla.patrones.join(' / ') }
   const bajo = comando.toLowerCase()
   for (const extra of extras) {
-    if (bajo.includes(extra)) return { id: `local:${extra}`, motivo: motivoLocal(extra) }
+    if (bajo.includes(extra)) return { id: `local:${extra}`, motivo: motivoLocal(extra), forma: extra }
   }
   return undefined
 }

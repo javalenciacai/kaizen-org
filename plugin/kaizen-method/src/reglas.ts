@@ -415,7 +415,7 @@ export const LITERALES_NO_ORDEN: readonly { categoria: string; valores: readonly
   },
   {
     categoria: "sintaxis del shell (separadores, comillas, redireccion, sustitucion)",
-    valores: ["", "#", "\\", "'", "\"", "(", ")", "$", "`", "<", ">", "&", "|", " ", "=", "n", "t", ";", ";&|()nr`", ":", "$1", "${}...", "local:${}"]
+    valores: ["", "#", "\\", "'", "\"", "(", ")", "$", "`", "<", ">", "&", "|", " ", "=", "n", "t", ";", ";&|()nr`", ":", "$1", "${}...", "local:${}", " / "]
   },
   {
     categoria: "valor de PowerShell",
@@ -427,7 +427,7 @@ export const LITERALES_NO_ORDEN: readonly { categoria: string; valores: readonly
   },
   {
     categoria: "tipo (`typeof`)",
-    valores: ["string", "object"]
+    valores: ["string", "object", "number"]
   },
   {
     categoria: "campo de la entrada de una herramienta del agente",
@@ -435,11 +435,11 @@ export const LITERALES_NO_ORDEN: readonly { categoria: string; valores: readonly
   },
   {
     categoria: "modulo importado",
-    valores: ["./reglas", "./guard", "./ciclo", "orca/worker"]
+    valores: ["./reglas", "./guard", "./ciclo", "./protocol", "orca", "orca/worker"]
   },
   {
     categoria: "hook, comando, ajuste y llamada del anfitrion",
-    valores: ["terminal.send", "agent.tool.before", "kaizen.activarCiclo", "kaizen.estadoCiclo", "patronesProhibidos", "proyecto", "automation.list", "automation.update", "automation.create", "project.list", "notifications.show"]
+    valores: ["terminal.send", "agent.tool.before", "kaizen.activarCiclo", "kaizen.estadoCiclo", "patronesProhibidos", "proyecto", "automation.list", "automation.update", "automation.create", "project.list", "notifications.show", "kaizen.estado", "kaizen.activar", "vetos"]
   },
   {
     categoria: "identificador del ciclo semanal",

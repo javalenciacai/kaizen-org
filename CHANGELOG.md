@@ -4,6 +4,7 @@ Registro de versiones del Manual Corporativo de `kaizen-org`. El detalle de cada
 
 ## Sin publicar
 
+- Plugin `kaizen-method` v0.3.0: panel lateral «Kaizen» con el estado del Ciclo de Gobierno semanal, el botón «Activar ciclo semanal» (misma lógica que el comando de la paleta), los últimos 20 vetos del plugin (hora, forma y motivo, en almacenamiento acotado y sin guardar el comando intentado) y la guía para importar el bot Kaizen, que un plugin no puede crear. Pide además el permiso `storage:own`. La nota en preparación declara lo que todavía puede fallar y lo verificado en un Orca real. [Nota en preparación](release-notes/2026-12-18-kaizen-org.md).
 - Plugin `kaizen-method` v0.2.5: el comando «Kaizen: estado del ciclo» informaba de todas las automatizaciones del Orca, también de las ajenas al método; ahora informa solo del Ciclo de Gobierno semanal y, si no existe, dice que no hay ciclo activado y cómo activarlo. El aviso de «activar» sobre un proyecto inexistente señala dónde están los ajustes del plugin.
 
 ## v0.5.13 · 2026-12-18 · Contrato de prechecks, preflight de workflows/identidad y Needs you/waiting autosuficientes

@@ -1,4 +1,4 @@
-# Plugin de Orca · `kaizen-method` v0.2.5
+# Plugin de Orca · `kaizen-method` v0.3.0
 
 Convierte en máquina una parte de las reglas del método que hoy son prosa. [`plantillas/brief.md`](../../plantillas/brief.md) prohíbe `rm -rf`, `git reset --hard`, `git checkout --`, `Remove-Item -Recurse` y `push --force`, y la sección 4 de [`FLUJO-Y-COMPUERTAS.md`](../../FLUJO-Y-COMPUERTAS.md) prohíbe forzar el push sobre la rama base. Un documento no impide nada; un hook sí.
 
@@ -145,6 +145,15 @@ Los dos comandos no llevan `action`, así que el worker se arranca al usarlos.
 - **Kaizen: estado del ciclo** informa **solo del Ciclo de Gobierno semanal** (lo reconoce por su nombre, el mismo criterio con el que lo busca «activar», nunca por su posición en la lista): muestra en una notificación si está activo o desactivado, la próxima corrida y la última. Las demás automatizaciones del Orca no se muestran. Si no hay ciclo, lo dice y remite al comando «Kaizen: activar el ciclo semanal». Avisa si la lista viene truncada.
 - Si el proyecto del ajuste `proyecto` no existe, «activar» lo dice y señala el ajuste «Proyecto del repo» de los ajustes del plugin Kaizen Method.
 
+### Panel lateral «Kaizen»
+
+Un panel de componentes (`src/panel.tsx`) respaldado por el worker. Muestra cuatro cosas:
+
+1. **Estado del Ciclo de Gobierno semanal:** nombre, si está activo o desactivado, próxima y última corrida (en UTC), o «No hay ciclo Kaizen activado en este Orca». Usa el mismo criterio de identificación que el comando de estado (el nombre del ciclo, nunca la posición) y avisa si la lista viene truncada.
+2. **Botón «Activar ciclo semanal»:** ejecuta la misma función que el comando de la paleta (no crea duplicados, activa el desactivado y, si el proyecto del ajuste `proyecto` no existe, da el mismo mensaje que señala los ajustes del plugin). El resultado se muestra bajo el botón.
+3. **Últimos vetos:** hora, forma vetada y motivo de los últimos 20 vetos que aplicó el plugin, el más reciente primero. El worker los guarda en su almacenamiento (`storage:own`), acotado a 20. Se guarda la forma de la tabla (por ejemplo `rm -rf / rm -fr`), **nunca el comando completo que se intentó**, que podría llevar secretos. Un fallo al guardar no cambia el veto: el hook decide antes de escribir.
+4. **Guía para importar el bot Kaizen:** un plugin no puede crear bots (crear un bot siempre pasa por el botón *Crear bot* del Owner). Si este Orca no tiene el bot, se importa pegando una instrucción en el chat de cualquier bot, que muestra la tarjeta *Crear bot*; la instrucción apunta a [`export-bot/kaizen`](../../export-bot/kaizen/LEEME.md). La API de paneles no permite saber si el bot existe, así que la guía se muestra **siempre**, con texto neutro. Tampoco ofrece portapapeles: el texto se selecciona y se copia a mano.
+
 ### Ajustes
 
 | Clave | Para qué sirve | Por defecto |
@@ -158,9 +167,9 @@ La lista del método **siempre manda y no se puede quitar**: las líneas del aju
 
 Las pruebas del repositorio ejecutan los hooks con el kit de pruebas de Orca (`orca/testing`): comprueban la decisión, el texto del motivo que se entrega y su longitud, pero **no** un Orca ni un agente reales. Quedan sin verificar, en este orden:
 
-1. **El veto con un Claude Code vivo:** que el rechazo llega al agente y que este continúa por la vía alternativa en lugar de quedarse esperando. No hay prueba de que el agente avance; solo se comprueba que el motivo que Orca le pasaría es una instrucción válida (y menor de 500 caracteres).
-2. **Los comandos de paleta contra un Orca real:** se probaron con el host simulado.
-3. **La importación completa en un segundo Orca:** los comandos de `LEEME.md` se comprobaron contra `--help`, sin ejecutar una importación.
+1. **El veto con un Claude Code vivo:** que el rechazo llega al agente y que este continúa por la vía alternativa en lugar de quedarse esperando. La vía `terminal.send` funciona en Orca (`denied_by_plugin`, con el motivo); la vía `agent.tool.before` **no frenó** a un Claude Code lanzado como worker estructurado en una prueba real: el hook no se disparó en esa sesión y la causa no está determinada. De momento solo se comprueba que el motivo que Orca le pasaría es una instrucción válida (y menor de 500 caracteres).
+2. **Los comandos de paleta** sí se probaron en un Orca real de Windows (los dos). **El panel lateral** se probó con el host simulado y con `orca plugin shot`, no en un Orca real.
+3. **La importación completa en un segundo Orca:** los comandos de `LEEME.md` se comprobaron contra `--help`, sin ejecutar una importación; la guía del panel no se ha seguido de principio a fin en otro Orca.
 
 ### Qué garantizan las pruebas, y hasta dónde
 
@@ -187,12 +196,12 @@ Cinco límites para quien use o modifique el plugin:
 
 ## Capacidades que pide
 
-`workspace:read` (buscar el proyecto), `automation:read` y `automation:write` (crear o activar el ciclo), `settings:own` (los ajustes) y `notifications:show` (avisar del resultado). Nada más: no pide `terminal:send`, ni `agent:launch`, ni `storage:own`.
+`workspace:read` (buscar el proyecto), `automation:read` y `automation:write` (crear o activar el ciclo), `settings:own` (los ajustes), `notifications:show` (avisar del resultado) y `storage:own` (el historial acotado de vetos del panel). Nada más: no pide `terminal:send` ni `agent:launch`.
 
 ## Fuera de alcance de la v0.1 (v0.2)
 
 - `contributes.mcpServers`: exponer los checks del método como herramientas a cualquier agente. Requiere Orca `>=1.4.276` y un servidor MCP propio.
-- Paneles, `events`, hooks sobre `agent.launch.before` o `agent.prompt.before` y cualquier cambio de los prompts de los agentes.
+- `events`, hooks sobre `agent.launch.before` o `agent.prompt.before` y cualquier cambio de los prompts de los agentes.
 
 ## Instalación
 

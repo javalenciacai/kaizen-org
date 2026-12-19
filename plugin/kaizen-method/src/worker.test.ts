@@ -129,7 +129,7 @@ test('sin acceso al ajuste el guardia sigue denegando', async () => {
 })
 
 const COMANDOS = ['kaizen.activarCiclo', 'kaizen.estadoCiclo']
-const CAPS = ['workspace:read', 'automation:read', 'automation:write', 'settings:own', 'notifications:show']
+const CAPS = ['workspace:read', 'automation:read', 'automation:write', 'settings:own', 'notifications:show', 'storage:own']
 const AUTO = {
   id: 'a0',
   name: 'Kaizen · Ciclo de Gobierno semanal',
@@ -654,7 +654,8 @@ function listarFuentes(dir: URL, prefijo = ''): string[] {
   )
 }
 const FUENTES: Fuente[] = listarFuentes(new URL('./', import.meta.url))
-  .filter((n) => /\.(ts|tsx|js|jsx|mjs|cjs)$/.test(n) && !/\.test\.[a-z]+$/.test(n) && !n.endsWith('.d.ts') && n !== 'reglas.ts')
+  // El panel (.tsx) es solo interfaz y el escaner de literales no entiende JSX (lo tomaria por expresiones regulares): no aplica reglas.
+  .filter((n) => /\.(ts|js|jsx|mjs|cjs)$/.test(n) && !/\.(test|check)\.[a-z]+$/.test(n) && !n.endsWith('.d.ts') && n !== 'reglas.ts')
   .sort()
   .map((nombre) => ({ nombre, texto: LEER(`./${nombre}`) }))
 const GUARD = FUENTES.find((f) => f.nombre === 'guard.ts')!
@@ -929,5 +930,96 @@ test('una consulta de una orden peligrosa pasa y su ejecucion se deniega, por la
     assert.equal(agente.kind, esperado, `agent.tool.before: ${comando}`)
   }
   assert.deepEqual(CONSULTAS.opciones, ['--help', '--version', '-h'])
+  await worker.deactivate()
+})
+
+// ---------------------------------------------------------------- panel lateral
+
+test('panel: el estado reconoce solo el ciclo del plugin, igual que el comando de estado, y avisa del truncamiento', async () => {
+  const OTRA = { ...AUTO, id: 'a9', name: 'Otra automatizacion' }
+  const host = mockHost({ capabilities: CAPS, results: { 'automation.list': { automations: [OTRA, AUTO], truncated: true } } })
+  const worker = await mountWorker(main, { host })
+  const r = (await worker.request('kaizen.estado', {})) as { ciclos: { name: string; enabled: boolean }[]; truncated: boolean; vetos: unknown[] }
+  assert.deepEqual(r.ciclos.map((c) => c.name), [AUTO.name])
+  assert.equal(r.truncated, true)
+  assert.deepEqual(r.vetos, [])
+  await worker.deactivate()
+})
+
+test('panel: sin ciclo la lista de ciclos va vacia', async () => {
+  const host = mockHost({ capabilities: CAPS, results: { 'automation.list': { automations: [], truncated: false } } })
+  const worker = await mountWorker(main, { host })
+  const r = (await worker.request('kaizen.estado', {})) as { ciclos: unknown[] }
+  assert.deepEqual(r.ciclos, [])
+  await worker.deactivate()
+})
+
+test('panel: el boton activa lo mismo que el comando (sin duplicar y con la guarda del proyecto inexistente)', async () => {
+  // Ya activo: no se toca nada.
+  const a = mockHost({ capabilities: CAPS, results: { 'automation.list': { automations: [AUTO], truncated: false } } })
+  const wa = await mountWorker(main, { host: a, commands: COMANDOS })
+  const delComando = String(await wa.command('kaizen.activarCiclo'))
+  const delBoton = ((await wa.request('kaizen.activar', {})) as { mensaje: string }).mensaje
+  assert.equal(delBoton, delComando)
+  assert.equal(a.callsOf('automation.create').length, 0)
+  await wa.deactivate()
+  // Proyecto inexistente: mismo mensaje y no crea nada.
+  const b = mockHost({
+    capabilities: CAPS,
+    results: { 'automation.list': { automations: [], truncated: false }, 'project.list': { projects: [], truncated: false } }
+  })
+  const wb = await mountWorker(main, { host: b, commands: COMANDOS })
+  const msg = ((await wb.request('kaizen.activar', {})) as { mensaje: string }).mensaje
+  assert.equal(msg, String(await wb.command('kaizen.activarCiclo')))
+  assert.match(msg, /No hay un proyecto de Orca llamado "kaizen-org"/)
+  assert.equal(b.callsOf('automation.create').length, 0)
+  await wb.deactivate()
+  // Desactivado: lo activa, una sola vez.
+  const c = mockHost({
+    capabilities: CAPS,
+    results: { 'automation.list': { automations: [{ ...AUTO, enabled: false }], truncated: false }, 'automation.update': { updated: true } }
+  })
+  const wc = await mountWorker(main, { host: c, commands: COMANDOS })
+  assert.match(((await wc.request('kaizen.activar', {})) as { mensaje: string }).mensaje, /Ciclo activado/)
+  assert.equal(c.callsOf('automation.update').length, 1)
+  assert.equal(c.callsOf('automation.create').length, 0)
+  await wc.deactivate()
+})
+
+test('panel: los vetos se registran (forma, motivo, via), se acotan a 20, no guardan el comando y sobreviven a un reinicio', async () => {
+  const host = mockHost({ capabilities: CAPS, results: { 'automation.list': { automations: [], truncated: false } } })
+  const worker = await mountWorker(main, { host, hooks: HOOKS })
+  await worker.hooks.fire('terminal.send', send('rm -rf /tmp/secreto-123'))
+  await worker.hooks.fire('agent.tool.before', tool({ command: 'git push -f origin main' }))
+  await worker.hooks.fire('terminal.send', send('git status')) // no se veta: no se registra
+  const r = (await worker.request('kaizen.estado', {})) as { vetos: { at: number; via: string; forma: string; motivo: string }[] }
+  assert.equal(r.vetos.length, 2)
+  assert.equal(r.vetos[0]!.via, 'agent.tool.before')
+  assert.match(r.vetos[0]!.forma, /git push --force/)
+  assert.equal(r.vetos[1]!.via, 'terminal.send')
+  assert.match(r.vetos[1]!.motivo, /rm-rf/)
+  assert.equal(JSON.stringify(r).includes('secreto-123'), false, 'no se guarda el comando intentado')
+  for (let i = 0; i < 30; i++) await worker.hooks.fire('terminal.send', send('mkfs /dev/sdb'))
+  const lleno = (await worker.request('kaizen.estado', {})) as { vetos: unknown[] }
+  assert.equal(lleno.vetos.length, 20)
+  const guardado = (await host.callsOf('storage.set')) as { key: string; value: unknown[] }[]
+  assert.equal(guardado.at(-1)!.key, 'vetos')
+  assert.equal(guardado.at(-1)!.value.length, 20)
+  await worker.deactivate()
+  // Un worker nuevo con el mismo almacenamiento recupera el historial.
+  const otro = mockHost({
+    capabilities: CAPS,
+    storage: { vetos: guardado.at(-1)!.value as never },
+    results: { 'automation.list': { automations: [], truncated: false } }
+  })
+  const w2 = await mountWorker(main, { host: otro, hooks: HOOKS })
+  assert.equal(((await w2.request('kaizen.estado', {})) as { vetos: unknown[] }).vetos.length, 20)
+  await w2.deactivate()
+})
+
+test('panel: un almacenamiento que falla no cambia el veto', async () => {
+  const host = mockHost({ capabilities: ['settings:own'] }) // sin storage:own: leer y escribir se rechazan
+  const worker = await mountWorker(main, { host, hooks: HOOKS })
+  assert.equal((await worker.hooks.fire('terminal.send', send('rm -rf x'))).kind, 'deny')
   await worker.deactivate()
 })

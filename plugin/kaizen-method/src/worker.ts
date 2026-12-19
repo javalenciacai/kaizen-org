@@ -1,8 +1,15 @@
 import type { OrcaWorkerApi } from 'orca/worker'
 import { CICLO_AGENTE, CICLO_CLAVE, CICLO_HORARIO, CICLO_NOMBRE, CICLO_PROMPT, CICLO_ZONA } from './ciclo'
 import { comandosDeHerramienta, evaluar, extrasDelAjuste } from './guard'
+import type { EstadoPanel, VetoVista } from './protocol'
 
 const PROYECTO_POR_DEFECTO = 'kaizen-org'
+
+// Historial acotado de vetos en el almacenamiento del plugin: solo los ultimos.
+const CLAVE_VETOS = 'vetos'
+const MAX_VETOS = 20
+const MAX_TEXTO_VETO = 160
+const MAX_MOTIVO_VETO = 240
 
 const SIN_CICLO =
   'No hay ciclo Kaizen activado en este Orca. Para activarlo usa el comando "Kaizen: activar el ciclo semanal" de la paleta.'
@@ -16,6 +23,12 @@ function esDelCiclo(a: { name: string }): boolean {
 function fecha(ms: number | null): string {
   if (ms === null) return 'nunca'
   return new Date(ms).toLocaleString('es-CO', { timeZone: CICLO_ZONA, hour12: false }) + ` (${CICLO_ZONA})`
+}
+
+function vetoValido(v: unknown): v is VetoVista {
+  if (v === null || typeof v !== 'object') return false
+  const o = v as Record<string, unknown>
+  return typeof o.at === 'number' && typeof o.via === 'string' && typeof o.forma === 'string' && typeof o.motivo === 'string'
 }
 
 export default function activate(orca: OrcaWorkerApi): void {
@@ -32,10 +45,34 @@ export default function activate(orca: OrcaWorkerApi): void {
   void cargarExtras()
   orca.settings.onDidChange(() => void cargarExtras())
 
+  // Historial de vetos: en memoria para que el hook no espere nada y copiado al almacenamiento despues
+  // de decidir. Si el almacenamiento falla, el veto se aplica igual y solo se pierde el registro.
+  let vetos: VetoVista[] = []
+  const cargados = (async (): Promise<void> => {
+    try {
+      const guardado = await orca.storage.get(CLAVE_VETOS)
+      const previos = Array.isArray(guardado) ? guardado.filter(vetoValido) : []
+      vetos = [...vetos, ...previos].slice(0, MAX_VETOS)
+    } catch (error) {
+      orca.log(`no se pudo leer el historial de vetos: ${String(error)}`)
+    }
+  })()
+  const registrarVeto = (via: string, forma: string, motivo: string): void => {
+    vetos = [{ at: Date.now(), via, forma: forma.slice(0, MAX_TEXTO_VETO), motivo: motivo.slice(0, MAX_MOTIVO_VETO) }, ...vetos].slice(0, MAX_VETOS)
+    void cargados.then(async () => {
+      try {
+        await orca.storage.set(CLAVE_VETOS, vetos as never)
+      } catch (error) {
+        orca.log(`no se pudo guardar el historial de vetos: ${String(error)}`)
+      }
+    })
+  }
+
   orca.hooks.on('terminal.send', (event) => {
     const veredicto = evaluar(event.text, extras)
     if (veredicto !== undefined) {
       orca.log(`terminal.send denegado en ${event.terminalId} (regla ${veredicto.id})`)
+      registrarVeto('terminal.send', veredicto.forma, veredicto.motivo)
       return { deny: veredicto.motivo }
     }
     return undefined
@@ -46,6 +83,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       const veredicto = evaluar(comando, extras)
       if (veredicto !== undefined) {
         orca.log(`agent.tool.before denegado (${event.agent}, ${event.tool}; regla ${veredicto.id})`)
+        registrarVeto('agent.tool.before', veredicto.forma, veredicto.motivo)
         return { deny: veredicto.motivo }
       }
     }
@@ -54,7 +92,7 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   // Activacion explicita y posterior a la importacion del bot: esta via SI deja el ciclo activo.
   // La importacion (export-bot/kaizen/LEEME.md) crea la automatizacion desactivada.
-  orca.commands.register('kaizen.activarCiclo', async () => {
+  const activarCiclo = async (): Promise<string> => {
     const aviso = async (body: string): Promise<string> => {
       await orca.host.call('notifications.show', { title: 'Kaizen: ciclo semanal', body })
       return body
@@ -108,7 +146,9 @@ export default function activate(orca: OrcaWorkerApi): void {
       creationKey: CICLO_CLAVE
     })
     return aviso(`Ciclo creado y ACTIVO: lunes 08:00 (${CICLO_ZONA}), agente ${CICLO_AGENTE}, workspace nuevo por corrida.`)
-  })
+  }
+
+  orca.commands.register('kaizen.activarCiclo', activarCiclo)
 
   orca.commands.register('kaizen.estadoCiclo', async () => {
     const { automations, truncated } = await orca.host.call('automation.list', {})
@@ -124,5 +164,24 @@ export default function activate(orca: OrcaWorkerApi): void {
     const cuerpo = lineas.join('\n')
     await orca.host.call('notifications.show', { title: 'Kaizen: estado del ciclo', body: cuerpo })
     return cuerpo
+  })
+
+  // Panel lateral: mismo criterio de identificacion del ciclo que el comando de estado (esDelCiclo).
+  orca.panels.handle('kaizen.estado', async (): Promise<EstadoPanel> => {
+    await cargados
+    const { automations, truncated } = await orca.host.call('automation.list', {})
+    const ciclos = automations
+      .filter(esDelCiclo)
+      .map((a) => ({ name: a.name, enabled: a.enabled, nextRunAt: a.nextRunAt, lastRunAt: a.lastRunAt }))
+    return { ciclos, truncated, vetos }
+  })
+
+  // El boton hace exactamente lo que el comando de paleta: misma funcion, mismas guardas y mismos mensajes.
+  orca.panels.handle('kaizen.activar', async () => {
+    try {
+      return { mensaje: await activarCiclo() }
+    } catch (error) {
+      return { mensaje: `No se pudo activar el ciclo: ${String(error)}` }
+    }
   })
 }

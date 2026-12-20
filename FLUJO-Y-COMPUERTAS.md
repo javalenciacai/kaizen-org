@@ -162,6 +162,10 @@ orca bot item link <n> dispatch:<id>
 - Toda automatización periódica comienza con un precheck barato. Si no hay señal de trabajo, termina sin reintentos en bucle. En toda salida, incluso por error o sin señal, cierra sus sesiones y terminales sin dejar PTYs vivos.
 - **Retención acotada de artefactos de reversión y prechecks accionables:** toda automatización que descarga paquetes o copias de reversión conserva como máximo la versión vigente y una previa inmediata, y purga el resto en la misma corrida. Su precheck comprueba cambio real o candidatos elegibles en lugar de disparar turnos en vacío.
 - **Contrato binario de prechecks y ejecución sin sesión:** el orquestador omite cualquier precheck con salida distinta de `0` (`skipped_precheck`), por lo que el contrato es binario. `exit 0` significa que hay trabajo real **o** un fallo indeterminado que debe reportarse en el turno (*fail-open* real: nunca se ocultan errores). `exit 1` significa que se confirmó de forma determinista que no hay trabajo y el turno se omite. Está prohibido devolver otros códigos (por ejemplo `exit 2`) esperando continuar. Al correr fuera de una sesión de bot, el precheck enumera los bots y consulta cada uno de forma explícita (`--bot "<nombre>"`) en lugar de depender de contexto implícito o de `--everyone`, y se prueba en un entorno limpio, sin variables de sesión, antes de activarse.
+- **Prechecks idempotentes, fail-open por fuente parcial y estado podado:**
+  1. **Evaluar no muta.** Decidir la elegibilidad (`exit 0` o `exit 1`) no modifica marcas de aviso (`lastReportedAt`), contadores ni estado de deduplicación o rearmado. Esas marcas se registran solo en una fase aparte (por ejemplo, con un flag explícito) que la corrida invoca después de confirmar que procesó el candidato. Una nueva consulta en la misma corrida debe devolver el mismo resultado que la primera; de lo contrario el agente omite el trabajo real.
+  2. **Un fallo parcial degrada a `exit 0`.** En un barrido de varias fuentes (por bot, por repositorio o por cuenta), ningún error de lectura de una fuente se silencia con `continue`. Cualquier fuente que no se pudo leer hace que el resultado global sea `exit 0` e indica cuál no se pudo verificar.
+  3. **Poda del estado.** El archivo de estado de deduplicación o rearmado descarta en cada escritura las entradas cuya fuente o candidato ya no existe, y las que superan una antigüedad máxima declarada en el propio precheck, para que no crezca sin límite.
 - **Aislamiento de chat en automatizaciones periódicas:** las automatizaciones periódicas se ejecutan en una conversación nueva o dedicada, para evitar colisiones por respuestas agrupadas que impidan publicar su resultado.
 
 ### Higiene y política de artefactos efímeros (`.atl/`)
@@ -179,6 +183,9 @@ Un handoff que nadie recoge es un fallo de proceso, no una espera legítima. Evi
 4. **Errores de cuota del harness receptor:** se detectan por señales estructuradas y deterministas (estado de fallo del despacho o del arranque del worker en el JSON nativo de Orca, y mensajes de error de cuota, límite de uso o límite de tasa devueltos por el harness), nunca por *screen-scraping*. Un error de cuota **equivale a falta de acuse inmediata**: no se espera al vencimiento del plazo; se aplica el punto 3 y, si hay trabajo parcial limpio en Git, el relevo formal del §5.
 5. **Vía Directa:** al lanzar el worker directamente no hay handoff intermedio; el acuse es el **primer avance verificable del worker en el Item** (commit, nota de avance o `ask`), medido desde la marca de `worker-start`. Si el arranque falla o no avanza en 2 horas hábiles, aplica el punto 3.
 6. **Medición:** el tiempo de acuse y los handoffs sin acuse se registran como métricas ([KAIZEN.md](KAIZEN.md), Paso 2.b).
+7. **`dispatched` sin salida es una anomalía a verificar.** Toda corrida o wake en estado `dispatched` sin salida tras más de 2× su duración esperada (o más de 2 h en wakes de respaldo) se marca como anomalía operativa y se comprueba en el siguiente ciclo, con su estado real en el runtime, antes de asumir que sigue esperando. Que el chat figure como `working` no la descarta.
+8. **Una cuota `429` es una señal de capacidad.** Un fallo HTTP `429` (límite de plan o de cuota) en una automatización o en una sala no se trata como ruido: se registra en el diagnóstico de capacidad del pulso para valorar un relevo de modelo o de familia (§8), un ajuste de horario o un respaldo manual.
+9. **Auditoría diaria de `waiting`.** En el ciclo diario se lista todo Item en `waiting` sin enlace activo (recordatorio o dependencia vigente) o con recordatorio vencido o dependencia ya cerrada, y cada uno se reactiva, se reprograma o se cierra.
 
 ---
 
@@ -192,6 +199,22 @@ Un handoff que nadie recoge es un fallo de proceso, no una espera legítima. Evi
 
 ### Comandos compatibles con sandbox y auto-approve por prefijo
 Ejecuta siempre primero en sandbox. Invoca directamente el binario con valores literales y evita sustituciones `$()`, backticks, `eval`, wrappers innecesarios y cadenas largas que impidan reconocer el prefijo aprobado. Si es indispensable y está autorizado salir del sandbox, aísla únicamente el comando mínimo. Nunca eleves un bloque encadenado con `&&` o `;` ni relajes controles de seguridad.
+
+### Frontera del sandbox
+- **Dentro del sandbox:** las verificaciones locales de repositorio, tests y Python (`git`, `python3 scripts/check_kaizen.py`, etc.) se ejecutan siempre dentro del sandbox.
+- **Requieren autorización explícita:** los comandos que leen el runtime del orquestador (inspección de Items, chats, automatizaciones o sesiones) pueden fallar en el sandbox estándar por acceso restringido a los metadatos del runtime. Ante ese fallo, el worker solicita la ejecución autorizada de ese único comando mínimo y no intenta rodear el sandbox (rutas alternativas, copias de metadatos o permisos ampliados).
+
+### Mutación segura de PR y comentarios Markdown
+Los incidentes de descripciones vaciadas, fragmentos perdidos entre backticks y comentarios duplicados se evitan con estas reglas:
+1. **Texto desde fichero.** Pasa el cuerpo con `--body-file` o `--text-file`, o entre comillas simples. Las comillas dobles de shell expanden los backticks y `$()` y recortan el texto sin avisar.
+2. **Destino explícito.** Indica `--repo <propietario/repositorio>` o ejecuta el comando dentro del checkout. Un `gh pr edit` fuera del repositorio puede fallar al leer el cuerpo y dejar la descripción vacía.
+3. **Respaldo y relectura.** Antes de editar, guarda el cuerpo actual en un fichero; después, relee el texto publicado y confirma que no está vacío ni truncado. Si lo está, restaura desde el respaldo antes de seguir.
+4. **Antes de pedir revisión:** `git log -1 --format='%an <%ae> | %cn <%ce>%n%B'` debe mostrar la identidad institucional y ningún tráiler prohibido (`Co-Authored-By`), y `python3 scripts/check_kaizen.py --check-text <ruta-cuerpo>` debe pasar sobre el cuerpo.
+
+### Preflight tras actualizar CLIs de agentes o runtimes
+- Un gestor de paquetes mayor puede cambiar su comportamiento por defecto (por ejemplo, omitir los scripts de instalación de las dependencias), lo que deja una CLI sin su binario nativo. Antes de actualizar, lee sus notas de migración y habilita explícitamente por paquete los scripts que necesite.
+- Después de actualizar, en una **shell nueva** comprueba `<cli> --version` y que `command -v <cli>` resuelve a una única ruta efectiva.
+- Los procesos padre persistentes (orquestador, servidores, terminales abiertas) conservan el `PATH` anterior hasta reiniciarse: reinícialos antes de dar la actualización por verificada.
 
 ### Preflight de CI y exclusión de configuración local de herramientas
 - Antes de fusionar cambios en workflows, comprobar que toda etiqueta de runner (`runs-on`) exista en la flota, para evitar ejecuciones encoladas indefinidamente.

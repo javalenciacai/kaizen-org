@@ -8,6 +8,12 @@ Registro de versiones del Manual Corporativo de `kaizen-org`. El detalle de cada
 - Plugin `kaizen-method` v0.3.0: panel lateral «Kaizen» con el estado del Ciclo de Gobierno semanal, el botón «Activar ciclo semanal» (misma lógica que el comando de la paleta), los últimos 20 vetos del plugin (hora, forma y motivo, en almacenamiento acotado y sin guardar el comando intentado) y la guía para importar el bot Kaizen, que un plugin no puede crear. Pide además el permiso `storage:own`. La nota en preparación declara lo que todavía puede fallar y lo verificado en un Orca real. [Nota en preparación](release-notes/2026-12-18-kaizen-org.md).
 - Plugin `kaizen-method` v0.2.5: el comando «Kaizen: estado del ciclo» informaba de todas las automatizaciones del Orca, también de las ajenas al método; ahora informa solo del Ciclo de Gobierno semanal y, si no existe, dice que no hay ciclo activado y cómo activarlo. El aviso de «activar» sobre un proyecto inexistente señala dónde están los ajustes del plugin.
 
+## v0.5.14 · 2026-12-19 · Prechecks idempotentes, mutación segura de PR y observabilidad de automatizaciones
+
+- Los prechecks evalúan sin mutar marcas de aviso ni estado de deduplicación hasta confirmar el procesamiento, degradan a `exit 0` ante cualquier fuente que no se pudo leer y podan las entradas obsoletas de su estado.
+- El brief de cierre o medición copia el `done-means` literal; las descripciones de PR y comentarios se editan desde fichero con destino explícito, respaldo y relectura; y tras actualizar una CLI o un gestor de paquetes se verifica `--version` y `command -v` en una shell nueva.
+- Un `dispatched` sin salida (más de 2× lo esperado, o 2 h en wakes de respaldo) se verifica como anomalía, un `429` cuenta como señal de capacidad, el ciclo diario audita los `waiting` huérfanos o vencidos y se fija la frontera del sandbox. [Nota de versión](release-notes/2026-12-19-kaizen-org-v0.5.14.md).
+
 ## v0.5.13 · 2026-12-18 · Contrato de prechecks, preflight de workflows/identidad y Needs you/waiting autosuficientes
 
 - Los prechecks de automatizaciones siguen un contrato binario (`exit 0` con trabajo o fallo indeterminado, `exit 1` sin trabajo confirmado) y, fuera de sesión de bot, consultan cada bot de forma explícita y se prueban en entorno limpio.

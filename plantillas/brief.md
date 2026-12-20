@@ -51,4 +51,6 @@ El mensaje del commit debe describir lo que entrega el texto final. Publicar un 
 3. Cierre con [plantillas/acta-entrega.md](acta-entrega.md) (o [plantillas/veredicto.md](veredicto.md) si actúas como juez) y micro-retrospectiva Kaizen (`sin_hallazgos` o 1–2 fricciones).
 4. `worker_done` con `sha40`, rama, lista de archivos y salida de los checks.
 
+**`done-means` literal en los briefs de cierre y medición.** El brief del medidor o del validador final copia exactamente los criterios del `done-means` del Item. No convierte en exigencia literal una adaptación permitida ni añade requisitos de otras superficies; las observaciones ajenas se listan aparte como no bloqueantes.
+
 Placement: local | windows-local — <motivo del entorno asignado>

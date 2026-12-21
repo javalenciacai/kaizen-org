@@ -10,7 +10,7 @@ La higiene de recursos cruza ahora tres fuentes en modo solo lectura: el registr
 
 Cuando varios bots modifican el mismo script operativo compartido, cada traspaso designa un único escritor. Ese escritor relee el archivo vivo justo antes de editar, aplica un diff mínimo en lugar de reescribirlo desde una plantilla o instantánea, conserva un respaldo acotado y re-ejecuta las invariantes activas (alcance, solo lectura, idempotencia y poda) antes de cerrar. Los roles de infraestructura y limpieza lo siguen al coordinarse.
 
-Una pregunta abierta de otro bot solo queda contestada con un `reply` explícito: resolver o actualizar el Item no avisa a quien preguntó, que esperaría hasta agotar el plazo de 2 horas hábiles. El ciclo diario audita también las corridas programadas que terminan en `dispatch_failed` sin salida legible y las que pierden su reporte porque el orquestador agrupó mensajes; la mitigación es una conversación dedicada por automatización. Las CLIs del runtime se invocan de forma directa, sin sustituciones de shell, variables ni cadenas largas, y separadas de los comandos puros de sandbox, para no romper la aprobación automática por prefijo. El brief y el acta de relevo incorporan recordatorios breves de estas comprobaciones.
+Una pregunta abierta de otro bot solo queda contestada con un `reply` explícito: resolver o actualizar el Item no avisa a quien preguntó, que seguiría esperando una respuesta que no llega. El ciclo diario audita también las corridas programadas que terminan en `dispatch_failed` sin salida legible y las que pierden su reporte porque el orquestador agrupó mensajes; la mitigación es una conversación dedicada por automatización. Las CLIs del runtime se invocan de forma directa, sin sustituciones de shell, variables ni cadenas largas, y separadas de los comandos puros de sandbox, para no romper la aprobación automática por prefijo. El brief y el acta de relevo incorporan recordatorios breves de estas comprobaciones.
 
 ## Qué NO cambia
 
@@ -18,4 +18,4 @@ La Constitución, la Matriz de Autonomía, los perfiles y la línea canónica de
 
 ## Verificación y seguimiento
 
-`python3 scripts/check_kaizen.py` y `python3 scripts/check_kaizen.py --test` pasan sin cambios en el script. En las próximas 3 entregas, revisa que no queden worktrees en disco sin conciliar ni instaladores superados, que ninguna corrección de un script compartido se revierta, que ninguna pregunta inter-bot agote su plazo con el Item ya resuelto y que ninguna corrida programada quede sin salida publicada.
+`python3 scripts/check_kaizen.py` y `python3 scripts/check_kaizen.py --test` pasan sin cambios en el script. En las próximas 3 entregas, revisa que no queden worktrees en disco sin conciliar ni instaladores superados, que ninguna corrección de un script compartido se revierta, que ninguna pregunta inter-bot quede sin `reply` con el Item ya resuelto y que ninguna corrida programada quede sin salida publicada.

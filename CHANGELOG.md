@@ -8,6 +8,12 @@ Registro de versiones del Manual Corporativo de `kaizen-org`. El detalle de cada
 - Plugin `kaizen-method` v0.3.0: panel lateral «Kaizen» con el estado del Ciclo de Gobierno semanal, el botón «Activar ciclo semanal» (misma lógica que el comando de la paleta), los últimos 20 vetos del plugin (hora, forma y motivo, en almacenamiento acotado y sin guardar el comando intentado) y la guía para importar el bot Kaizen, que un plugin no puede crear. Pide además el permiso `storage:own`. La nota en preparación declara lo que todavía puede fallar y lo verificado en un Orca real. [Nota en preparación](release-notes/2026-12-18-kaizen-org.md).
 - Plugin `kaizen-method` v0.2.5: el comando «Kaizen: estado del ciclo» informaba de todas las automatizaciones del Orca, también de las ajenas al método; ahora informa solo del Ciclo de Gobierno semanal y, si no existe, dice que no hay ciclo activado y cómo activarlo. El aviso de «activar» sobre un proyecto inexistente señala dónde están los ajustes del plugin.
 
+## v0.5.15 · 2026-12-20 · Conciliación de worktrees, escritor único y acuse explícito
+
+- La higiene concilia en solo lectura el registro del orquestador, `git worktree list` y los directorios de worktrees en disco para detectar huérfanos no registrados, elimina los instaladores temporales y los directorios de QA vencidos tras verificar la versión instalada y cuenta los procesos zombi como señal de recursos.
+- Los scripts operativos compartidos tienen un único escritor por traspaso, que relee el archivo vivo, aplica un diff mínimo, conserva un respaldo acotado y re-ejecuta las invariantes activas antes de cerrar.
+- Actualizar un Item no responde una pregunta abierta de otro bot (siempre `reply` explícito), el ciclo diario audita `dispatch_failed` y salidas perdidas por agrupación de mensajes, y las CLIs del runtime se invocan de forma directa, sin sustituciones de shell. [Nota de versión](release-notes/2026-12-20-kaizen-org-v0.5.15.md).
+
 ## v0.5.14 · 2026-12-19 · Prechecks idempotentes, mutación segura de PR y observabilidad de automatizaciones
 
 - Los prechecks evalúan sin mutar marcas de aviso ni estado de deduplicación hasta confirmar el procesamiento, degradan a `exit 0` ante cualquier fuente que no se pudo leer y podan las entradas obsoletas de su estado.

@@ -63,6 +63,9 @@ Bots persistentes especializados en capacidades compartidas por toda la organiza
 | **`Pull request review`** | `local` / multi-repo | Auditoría ciega de PRs `ALTO`/`MUY ALTO` y revisión automática de otra familia en `BAJO`/`MEDIO` (cuando se le asigna), análisis de riesgos de contrato/seguridad, validación de checks estáticos y emisión de veredictos con Línea Canónica en GitHub y Azure DevOps. | Nunca aprueba código producido por sí mismo ni asume contexto no presente en el diff + brief. |
 | **`Workspace cleanup`** | `local` y `windows-local` | Higiene orientada a eventos de ramas locales y worktrees huérfanos o cerrados tras fusiones y cierres de Items (`local` y `windows-local`). | Solo limpia cuando se cumplen **simultáneamente las 4 salvaguardas estrictas** detalladas abajo. |
 
+#### Coordinación entre roles que operan automatizaciones e infraestructura
+Cuando `Infra VM-Oracle`, `Infra Local Windows`, `Workspace cleanup` u otro rol modifican en secuencia el mismo script operativo compartido, rige la disciplina de **escritor único y diff mínimo** de [FLUJO-Y-COMPUERTAS.md](FLUJO-Y-COMPUERTAS.md) §6: un solo escritor por traspaso, relectura del archivo vivo antes de editar y re-ejecución de las invariantes activas antes de cerrar. La conciliación de worktrees en tres fuentes (mismo §6) es de solo lectura y `Workspace cleanup` solo elimina bajo las 4 salvaguardas.
+
 ### Las 4 salvaguardas estrictas de `Workspace cleanup`
 Al integrarse o cerrarse el PR, el worktree efímero es elegible para limpieza inmediata por evento si cumple simultáneamente las cuatro salvaguardas. No se exige esperar 30 días. El cierre del PR por sí solo no acredita la integración de la rama.
 

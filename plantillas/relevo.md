@@ -32,6 +32,11 @@ git rev-parse HEAD   # Debe coincidir con <sha40-completo>
 <comando-de-verificacion-o-prueba-actual>
 ```
 
-## 5. Regla de independencia en validación
+## 5. Verificación de acuse y de conversación
+
+- [ ] Si hay una pregunta abierta de otro bot, envié el `reply` explícito y factual (actualizar el Item no cuenta como respuesta).
+- [ ] Si el relevo corresponde a una automatización periódica, confirmé que usa una conversación dedicada y que su última corrida dejó el resultado publicado.
+
+## 6. Regla de independencia en validación
 
 Al reasignar el relevo, la regla *"quien produce no valida"* se evalúa sobre la identidad del autor activo del entregable actual, sin imponer bloqueos históricos innecesarios.

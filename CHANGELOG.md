@@ -8,6 +8,12 @@ Registro de versiones del Manual Corporativo de `kaizen-org`. El detalle de cada
 - Plugin `kaizen-method` v0.3.0: panel lateral «Kaizen» con el estado del Ciclo de Gobierno semanal, el botón «Activar ciclo semanal» (misma lógica que el comando de la paleta), los últimos 20 vetos del plugin (hora, forma y motivo, en almacenamiento acotado y sin guardar el comando intentado) y la guía para importar el bot Kaizen, que un plugin no puede crear. Pide además el permiso `storage:own`. La nota en preparación declara lo que todavía puede fallar y lo verificado en un Orca real. [Nota en preparación](release-notes/2026-12-18-kaizen-org.md).
 - Plugin `kaizen-method` v0.2.5: el comando «Kaizen: estado del ciclo» informaba de todas las automatizaciones del Orca, también de las ajenas al método; ahora informa solo del Ciclo de Gobierno semanal y, si no existe, dice que no hay ciclo activado y cómo activarlo. El aviso de «activar» sobre un proyecto inexistente señala dónde están los ajustes del plugin.
 
+## v0.5.16 · 2026-12-21 · Cuota en ciclos largos, higiene del directorio temporal y auditoría contra la base remota
+
+- Una automatización periódica larga que falla por cuota o `dispatch_failed` no salta en silencio al siguiente ciclo (recuperación puntual o escalación); el diagnóstico de capacidad alerta con más del 50 % de automatizaciones en un mismo harness y revisa rachas de `skipped_precheck` de más de 7 días, y el ciclo diario audita `firedWaits` retenidos más de 24 h y la coherencia de harness en `runsIn: chat`.
+- El diagnóstico de recursos registra conteo, antigüedad y prefijos dominantes del directorio temporal, y verifica que lo declarado eliminado no siga en disco, sin podas masivas ciegas del directorio compartido.
+- Las auditorías comparan con `origin/<base>` antes de emitir hallazgos y se verifica la arquitectura y las etiquetas antes de enviar trabajo a runners auto-alojados. [Nota de versión](release-notes/2026-12-21-kaizen-org-v0.5.16.md).
+
 ## v0.5.15 · 2026-12-20 · Conciliación de worktrees, escritor único y acuse explícito
 
 - La higiene concilia en solo lectura el registro del orquestador, `git worktree list` y los directorios de worktrees en disco para detectar huérfanos no registrados, elimina los instaladores temporales y los directorios de QA vencidos tras verificar la versión instalada y cuenta los procesos zombi como señal de recursos.

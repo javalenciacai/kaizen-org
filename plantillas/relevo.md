@@ -36,6 +36,7 @@ git rev-parse HEAD   # Debe coincidir con <sha40-completo>
 
 - [ ] Si hay una pregunta abierta de otro bot, envié el `reply` explícito y factual (actualizar el Item no cuenta como respuesta).
 - [ ] Si el relevo corresponde a una automatización periódica, confirmé que usa una conversación dedicada y que su última corrida dejó el resultado publicado.
+- [ ] Si una automatización periódica falló por cuota o usa un chat compartido, comprobé que su harness coincide con el del chat (o la migré a una conversación nueva) y dejé una recuperación puntual sin esperar al siguiente ciclo largo.
 
 ## 6. Regla de independencia en validación
 

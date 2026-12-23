@@ -22,7 +22,7 @@ import {
 } from './reglas'
 import { ENTREGAS, VERSION_VIGENTE } from './pulso'
 import * as main from './worker'
-import { lineaDeGuion, resolverCli, type DepsCli, type EntornoCli } from './cli'
+import { ErrorCli, crearCli, lineaDeGuion, resolverCandidatos, resolverCli, type DepsCli, type EntornoCli } from './cli'
 import type { EstadoNodos, EstadoRemoto } from './protocol'
 
 // LA TABLA ES LA UNICA FUENTE DE VERDAD (`reglas.ts`). Aqui no hay una sola lista de comandos escrita
@@ -1338,9 +1338,15 @@ function cliFalso(responder: (args: string[]) => unknown, entorno: EntornoCli = 
   const llamadas: Llamada[] = []
   const deps: DepsCli = {
     entorno,
+    hostname: () => 'equipo-uno',
     ejecutar: async (comando, args, o) => {
       llamadas.push({ comando, args, timeout: o.timeout, maxBuffer: o.maxBuffer, env: o.env, verbatim: o.windowsVerbatimArguments === true })
-      return JSON.stringify({ ok: true, result: await responder(args) })
+      try {
+        return JSON.stringify({ ok: true, result: await responder(args) })
+      } catch (error) {
+        const m = String((error as Error).message)
+        throw new ErrorCli(m, m.includes('tiempo') ? 'timeout' : 'codigo:1')
+      }
     }
   }
   return { deps, llamadas }
@@ -1358,10 +1364,19 @@ const HOSTS = {
   ]
 }
 const ID_REMOTO = 'servidor-vm-2'
+const ENTORNOS = {
+  environments: [
+    { id: ID_REMOTO, name: 'VM Oracle 2', hostPlatform: 'linux' },
+    { id: 'a b;rm -rf /', name: 'raro' },
+    { id: 'f7569cc9.x_y-z', name: 'windows-local', hostPlatform: 'win32' },
+    { id: ID_REMOTO, name: 'repetido' }
+  ]
+}
+const nodosCli = (args: string[]) => (args.includes('environment') ? ENTORNOS : HOSTS)
 const arbol = (id: string, extra: Record<string, unknown> = {}) => ({ worktreeId: id, hostId: 'local', repo: 'R', branch: 'main', isArchived: false, displayName: id, status: 'inactive', lastActivityAt: 1000, agents: [], ...extra })
 
-test('0.5.0 descubrimiento: `host list` da este Orca con su maquina y los servidores emparejados validos, con 4 s de limite', async () => {
-  const { deps, llamadas } = cliFalso(() => HOSTS)
+test('0.5.0 descubrimiento: `environment list` da este Orca con el nombre del equipo y los servidores emparejados validos, con 12 s en frio', async () => {
+  const { deps, llamadas } = cliFalso(nodosCli)
   const worker = await montarCli(deps)
   const r = (await worker.request('kaizen.nodos', {})) as EstadoNodos
   assert.equal(r.cli, true)
@@ -1370,8 +1385,8 @@ test('0.5.0 descubrimiento: `host list` da este Orca con su maquina y los servid
     [['local', 'Este Orca · equipo-uno'], [ID_REMOTO, 'VM Oracle 2'], ['f7569cc9.x_y-z', 'windows-local']]
   )
   assert.equal(llamadas.length, 1)
-  assert.deepEqual(llamadas[0]!.args, ['host', 'list', '--json'])
-  assert.equal(llamadas[0]!.timeout, 4000)
+  assert.deepEqual(llamadas[0]!.args, ['environment', 'list', '--json'])
+  assert.equal(llamadas[0]!.timeout, 12000)
   assert.ok(llamadas[0]!.maxBuffer > 0 && llamadas[0]!.maxBuffer <= 8 * 1024 * 1024)
   await worker.deactivate()
 })
@@ -1478,7 +1493,7 @@ test('0.5.0 remoto: `automations list` se filtra por `Kaizen ·` y la ultima cor
   ])
   const a = llamadas.find((l) => l.args[0] === 'automations')!
   assert.deepEqual(a.args, ['automations', 'list', '--environment', ID_REMOTO, '--json'])
-  assert.equal(a.timeout, 8000)
+  assert.equal(a.timeout, 15000)
   await worker.deactivate()
 })
 
@@ -1565,7 +1580,7 @@ test('0.5.0 CLI: el error de un proceso no filtra la linea de comandos y la sali
 
 test('0.5.0: el manifiesto conserva capabilities, hooks, commands y panels de la 0.4.1', () => {
   const m = JSON.parse(LEER('../orca-plugin.json')) as { version: string; capabilities: unknown; contributes: { hooks: unknown; commands: unknown; panels: unknown } }
-  assert.equal(m.version, '0.5.0')
+  assert.equal(m.version, '0.5.1')
   assert.deepEqual((m.capabilities as { kind: string }[]).map((c) => c.kind), ['workspace:read', 'workspace:write', 'agent:read', 'automation:read', 'automation:write', 'settings:own', 'notifications:show', 'storage:own'])
   assert.deepEqual(m.contributes.hooks, HOOKS.map((h) => ({ ...h })))
   assert.equal(JSON.stringify(m.contributes.panels), '[{"id":"kaizen","title":"Kaizen","entry":"src/panel.tsx","ui":"components","icon":"bot"}]')
@@ -1592,7 +1607,7 @@ for (const nombre of ['orca.cmd', 'orca.BAT']) {
       assert.equal(r.cli, true)
       assert.equal(llamadas.length, 1)
       assert.equal(llamadas[0]!.comando, runtime)
-      assert.deepEqual(llamadas[0]!.args, ['--orca-internal-child', 'cli', 'host', 'list', '--json'])
+      assert.deepEqual(llamadas[0]!.args, ['--orca-internal-child', 'cli', 'environment', 'list', '--json'])
       assert.ok(!GUION_RE.test(llamadas[0]!.comando), 'jamas un .cmd/.BAT directo a execFile')
       await worker.deactivate()
     })
@@ -1611,7 +1626,7 @@ for (const nombre of ['orca.cmd', 'orca.BAT']) {
           assert.equal(l.verbatim, true)
         }
         if ('ComSpec' in comspec) assert.equal(llamadas[0]!.comando, comspec.ComSpec)
-        assert.equal(llamadas[0]!.args[3], `""${guion}" host list --json"`)
+        assert.equal(llamadas[0]!.args[3], `""${guion}" environment list --json"`)
         assert.equal(llamadas[1]!.args[3], `""${guion}" automations list --environment servidor-vm-2 --json"`)
         await worker.deactivate()
       }
@@ -1652,4 +1667,193 @@ test('0.5.0 ciclos: si falla `automations list` pero `worktree ps` responde, cic
   assert.equal(b.ciclosLecturaOk, true, 'cero ciclos leidos con exito es un nodo cliente')
   await worker.deactivate()
   await w2.deactivate()
+})
+
+// ---------------------------------------------------------------- 0.5.1: runtime primero, fallback entre candidatos, environment list
+
+const RES_W = 'E:\\Apps\\Orca App\\resources'
+const APP_W = 'E:\\Apps\\Orca App'
+const RUNTIME_W = `${RES_W}\\runtime\\bun-aot\\orca-runtime.exe`
+const CLI_W = `${RES_W}\\app.asar.unpacked\\out\\cli\\index.js`
+const CMD_W = `${RES_W}\\bin\\orca.cmd`
+const entornoW = (existen: string[], env: Record<string, string> = {}, execPath = `${APP_W}\\Orca.exe`, resourcesPath: string | undefined = RES_W): EntornoCli => ({
+  plataforma: 'win32',
+  env: { ComSpec: 'E:\\Sistema\\cmd.exe', ...env },
+  execPath,
+  resourcesPath,
+  existe: (r) => existen.includes(r) || r === RES_W
+})
+const TODOS_W = [`${APP_W}\\Orca.exe`, RUNTIME_W, CLI_W, CMD_W]
+const SUCIO = { Electron_Run_As_Node: '1', bun_options: '--smol', Node_Options: '--x', BUN_BE_BUN: '1', orca_environment: 'x', Orca_Pairing_Code: 'y', ORCA_CLI_HANDOFF: 'z', Path: 'p' }
+const hay = (env: Record<string, string>, nombre: string): boolean => Object.keys(env).some((k) => k.toUpperCase() === nombre)
+
+test('0.5.1 win32: el orden es runtime, electron-node y cmd; el runtime lleva --orca-internal-child cli, entorno limpio (sin mirar mayusculas) y las tres ORCA_*', () => {
+  const c = resolverCandidatos(entornoW(TODOS_W, SUCIO))
+  assert.deepEqual(c.map((x) => x.via), ['runtime', 'electron-node', 'cmd'])
+  const [rt, el, cmd] = c as [typeof c[0], typeof c[0], typeof c[0]]
+  assert.equal(rt.comando, RUNTIME_W)
+  assert.deepEqual(rt.prefijo, ['--orca-internal-child', 'cli'])
+  for (const n of ['ELECTRON_RUN_AS_NODE', 'BUN_BE_BUN', 'BUN_OPTIONS', 'NODE_OPTIONS', 'ORCA_ENVIRONMENT', 'ORCA_PAIRING_CODE', 'ORCA_CLI_HANDOFF']) assert.ok(!hay(rt.env, n), `runtime no debe llevar ${n}`)
+  assert.equal(rt.env.ORCA_APP_RESOURCES_PATH, RES_W)
+  assert.equal(rt.env.ORCA_CLI_APP_ROOT, `${RES_W}\\app.asar.unpacked`)
+  assert.equal(rt.env.ORCA_CLI_ELECTRON_EXECUTABLE, `${APP_W}\\Orca.exe`)
+  assert.equal(rt.env.Path, 'p')
+  assert.equal(el.comando, `${APP_W}\\Orca.exe`)
+  assert.deepEqual(el.prefijo, [CLI_W])
+  assert.equal(el.env.ELECTRON_RUN_AS_NODE, '1')
+  for (const n of ['BUN_BE_BUN', 'BUN_OPTIONS', 'NODE_OPTIONS', 'ORCA_ENVIRONMENT', 'ORCA_PAIRING_CODE', 'ORCA_CLI_HANDOFF']) assert.ok(!hay(el.env, n), `electron-node no debe llevar ${n}`)
+  assert.ok(!Object.keys(el.env).some((k) => k !== 'ELECTRON_RUN_AS_NODE' && k.toUpperCase() === 'ELECTRON_RUN_AS_NODE'), 'sin duplicados con otra capitalizacion')
+  assert.equal(cmd.comando, 'E:\\Sistema\\cmd.exe')
+  assert.deepEqual(cmd.prefijo, ['/d', '/s', '/c'])
+  assert.equal(cmd.script, CMD_W)
+  // En macOS el ultimo es el guion `bin/orca`, sin ComSpec.
+  const mac: EntornoCli = { plataforma: 'darwin', env: {}, execPath: '/Applications/Orca.app/Contents/MacOS/Orca', resourcesPath: '/Applications/Orca.app/Contents/Resources', existe: () => true }
+  const m = resolverCandidatos(mac)
+  assert.deepEqual(m.map((x) => x.via), ['runtime', 'electron-node', 'bin'])
+  assert.equal(m[2]!.comando, '/Applications/Orca.app/Contents/Resources/bin/orca')
+})
+
+test('0.5.1 recursos: ORCA_APP_RESOURCES_PATH, process.resourcesPath, tres niveles sobre orca-runtime y resources junto al ejecutable', () => {
+  const via = (e: EntornoCli) => resolverCandidatos(e)[0]!.comando
+  assert.equal(via(entornoW([RUNTIME_W], { ORCA_APP_RESOURCES_PATH: RES_W }, 'E:\\otro\\Orca.exe', 'E:\\nada')), RUNTIME_W)
+  assert.equal(via(entornoW([RUNTIME_W], {}, 'E:\\otro\\Orca.exe', RES_W)), RUNTIME_W)
+  assert.equal(via(entornoW([RUNTIME_W], {}, RUNTIME_W, undefined)), RUNTIME_W)
+  const sinRes: EntornoCli = { ...entornoW([RUNTIME_W], {}, `${APP_W}\\Orca.exe`, undefined), existe: (r) => r === RUNTIME_W }
+  assert.equal(via(sinRes), RUNTIME_W)
+  // Una ruta indicada que no existe o no es absoluta se ignora.
+  assert.equal(via(entornoW([RUNTIME_W], { ORCA_APP_RESOURCES_PATH: 'relativa\\x' }, `${APP_W}\\Orca.exe`, undefined)), RUNTIME_W)
+})
+
+test('0.5.1 win32: si process.execPath ya es orca-runtime.exe no se usa como electron-node; el Electron hermano si, y sin el no hay electron-node', () => {
+  const todos = [RUNTIME_W, CLI_W, `${APP_W}\\Orca.exe`]
+  const conHermano = resolverCandidatos(entornoW(todos, SUCIO, RUNTIME_W, undefined))
+  assert.deepEqual(conHermano.map((x) => x.via), ['runtime', 'electron-node'])
+  assert.equal(conHermano[1]!.comando, `${APP_W}\\Orca.exe`)
+  assert.equal(conHermano[0]!.env.ORCA_CLI_ELECTRON_EXECUTABLE, `${APP_W}\\Orca.exe`)
+  const sinHermano = resolverCandidatos(entornoW([RUNTIME_W, CLI_W], SUCIO, RUNTIME_W, undefined))
+  assert.deepEqual(sinHermano.map((x) => x.via), ['runtime'])
+  assert.ok(!('ORCA_CLI_ELECTRON_EXECUTABLE' in sinHermano[0]!.env))
+  for (const c of [...conHermano, ...sinHermano]) assert.ok(!(c.comando === RUNTIME_W && c.prefijo.some((p) => p.endsWith('index.js'))), 'index.js nunca va al runtime')
+})
+
+test('0.5.1 linux: orca-ide primero y luego runtime y electron-node; nunca orca por el PATH ni /usr/bin/orca', () => {
+  const existen = ['/opt/Orca/resources/bin/orca-ide', '/opt/Orca/resources/runtime/bun-aot/orca-runtime', '/opt/Orca/orca-ide', '/opt/Orca/resources/app.asar.unpacked/out/cli/index.js', '/usr/bin/orca']
+  const e: EntornoCli = { plataforma: 'linux', env: { ORCA_CLI_COMMAND: '/usr/bin/orca' }, execPath: '/opt/Orca/orca-ide', resourcesPath: '/opt/Orca/resources', existe: (r) => existen.includes(r) }
+  const c = resolverCandidatos(e)
+  assert.deepEqual(c.map((x) => x.via), ['orca-ide', 'runtime', 'electron-node'])
+  for (const x of c) assert.ok(x.comando !== 'orca' && x.comando !== '/usr/bin/orca' && x.comando.startsWith('/'))
+  assert.equal(c[1]!.env.ORCA_APP_RESOURCES_PATH, '/opt/Orca/resources')
+  assert.equal(resolverCandidatos({ ...e, existe: () => false }).length, 0)
+})
+
+/** Un ejecutor con guion: cada intento sale por `respuestas` (una cadena JSON o un ErrorCli) segun el comando. */
+function bancoDeIntentos(entorno: EntornoCli, respuestas: (comando: string, n: number) => string | ErrorCli) {
+  const llamadas: { comando: string; timeout: number }[] = []
+  const lineas: string[] = []
+  const cli = crearCli({
+    entorno,
+    log: (l) => lineas.push(l),
+    ejecutar: async (comando, _args, o) => {
+      llamadas.push({ comando, timeout: o.timeout })
+      const r = respuestas(comando, llamadas.length)
+      if (r instanceof ErrorCli) throw r
+      return r
+    }
+  })
+  return { cli, llamadas, lineas }
+}
+const OK = (r: unknown): string => JSON.stringify({ ok: true, result: r })
+const EL_W = `${APP_W}\\Orca.exe`
+
+test('0.5.1 fallback: timeout o error de lanzamiento del runtime pasa a electron-node en la misma llamada; solo el que responde JSON se cachea', async () => {
+  for (const fallo of [new ErrorCli('tiempo de espera agotado', 'timeout'), new ErrorCli('no se pudo lanzar el CLI de Orca', 'spawn-error'), 'no es json']) {
+    const b = bancoDeIntentos(entornoW(TODOS_W), (comando) => (comando === RUNTIME_W ? fallo : OK({ x: 1 })))
+    assert.deepEqual(await b.cli.leer(['host', 'list']), { x: 1 })
+    assert.deepEqual(b.llamadas.map((l) => l.comando), [RUNTIME_W, EL_W])
+    assert.equal(b.llamadas[0]!.timeout, 12000)
+    // La segunda llamada empieza por el que funciono (el fallido no se cacheo como bueno) y con el plazo de candidato verificado.
+    await b.cli.leer(['host', 'list'])
+    assert.deepEqual(b.llamadas.map((l) => l.comando), [RUNTIME_W, EL_W, EL_W])
+    assert.equal(b.llamadas[2]!.timeout, 6000)
+    await b.cli.leer(['host', 'list'], 'servidor-vm-2')
+    assert.equal(b.llamadas[3]!.timeout, 15000)
+    assert.match(b.lineas[0]!, /^cli via=runtime cmd=host list ms=\d+ fin=(timeout|spawn-error|no-json)$/)
+    assert.match(b.lineas[1]!, /^cli via=electron-node cmd=host list ms=\d+ fin=ok$/)
+  }
+})
+
+test('0.5.1 fallback: el candidato verificado que deja de arrancar (ENOENT/EINVAL) pierde la cache y se prueba el siguiente; si todos fallan el motivo dice cuantos metodos', async () => {
+  let roto = false
+  const b = bancoDeIntentos(entornoW(TODOS_W), (comando) => (comando === RUNTIME_W && !roto ? OK(1) : comando === RUNTIME_W ? new ErrorCli('x', 'spawn-error') : OK(2)))
+  assert.equal(await b.cli.leer(['host', 'list']), 1)
+  roto = true
+  assert.equal(await b.cli.leer(['host', 'list']), 2)
+  assert.deepEqual(b.llamadas.map((l) => l.comando), [RUNTIME_W, RUNTIME_W, EL_W])
+  assert.equal(await b.cli.leer(['host', 'list']), 2)
+  assert.deepEqual(b.llamadas.slice(3).map((l) => l.comando), [EL_W], 'ya no se vuelve a probar el que dio spawn-error primero')
+  const todos = bancoDeIntentos(entornoW(TODOS_W), () => new ErrorCli('tiempo de espera agotado', 'timeout'))
+  await assert.rejects(() => todos.cli.leer(['host', 'list']), /tiempo de espera agotado \(tras probar 3 métodos\)/)
+  const uno = bancoDeIntentos(entornoW([RUNTIME_W]), () => new ErrorCli('tiempo de espera agotado', 'timeout'))
+  await assert.rejects(() => uno.cli.leer(['host', 'list']), (e) => String((e as Error).message) === 'tiempo de espera agotado')
+})
+
+test('0.5.1 fallback: un JSON valido ok:false es respuesta legitima del CLI y no prueba otro binario', async () => {
+  const b = bancoDeIntentos(entornoW(TODOS_W), () => JSON.stringify({ ok: false, error: { message: 'Environment not found' } }))
+  await assert.rejects(() => b.cli.leer(['host', 'list']), /Environment not found/)
+  assert.equal(b.llamadas.length, 1)
+  assert.match(b.lineas[0]!, /fin=ok$/)
+})
+
+test('0.5.1 diagnostico: las lineas de log no llevan rutas, usuarios ni entorno y los errores de la UI tampoco', async () => {
+  const b = bancoDeIntentos(entornoW(TODOS_W, { USERPROFILE: 'E:\\Usuarios\\x' }), (comando) => (comando === RUNTIME_W ? new ErrorCli('no se pudo lanzar el CLI de Orca', 'spawn-error') : OK(1)))
+  await b.cli.leer(['worktree', 'ps', '--limit', '80'], 'servidor-vm-2')
+  await b.cli.leer(['plugin', 'list'])
+  assert.ok(b.lineas.length >= 3)
+  for (const l of b.lineas) {
+    assert.match(l, /^cli via=[a-z-]+ cmd=[a-z -]+ ms=\d+ fin=(ok|timeout|codigo:\d+|no-json|spawn-error)$/)
+    assert.ok(!/[A-Z]:\\|\/home\/|\/Users\/|servidor-vm-2|Usuarios/.test(l), l)
+  }
+  assert.ok(b.lineas.some((l) => l.includes('cmd=worktree ps')))
+})
+
+test('0.5.1 maquinas: `environment list` + os.hostname; si responde ok:false se cae a `host list`; las llamadas simultaneas comparten una sola lectura y nada se cachea', async () => {
+  let compuerta!: () => void
+  const abierta = new Promise<void>((r) => (compuerta = r))
+  const { deps, llamadas } = cliFalso(nodosCli)
+  const lento: DepsCli = { ...deps, ejecutar: async (c, a, o) => (await abierta, deps.ejecutar!(c, a, o)) }
+  const w = await montarCli(lento)
+  const dos = Promise.all([w.request('kaizen.nodos', {}), w.request('kaizen.nodos', {})])
+  compuerta()
+  const [a, b] = (await dos) as [EstadoNodos, EstadoNodos]
+  assert.equal(llamadas.length, 1, 'una sola lectura en vuelo')
+  assert.deepEqual(a, b)
+  assert.deepEqual(a.nodos.map((n) => [n.id, n.etiqueta, n.plataforma]), [['local', 'Este Orca · equipo-uno', null], [ID_REMOTO, 'VM Oracle 2', 'linux'], ['f7569cc9.x_y-z', 'windows-local', 'win32']])
+  await w.request('kaizen.nodos', {})
+  assert.equal(llamadas.length, 2, 'terminada la lectura, la siguiente vuelve a preguntar (sin cache)')
+  await w.deactivate()
+  // CLI antiguo: `environment list` responde ok:false.
+  const viejo = cliFalso((args) => {
+    if (args.includes('environment')) throw new Error('unknown command')
+    return HOSTS
+  })
+  const w2 = await montarCli({ ...viejo.deps, ejecutar: async (c, a, o) => (a.includes('environment') ? JSON.stringify({ ok: false, error: { message: 'unknown command' } }) : viejo.deps.ejecutar!(c, a, o)) })
+  const r = (await w2.request('kaizen.nodos', {})) as EstadoNodos
+  assert.equal(r.cli, true)
+  assert.deepEqual(r.nodos.map((n) => [n.id, n.etiqueta]), [['local', 'Este Orca · equipo-uno'], [ID_REMOTO, 'VM Oracle 2'], ['f7569cc9.x_y-z', 'windows-local']])
+  assert.deepEqual(viejo.llamadas.map((l) => l.args[0]), ['host'])
+  await w2.deactivate()
+  // Un error no se cachea: el siguiente intento vuelve a lanzar el CLI.
+  let falla = true
+  const { deps: d3, llamadas: l3 } = cliFalso((args) => {
+    if (falla) throw new Error('tiempo de espera agotado')
+    return nodosCli(args)
+  })
+  const w3 = await montarCli(d3)
+  assert.equal(((await w3.request('kaizen.nodos', {})) as EstadoNodos).cli, false)
+  falla = false
+  assert.equal(((await w3.request('kaizen.nodos', {})) as EstadoNodos).cli, true)
+  assert.ok(l3.length >= 2)
+  // Las lineas que el worker pasa a orca.log no llevan rutas.
+  for (const l of w3.logs) assert.ok(!/[A-Z]:\\|\/home\/|\/Users\//.test(l), l)
+  await w3.deactivate()
 })

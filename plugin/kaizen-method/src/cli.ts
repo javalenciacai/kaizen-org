@@ -3,11 +3,14 @@
 
 /** Un `environmentId` remoto solo puede llevar estos caracteres: se valida antes de lanzar nada. */
 export const ID_ENTORNO = /^[A-Za-z0-9._-]+$/
-export const TIEMPO_LOCAL_MS = 4000
-export const TIEMPO_REMOTO_MS = 8000
+export const TIEMPO_LOCAL_FRIO_MS = 12000
+export const TIEMPO_LOCAL_MS = 6000
+export const TIEMPO_REMOTO_MS = 15000
 export const MAX_SALIDA = 4 * 1024 * 1024
-/** Variables que desviarian el destino del CLI: el subproceso no las hereda. */
-const VARIABLES_FUERA = ['ORCA_ENVIRONMENT', 'ORCA_PAIRING_CODE']
+/** Variables que desviarian el destino del CLI o su relevo: el subproceso no las hereda. */
+const VARIABLES_FUERA = ['ORCA_ENVIRONMENT', 'ORCA_PAIRING_CODE', 'ORCA_CLI_HANDOFF']
+const VARIABLES_NODO = ['BUN_BE_BUN', 'BUN_OPTIONS', 'NODE_OPTIONS']
+const ERRORES_DE_LANZAMIENTO = ['ENOENT', 'EINVAL', 'EACCES', 'EPERM']
 
 export type EntornoCli = {
   plataforma: string
@@ -17,19 +20,28 @@ export type EntornoCli = {
   existe(ruta: string): boolean
 }
 
-export type Ejecutor = (
-  comando: string,
-  args: string[],
-  opciones: { timeout: number; maxBuffer: number; env: Record<string, string>; windowsVerbatimArguments?: boolean }
-) => Promise<string>
+export type OpcionesEjecucion = { timeout: number; maxBuffer: number; env: Record<string, string>; windowsVerbatimArguments?: boolean }
+export type Ejecutor = (comando: string, args: string[], opciones: OpcionesEjecucion) => Promise<string>
 
 export type DepsCli = {
   entorno?: EntornoCli
   ejecutar?: Ejecutor
+  /** Nombre de este equipo (en pruebas, fijo). */
+  hostname?: () => string | Promise<string>
+  /** Una linea compacta por intento, sin rutas ni datos privados. */
+  log?: (linea: string) => void
 }
 
-/** `script`: un `.cmd`/`.bat` de Windows que `comando` (ComSpec) ejecuta con `prefijo` (`/d /s /c`). */
-export type Lanzador = { comando: string; prefijo: string[]; env: Record<string, string>; script?: string }
+/** Como invocar el CLI: `via` etiqueta el metodo (solo para el diagnostico). `script`: un `.cmd`/`.bat` que `comando` (ComSpec) ejecuta. */
+export type Lanzador = { via: string; comando: string; prefijo: string[]; env: Record<string, string>; script?: string }
+type Candidato = Lanzador & { requiere: string[] }
+
+/** Fallo de una invocacion: `fin` es el codigo compacto del diagnostico (`timeout`, `codigo:N`, `no-json`, `spawn-error`, `ok-false`). */
+export class ErrorCli extends Error {
+  constructor(mensaje: string, readonly fin: string) {
+    super(mensaje)
+  }
+}
 
 function esAbsoluta(ruta: string): boolean {
   return ruta.startsWith('/') || /^[A-Za-z]:[\\/]/.test(ruta) || ruta.startsWith('\\\\')
@@ -45,6 +57,10 @@ function directorioDe(ruta: string): string {
   return i <= 0 ? ruta : ruta.slice(0, i)
 }
 
+function nombreDe(ruta: string): string {
+  return ruta.slice(Math.max(ruta.lastIndexOf('/'), ruta.lastIndexOf('\\')) + 1)
+}
+
 /** El entorno real del proceso (se lee tarde y por `globalThis`: el modulo se importa tambien en pruebas). */
 export function entornoReal(): EntornoCli | null {
   const p = (globalThis as { process?: { platform?: string; env?: Record<string, string | undefined>; execPath?: string; resourcesPath?: string } }).process
@@ -58,77 +74,139 @@ export function entornoReal(): EntornoCli | null {
   }
 }
 
-/**
- * Elige COMO invocar el CLI de Orca sin pasar nunca por el PATH: en Linux `orca` a secas suele ser el lector de
- * pantalla de GNOME. Orden: `ORCA_CLI_COMMAND` (ruta absoluta que existe) y luego lo que cuelga de los recursos de la app.
- */
-export function resolverCli(entorno: EntornoCli): Lanzador | null {
-  const sep = entorno.plataforma === 'win32' ? '\\' : '/'
-  const recursos =
-    entorno.resourcesPath !== undefined && entorno.resourcesPath !== ''
-      ? entorno.resourcesPath
-      : entorno.execPath === ''
-        ? ''
-        : entorno.plataforma === 'darwin'
-          ? `${directorioDe(directorioDe(entorno.execPath))}/Resources`
-          : `${directorioDe(entorno.execPath)}${sep}resources`
-  const env: Record<string, string> = {}
-  for (const [k, v] of Object.entries(entorno.env)) if (typeof v === 'string' && !VARIABLES_FUERA.includes(k)) env[k] = v
-  const valido = (ruta: string): boolean => esAbsoluta(ruta) && sinControl(ruta) && ruta !== '/usr/bin/orca' && entorno.existe(ruta)
+/** Copia del entorno sin las variables de `quitar` (en Windows sin distinguir mayusculas) y con las de `poner`. */
+function limpiarEntorno(origen: Record<string, string | undefined>, win: boolean, quitar: readonly string[], poner: Record<string, string> = {}): Record<string, string> {
+  const fuera = new Set(quitar.map((q) => (win ? q.toUpperCase() : q)))
+  const salida: Record<string, string> = {}
+  for (const [k, v] of Object.entries(origen)) if (typeof v === 'string' && !fuera.has(win ? k.toUpperCase() : k)) salida[k] = v
+  return { ...salida, ...poner }
+}
 
+/**
+ * Carpeta `resources` de la app: ORCA_APP_RESOURCES_PATH (absoluta y existente), `process.resourcesPath` (existente),
+ * tres niveles sobre un `orca-runtime` dentro de `runtime/bun-aot` y, si no, `resources` junto al ejecutable.
+ */
+export function carpetaDeRecursos(entorno: EntornoCli): string {
+  const sep = entorno.plataforma === 'win32' ? '\\' : '/'
+  const indicada = entorno.env.ORCA_APP_RESOURCES_PATH
+  if (typeof indicada === 'string' && esAbsoluta(indicada) && sinControl(indicada) && entorno.existe(indicada)) return indicada
+  if (entorno.resourcesPath !== undefined && entorno.resourcesPath !== '' && entorno.existe(entorno.resourcesPath)) return entorno.resourcesPath
+  if (entorno.execPath === '') return ''
+  if (/^orca-runtime(\.exe)?$/i.test(nombreDe(entorno.execPath))) {
+    const bun = directorioDe(entorno.execPath)
+    if (nombreDe(bun) === 'bun-aot') return directorioDe(directorioDe(bun))
+  }
+  return entorno.plataforma === 'darwin' ? `${directorioDe(directorioDe(entorno.execPath))}/Resources` : `${directorioDe(entorno.execPath)}${sep}resources`
+}
+
+/** Binario Electron de la app: el propio `execPath` si no es el runtime, o el hermano de `resources` si existe. */
+function ejecutableElectron(entorno: EntornoCli, recursos: string): string | null {
+  const sep = entorno.plataforma === 'win32' ? '\\' : '/'
+  if (entorno.execPath !== '' && !/^orca-runtime(\.exe)?$/i.test(nombreDe(entorno.execPath))) return entorno.execPath
+  if (recursos === '') return null
+  const app = directorioDe(recursos)
+  const nombres = entorno.plataforma === 'win32' ? ['Orca.exe'] : entorno.plataforma === 'darwin' ? [`${directorioDe(recursos)}/MacOS/Orca`] : ['orca-ide', 'orca', 'Orca']
+  for (const n of nombres) {
+    const ruta = entorno.plataforma === 'darwin' ? n : `${app}${sep}${n}`
+    if (entorno.existe(ruta)) return ruta
+  }
+  return null
+}
+
+/**
+ * Candidatos ordenados para invocar el CLI de Orca, sin pasar nunca por el PATH (en Linux `orca` a secas suele ser el lector
+ * de pantalla de GNOME). Solo salen los que existen en disco. Orden: `ORCA_CLI_COMMAND` valido; en Linux `orca-ide` y despues
+ * `runtime` y `electron-node`; en Windows y macOS `runtime`, `electron-node` y por ultimo el guion (`cmd` o `bin`).
+ */
+export function resolverCandidatos(entorno: EntornoCli): Lanzador[] {
   const win = entorno.plataforma === 'win32'
-  // En Windows un `.cmd` o `.bat` no se puede lanzar con `execFile` (Node 20.12+ lo rechaza con EINVAL): va siempre por ComSpec.
+  const sep = win ? '\\' : '/'
+  const recursos = carpetaDeRecursos(entorno)
+  const base = limpiarEntorno(entorno.env, win, VARIABLES_FUERA)
+  const valido = (ruta: string): boolean => esAbsoluta(ruta) && sinControl(ruta) && ruta !== '/usr/bin/orca' && entorno.existe(ruta)
   const esGuion = (ruta: string): boolean => win && /\.(cmd|bat)$/i.test(ruta)
-  const interprete = env.ComSpec ?? ['C:', 'Windows', 'System32', 'cmd.exe'].join('\\')
-  const porComSpec = (guion: string): Lanzador & { requiere: string[] } => ({ comando: interprete, prefijo: ['/d', '/s', '/c'], env, script: guion, requiere: [guion] })
-  // Los ejecutables nativos que cuelgan de la carpeta de recursos de la app.
-  const nativos = (res: string): (Lanzador & { requiere: string[] })[] => {
+  const interprete = base.ComSpec ?? Object.entries(base).find(([k]) => win && k.toUpperCase() === 'COMSPEC')?.[1] ?? ['C:', 'Windows', 'System32', 'cmd.exe'].join('\\')
+  const porComSpec = (via: string, guion: string): Candidato => ({ via, comando: interprete, prefijo: ['/d', '/s', '/c'], env: base, script: guion, requiere: [guion] })
+
+  const nativos = (res: string): Candidato[] => {
     if (res === '') return []
     const exe = win ? '.exe' : ''
-    const cli = `${res}${sep}app.asar.unpacked${sep}out${sep}cli${sep}index.js`
     const runtime = `${res}${sep}runtime${sep}bun-aot${sep}orca-runtime${exe}`
-    const lista: (Lanzador & { requiere: string[] })[] = []
-    if (entorno.execPath !== '') lista.push({ comando: entorno.execPath, prefijo: [cli], env: { ...env, ELECTRON_RUN_AS_NODE: '1' }, requiere: [entorno.execPath, cli] })
-    lista.push({ comando: runtime, prefijo: ['--orca-internal-child', 'cli'], env, requiere: [runtime] })
+    const electron = ejecutableElectron(entorno, res)
+    const raiz = `${res}${sep}app.asar.unpacked`
+    const cli = `${raiz}${sep}out${sep}cli${sep}index.js`
+    const lista: Candidato[] = [
+      {
+        via: 'runtime',
+        comando: runtime,
+        prefijo: ['--orca-internal-child', 'cli'],
+        env: limpiarEntorno(entorno.env, win, [...VARIABLES_FUERA, 'ELECTRON_RUN_AS_NODE', ...VARIABLES_NODO], {
+          ORCA_APP_RESOURCES_PATH: res,
+          ORCA_CLI_APP_ROOT: raiz,
+          ...(electron === null ? {} : { ORCA_CLI_ELECTRON_EXECUTABLE: electron })
+        }),
+        requiere: [runtime]
+      }
+    ]
+    if (electron !== null) {
+      lista.push({ via: 'electron-node', comando: electron, prefijo: [cli], env: limpiarEntorno(entorno.env, win, [...VARIABLES_FUERA, 'ELECTRON_RUN_AS_NODE', ...VARIABLES_NODO], { ELECTRON_RUN_AS_NODE: '1' }), requiere: [electron, cli] })
+    }
     return lista
   }
-  const primero = (c: (Lanzador & { requiere: string[] })[]): Lanzador | null => {
-    const e = c.find((x) => x.requiere.every((r) => entorno.existe(r)))
-    return e === undefined ? null : { comando: e.comando, prefijo: e.prefijo, env: e.env, ...(e.script === undefined ? {} : { script: e.script }) }
-  }
 
+  const candidatos: Candidato[] = []
   const indicado = entorno.env.ORCA_CLI_COMMAND
   if (typeof indicado === 'string' && valido(indicado)) {
-    if (!esGuion(indicado)) return { comando: indicado, prefijo: [], env }
-    // `<APP>\resources\bin\orca.cmd`: primero el nativo del mismo arbol de recursos; solo si no esta, el guion por ComSpec.
-    const res = directorioDe(directorioDe(indicado))
-    return primero([...nativos(res), porComSpec(indicado)])
+    // Un `.cmd`/`.bat` indicado en Windows nunca va directo a execFile: primero lo nativo de su arbol y el guion por ComSpec al final.
+    if (esGuion(indicado)) candidatos.push(...nativos(directorioDe(directorioDe(indicado))), porComSpec('env', indicado))
+    else candidatos.push({ via: 'env', comando: indicado, prefijo: [], env: base, requiere: [indicado] })
   }
-
-  // Cada candidato dice que ficheros deben existir para usarlo.
-  const candidatos: (Lanzador & { requiere: string[] })[] = []
   if (entorno.plataforma === 'linux') {
     for (const ruta of [recursos === '' ? '' : `${recursos}/bin/orca-ide`, '/opt/Orca/resources/bin/orca-ide', '/usr/bin/orca-ide']) {
-      if (ruta !== '') candidatos.push({ comando: ruta, prefijo: [], env, requiere: [ruta] })
+      if (ruta !== '') candidatos.push({ via: 'orca-ide', comando: ruta, prefijo: [], env: base, requiere: [ruta] })
     }
+    candidatos.push(...nativos(recursos))
   } else if (recursos !== '') {
     candidatos.push(...nativos(recursos))
     const guion = `${recursos}${sep}bin${sep}${win ? 'orca.cmd' : 'orca'}`
-    candidatos.push(win ? porComSpec(guion) : { comando: guion, prefijo: [], env, requiere: [guion] })
+    candidatos.push(win ? porComSpec('cmd', guion) : { via: 'cmd', comando: guion, prefijo: [], env: base, requiere: [guion] })
   }
-  return primero(candidatos)
+  const vistos = new Set<string>()
+  return candidatos
+    .filter((c) => c.requiere.every((r) => entorno.existe(r)))
+    .filter((c) => {
+      const clave = JSON.stringify([c.comando, c.prefijo])
+      if (vistos.has(clave)) return false
+      vistos.add(clave)
+      return true
+    })
+    .map(({ requiere: _r, ...l }) => (l.via === 'cmd' && !win ? { ...l, via: 'bin' } : l))
 }
 
-async function ejecutorReal(comando: string, args: string[], opciones: { timeout: number; maxBuffer: number; env: Record<string, string>; windowsVerbatimArguments?: boolean }): Promise<string> {
+/** El primer candidato disponible (o `null`): lo que usaba la 0.5.0. */
+export function resolverCli(entorno: EntornoCli): Lanzador | null {
+  return resolverCandidatos(entorno)[0] ?? null
+}
+
+async function ejecutorReal(comando: string, args: string[], opciones: OpcionesEjecucion): Promise<string> {
   const { execFile } = await import('node:child_process')
   return new Promise<string>((resolve, reject) => {
-    execFile(comando, args, { ...opciones, windowsHide: true, encoding: 'utf8' }, (error, stdout, stderr) => {
+    const hijo = execFile(comando, args, { ...opciones, windowsHide: true, encoding: 'utf8' }, (error, stdout) => {
       if (error === null) return resolve(stdout)
-      const e = error as Error & { killed?: boolean; stderr?: unknown }
-      const linea = String(stderr ?? e.stderr ?? '').split('\n').find((l) => l.trim() !== '')
-      // Nunca el texto del error de Node: lleva la linea de comandos completa (rutas del equipo).
-      reject(new Error(e.killed === true ? 'tiempo de espera agotado' : linea !== undefined ? linea.trim().slice(0, 160) : 'el CLI terminó con error'))
-    })
+      const e = error as Error & { killed?: boolean; code?: unknown }
+      // El CLI sale con codigo distinto de cero al responder `ok: false` por stdout: esa respuesta es legitima y la lee quien llama.
+      if (e.killed !== true && String(stdout).trim() !== '') return resolve(stdout)
+      // Nunca el texto del error de Node ni stderr: llevan la linea de comandos y rutas del equipo.
+      if (e.killed === true) return reject(new ErrorCli('tiempo de espera agotado', 'timeout'))
+      if (typeof e.code === 'string' && ERRORES_DE_LANZAMIENTO.includes(e.code)) return reject(new ErrorCli('no se pudo lanzar el CLI de Orca', 'spawn-error'))
+      reject(new ErrorCli('el CLI de Orca terminó con error', `codigo:${typeof e.code === 'number' ? e.code : 1}`))
+    }) as { stdin?: { end(): void } | null }
+    // Ningun CLI debe quedarse esperando entrada.
+    try {
+      hijo.stdin?.end()
+    } catch {
+      // el hijo ya se cerro
+    }
   })
 }
 
@@ -153,37 +231,77 @@ export function lineaDeGuion(guion: string, args: readonly string[]): string {
 export type ClienteCli = {
   /** `result` del JSON del CLI. Rechaza con un motivo legible; con `environmentId` apunta a ese servidor. */
   leer(args: readonly string[], environmentId?: string): Promise<unknown>
+  /** Nombre de este equipo, o `null`. */
+  nombreLocal(): Promise<string | null>
+}
+
+/** Subcomando para el diagnostico: solo las dos primeras palabras si son minusculas simples (nunca rutas ni ids). */
+function subcomando(args: readonly string[]): string {
+  const palabras = args.slice(0, 2).filter((a) => /^[a-z][a-z-]*$/.test(a))
+  return palabras.length === 0 ? '?' : palabras.join(' ')
 }
 
 export function crearCli(deps: DepsCli = {}): ClienteCli {
   const ejecutar = deps.ejecutar ?? ejecutorReal
-  let lanzador: Promise<Lanzador | null> | undefined
-  const obtener = (): Promise<Lanzador | null> => {
-    lanzador ??= (deps.entorno !== undefined ? Promise.resolve(deps.entorno) : entornoConExistencia()).then((e) => (e === null ? null : resolverCli(e)))
-    return lanzador
+  const log = deps.log ?? ((): void => undefined)
+  let candidatos: Promise<Lanzador[]> | undefined
+  let verificado: Lanzador | null = null
+  const obtener = (): Promise<Lanzador[]> => {
+    candidatos ??= (deps.entorno !== undefined ? Promise.resolve(deps.entorno) : entornoConExistencia()).then((e) => (e === null ? [] : resolverCandidatos(e)))
+    return candidatos
   }
   return {
+    async nombreLocal() {
+      try {
+        const nombre = deps.hostname !== undefined ? await deps.hostname() : (await import('node:os')).hostname()
+        return nombre.trim() === '' ? null : nombre.trim()
+      } catch {
+        return null
+      }
+    },
     async leer(args, environmentId) {
       if (environmentId !== undefined && (environmentId === 'local' || !ID_ENTORNO.test(environmentId))) throw new Error('identificador de servidor no válido')
-      const l = await obtener()
-      if (l === null) throw new Error('el CLI de Orca no está disponible en este equipo')
+      const todos = await obtener()
+      if (todos.length === 0) throw new Error('el CLI de Orca no está disponible en este equipo')
       const propios = [...args, ...(environmentId === undefined ? [] : ['--environment', environmentId]), '--json']
-      const guion = l.script !== undefined
-      const completos = guion ? [...l.prefijo, lineaDeGuion(l.script!, propios)] : [...l.prefijo, ...propios]
-      const salida = await ejecutar(l.comando, completos, {
-        timeout: environmentId === undefined ? TIEMPO_LOCAL_MS : TIEMPO_REMOTO_MS,
-        maxBuffer: MAX_SALIDA,
-        env: l.env,
-        ...(guion ? { windowsVerbatimArguments: true } : {})
-      })
-      let datos: { ok?: unknown; result?: unknown; error?: { message?: unknown } }
-      try {
-        datos = JSON.parse(salida) as typeof datos
-      } catch {
-        throw new Error('el CLI de Orca devolvió una respuesta que no es JSON')
+      const sub = subcomando(args)
+      const orden = verificado === null ? todos : [verificado, ...todos.filter((c) => c !== verificado)]
+      const timeout = propios.includes('--environment') ? TIEMPO_REMOTO_MS : verificado === null ? TIEMPO_LOCAL_FRIO_MS : TIEMPO_LOCAL_MS
+      let intentos = 0
+      let ultimo = new ErrorCli('el CLI de Orca no respondió', 'spawn-error')
+      for (const l of orden) {
+        intentos++
+        const inicio = Date.now()
+        const cerrar = (fin: string): void => log(`cli via=${l.via} cmd=${sub} ms=${Date.now() - inicio} fin=${fin}`)
+        let salida: string
+        try {
+          const guion = l.script !== undefined
+          const completos = guion ? [...l.prefijo, lineaDeGuion(l.script!, propios)] : [...l.prefijo, ...propios]
+          salida = await ejecutar(l.comando, completos, { timeout, maxBuffer: MAX_SALIDA, env: l.env, ...(guion ? { windowsVerbatimArguments: true } : {}) })
+        } catch (error) {
+          const e = error instanceof ErrorCli ? error : new ErrorCli('no se pudo lanzar el CLI de Orca', 'spawn-error')
+          cerrar(e.fin)
+          // Un lanzador verificado que deja de arrancar (ENOENT, EINVAL) pierde la cache.
+          if (e.fin === 'spawn-error' && verificado === l) verificado = null
+          ultimo = e
+          continue
+        }
+        let datos: { ok?: unknown; result?: unknown; error?: { message?: unknown } }
+        try {
+          datos = JSON.parse(salida) as typeof datos
+          if (datos === null || typeof datos !== 'object') throw new Error('no es un objeto')
+        } catch {
+          cerrar('no-json')
+          ultimo = new ErrorCli('el CLI de Orca devolvió una respuesta que no es JSON', 'no-json')
+          continue
+        }
+        // Respondio JSON de Orca: este metodo funciona, y un `ok: false` es respuesta legitima (no se prueba otro binario).
+        cerrar('ok')
+        verificado = l
+        if (datos.ok === false) throw new ErrorCli(String(datos.error?.message ?? 'el CLI de Orca rechazó la consulta').slice(0, 160), 'ok-false')
+        return datos.result
       }
-      if (datos.ok === false) throw new Error(String(datos.error?.message ?? 'el CLI de Orca rechazó la consulta').slice(0, 160))
-      return datos.result
+      throw new ErrorCli(intentos > 1 ? `${ultimo.message} (tras probar ${intentos} métodos)` : ultimo.message, ultimo.fin)
     }
   }
 }

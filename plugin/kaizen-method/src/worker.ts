@@ -2,7 +2,7 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import { CICLO_AGENTE, CICLO_CLAVE, CICLO_HORARIO, CICLO_NOMBRE, CICLO_PREFIJO, CICLO_PROMPT, CICLO_ZONA } from './ciclo'
 import { comandosDeHerramienta, evaluar, extrasDelAjuste } from './guard'
 import { resumenDeReglas } from './reglas'
-import { crearCli, type DepsCli } from './cli'
+import { crearCli, sanearMotivo, type DepsCli } from './cli'
 import { registrarRemoto } from './remoto'
 import type { CicloVista, EstadoFlota, EstadoPanel, FilaFlota, VetoVista } from './protocol'
 
@@ -69,6 +69,8 @@ function vetoValido(v: unknown): v is VetoVista {
 }
 
 export default function activate(orca: OrcaWorkerApi, deps: DepsCli = {}): void {
+  // Todo lo que va a orca.log pasa por `sanearMotivo`, salvo las lineas del diagnostico del CLI (ya compactas y sin datos privados).
+  const escribir = (m: string): void => orca.log(sanearMotivo(m))
   const cli = crearCli({ ...deps, log: deps.log ?? ((linea) => orca.log(linea)) })
   // Los patrones extra se leen fuera del hook y se guardan en memoria: el hook decide
   // sin esperar nada, asi que un fallo al leer el ajuste nunca convierte un deniego en un paso.
@@ -77,7 +79,7 @@ export default function activate(orca: OrcaWorkerApi, deps: DepsCli = {}): void 
     try {
       extras = extrasDelAjuste(await orca.settings.get('patronesProhibidos'))
     } catch (error) {
-      orca.log(`no se pudo leer patronesProhibidos; rige solo la lista del metodo: ${String(error)}`)
+      escribir(`no se pudo leer patronesProhibidos; rige solo la lista del metodo: ${String(error)}`)
     }
   }
   void cargarExtras()
@@ -96,7 +98,7 @@ export default function activate(orca: OrcaWorkerApi, deps: DepsCli = {}): void 
       const previos = Array.isArray(guardado) ? guardado.filter(vetoValido) : []
       vetos = [...vetos, ...previos].slice(0, MAX_VETOS)
     } catch (error) {
-      orca.log(`no se pudo leer el historial de vetos: ${String(error)}`)
+      escribir(`no se pudo leer el historial de vetos: ${String(error)}`)
     }
     try {
       const c = (await orca.storage.get(CLAVE_CONTADORES)) as { inspeccionados?: unknown; vetos?: unknown } | null
@@ -105,7 +107,7 @@ export default function activate(orca: OrcaWorkerApi, deps: DepsCli = {}): void 
         if (typeof c.vetos === 'number') vetosTotal += c.vetos
       }
     } catch (error) {
-      orca.log(`no se pudieron leer los contadores: ${String(error)}`)
+      escribir(`no se pudieron leer los contadores: ${String(error)}`)
     }
   })()
   // Copia los contadores al almacenamiento DESPUES de decidir: el hook no espera nada y un fallo solo pierde el registro.
@@ -116,7 +118,7 @@ export default function activate(orca: OrcaWorkerApi, deps: DepsCli = {}): void 
       try {
         await orca.storage.set(CLAVE_CONTADORES, { inspeccionados, vetos: vetosTotal } as never)
       } catch (error) {
-        orca.log(`no se pudieron guardar los contadores: ${String(error)}`)
+        escribir(`no se pudieron guardar los contadores: ${String(error)}`)
       }
     })
   }
@@ -133,7 +135,7 @@ export default function activate(orca: OrcaWorkerApi, deps: DepsCli = {}): void 
       try {
         await orca.storage.set(CLAVE_VETOS, vetos as never)
       } catch (error) {
-        orca.log(`no se pudo guardar el historial de vetos: ${String(error)}`)
+        escribir(`no se pudo guardar el historial de vetos: ${String(error)}`)
       }
     })
   }
@@ -142,7 +144,7 @@ export default function activate(orca: OrcaWorkerApi, deps: DepsCli = {}): void 
     inspeccion()
     const veredicto = evaluar(event.text, extras)
     if (veredicto !== undefined) {
-      orca.log(`terminal.send denegado en ${event.terminalId} (regla ${veredicto.id})`)
+      escribir(`terminal.send denegado en ${event.terminalId} (regla ${veredicto.id})`)
       registrarVeto('terminal.send', veredicto.forma, veredicto.motivo)
       return { deny: veredicto.motivo }
     }
@@ -154,7 +156,7 @@ export default function activate(orca: OrcaWorkerApi, deps: DepsCli = {}): void 
     for (const comando of comandosDeHerramienta(event.input)) {
       const veredicto = evaluar(comando, extras)
       if (veredicto !== undefined) {
-        orca.log(`agent.tool.before denegado (${event.agent}, ${event.tool}; regla ${veredicto.id})`)
+        escribir(`agent.tool.before denegado (${event.agent}, ${event.tool}; regla ${veredicto.id})`)
         registrarVeto('agent.tool.before', veredicto.forma, veredicto.motivo)
         return { deny: veredicto.motivo }
       }
@@ -269,16 +271,16 @@ export default function activate(orca: OrcaWorkerApi, deps: DepsCli = {}): void 
     const avisos: string[] = []
     const motivo = (e: unknown): string => {
       const r = e as { message?: unknown; code?: unknown }
-      const texto = String(r?.message ?? e).slice(0, 120)
+      const texto = sanearMotivo(r?.message ?? e).slice(0, 120)
       return typeof r?.code === 'string' ? `${texto} (${r.code})` : texto
     }
     const lecturaOk = lecturaWs.status === 'fulfilled'
     if (lecturaWs.status === 'rejected') {
-      orca.log(`workspace.list no respondio: ${String(lecturaWs.reason)}`)
+      escribir(`workspace.list no respondio: ${String(lecturaWs.reason)}`)
       avisos.push(`No se pudo leer workspace.list: ${motivo(lecturaWs.reason)}`)
     }
     if (lecturaPr.status === 'rejected') {
-      orca.log(`project.list no respondio: ${String(lecturaPr.reason)}`)
+      escribir(`project.list no respondio: ${String(lecturaPr.reason)}`)
       avisos.push(`No se pudo leer project.list: ${motivo(lecturaPr.reason)}`)
     }
     const lista = lecturaWs.status === 'fulfilled' ? lecturaWs.value : undefined

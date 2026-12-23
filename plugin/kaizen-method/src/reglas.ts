@@ -474,8 +474,12 @@ export const LITERALES_NO_ORDEN: readonly { categoria: string; valores: readonly
     valores: ["${}${}${}", "${}${}app.asar.unpacked", "${}${}out${}cli${}index.js", "${}/MacOS/Orca", "?", "BUN_BE_BUN", "BUN_OPTIONS", "COMSPEC", "EACCES", "EINVAL", "ELECTRON_RUN_AS_NODE", "ENOENT", "EPERM", "NODE_OPTIONS", "ORCA_CLI_HANDOFF", "Orca", "Orca.exe", "bin", "bun-aot", "codigo:${}", "electron-node", "no-json", "node:os", "ok", "ok-false", "orca-ide", "runtime", "spawn-error"]
   },
   {
+    categoria: "saneado de motivos de error y traduccion de codigos del CLI de Orca (cli.ts): marcas de redaccion, rutas prohibidas y motivos seguros",
+    valores: ["$1[ruta]", ".", "..", "/${}", "/bin/orca", "[ruta]", "[url]", "[valor]", "acceso no autorizado", "connection_failed", "invalid_argument", "nodo no alcanzable", "runtime_unavailable", "unauthorized", "unreachable"]
+  },
+  {
     categoria: "expresion",
-    valores: ["\\s+", "\\r?\\n", "\\\\([\"\\\\$`])", "^\\d+$", "^.*[\\\\/]", "^[A-Za-z_]\\w*=", "^-[A-Za-z]+$", "^-[0-9A-Za-z]", "^[-+]", "[oO]$", "^\\+[oO]$", "^-(c|co|com|comm|comma|comman|command)$", "[\"%!&|<>^]", "\\.(cmd|bat)$", "^[A-Za-z0-9._-]+$", "^[A-Za-z0-9._=:-]+$", "^[A-Za-z]:[\\\\/]", "[\\u0000-\\u001f\\u007f]", "^[a-z][a-z-]*$", "^orca-runtime(\\.exe)?$"]
+    valores: ["\\s+", "\\r?\\n", "\\\\([\"\\\\$`])", "^\\d+$", "^.*[\\\\/]", "^[A-Za-z_]\\w*=", "^-[A-Za-z]+$", "^-[0-9A-Za-z]", "^[-+]", "[oO]$", "^\\+[oO]$", "^-(c|co|com|comm|comma|comman|command)$", "[\"%!&|<>^]", "\\.(cmd|bat)$", "^[A-Za-z0-9._-]+$", "^[A-Za-z0-9._=:-]+$", "^[A-Za-z]:[\\\\/]", "[\\u0000-\\u001f\\u007f]", "^[a-z][a-z-]*$", "^orca-runtime(\\.exe)?$", "(?:\\b[A-Za-z]:[\\\\/]|\\\\\\\\)\\S*", "[a-z][a-z0-9+.-]*:\\/\\/\\S+", "\\/", "\\b[A-Za-z_][A-Za-z0-9_]*=\\S+", "^[a-z0-9_.-]{1,48}$", "(^|[\\s\"'(=:,;])\\/[^\\s\"')]*"]
   }
 ]
 

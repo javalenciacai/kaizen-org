@@ -478,8 +478,12 @@ export const LITERALES_NO_ORDEN: readonly { categoria: string; valores: readonly
     valores: ["$1[ruta]", ".", "..", "/${}", "/bin/orca", "[ruta]", "[url]", "[valor]", "acceso no autorizado", "connection_failed", "invalid_argument", "nodo no alcanzable", "runtime_unavailable", "unauthorized", "unreachable"]
   },
   {
+    categoria: "variables heredadas que se quitan del entorno del lanzador del CLI de Orca (cli.ts)",
+    valores: ["NODE_REPL_EXTERNAL_MODULE", "ORCA_NODE_OPTIONS", "ORCA_NODE_REPL_EXTERNAL_MODULE", "ORCA_APP_EXECUTABLE", "ORCA_APP_EXECUTABLE_NEEDS_APP_ROOT", "ORCA_CLI_ELECTRON_EXECUTABLE", "ORCA_CLI_APP_ROOT", "ORCA_APP_RESOURCES_PATH", "ORCA_WINDOWS_PACKAGED_CLI_LAUNCHER"]
+  },
+  {
     categoria: "expresion",
-    valores: ["\\s+", "\\r?\\n", "\\\\([\"\\\\$`])", "^\\d+$", "^.*[\\\\/]", "^[A-Za-z_]\\w*=", "^-[A-Za-z]+$", "^-[0-9A-Za-z]", "^[-+]", "[oO]$", "^\\+[oO]$", "^-(c|co|com|comm|comma|comman|command)$", "[\"%!&|<>^]", "\\.(cmd|bat)$", "^[A-Za-z0-9._-]+$", "^[A-Za-z0-9._=:-]+$", "^[A-Za-z]:[\\\\/]", "[\\u0000-\\u001f\\u007f]", "^[a-z][a-z-]*$", "^orca-runtime(\\.exe)?$", "(?:\\b[A-Za-z]:[\\\\/]|\\\\\\\\)\\S*", "[a-z][a-z0-9+.-]*:\\/\\/\\S+", "\\/", "\\b[A-Za-z_][A-Za-z0-9_]*=\\S+", "^[a-z0-9_.-]{1,48}$", "(^|[\\s\"'(=:,;])\\/[^\\s\"')]*"]
+    valores: ["\\s+", "\\r?\\n", "\\\\([\"\\\\$`])", "^\\d+$", "^.*[\\\\/]", "^[A-Za-z_]\\w*=", "^-[A-Za-z]+$", "^-[0-9A-Za-z]", "^[-+]", "[oO]$", "^\\+[oO]$", "^-(c|co|com|comm|comma|comman|command)$", "[\"%!&|<>^]", "\\.(cmd|bat)$", "^[A-Za-z0-9._-]+$", "^[A-Za-z0-9._=:-]+$", "^[A-Za-z]:[\\\\/]", "[\\u0000-\\u001f\\u007f]", "^[a-z][a-z-]*$", "^orca-runtime(\\.exe)?$", "(?:\\b[A-Za-z]:[\\\\/]|\\\\\\\\)\\S*", "[a-z][a-z0-9+.-]*:\\/\\/\\S+", "\\/", "\\b[A-Za-z_][A-Za-z0-9_]*=\\S+", "^[a-z0-9_.-]{1,48}$", "(^|[\\s\"'(=:,;])\\/[^\\s\"')]*", "\\b[A-Za-z_][A-Za-z0-9_]*\\s*=\\s*(?:\"[^\"]*\"|'[^']*'|\\S+)", "\"(?:[a-z][a-z0-9+.-]*:\\/\\/)[^\"]*\"|'(?:[a-z][a-z0-9+.-]*:\\/\\/)[^']*'|[a-z][a-z0-9+.-]*:\\/\\/\\S+", "\"(?:[A-Za-z]:[\\\\/]|\\\\\\\\|\\/)[^\"]*\"", "'(?:[A-Za-z]:[\\\\/]|\\\\\\\\|\\/)[^']*'", "(?:[A-Za-z]:[\\\\/]|\\\\\\\\[^\\s\\\\/]+[\\\\/])[^\\r\\n\"';,)]*", "(?:^|(?<=[\\s(:,]))\\/[A-Za-z0-9._-]+(?:\\/[A-Za-z0-9._ -]*[A-Za-z0-9._-]+)*", "\\S*\\\\\\S*"]
   }
 ]
 

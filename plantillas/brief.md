@@ -39,6 +39,9 @@
   - **Texto literal.** Respeta la ortografía del idioma y copia del fichero los acentos, las comillas y los espacios exactos. Antes de despachar, busca letras ajenas al alfabeto latino con una herramienta. Excluye la puntuación y los símbolos legítimos del brief porque un escaneo que marca de más enseña a ignorar la herramienta. Un fallo invisible al leer solo se detecta con una herramienta. Una comprobación que depende de estar atento se cumple por descuido.
   - **Hash.** Calcula el hash del texto tal cual está en el fichero, incluido su salto de línea final. Si lo calculas de otra forma, la diferencia no constituye un fallo de la entrega.
   - **Base de comparación.** Para decidir si la entrega cumple, compara el bloque con el de la etiqueta que cita la guía. Mide el desfase respecto de la última etiqueta publicada y repórtalo como hallazgo de seguimiento, sin penalizar la entrega.
+- **Si el encargo incluye un salto mayor de dependencias o un cambio de versión de runtime**, exige además:
+  - Un smoke de integración real; no se cierra con solo pruebas unitarias con mocks, que ocultan APIs eliminadas o cambiadas en la nueva versión mayor.
+  - Una matriz de alineación de runtime en todos los destinos de despliegue: CI, contenedor o buildpack, descriptor del PaaS, `engines`, archivo de versión y tipos.
 - Ordena las comprobaciones en tres capas según la [plantilla de veredicto](veredicto.md). Comprueba primero el texto acordado, después la veracidad de lo afirmado y por último el alcance previsto.
 - [ ] `<comando>` → exit `0`
 - [ ] `<comando>` → exit `0`
@@ -46,6 +49,8 @@
 
 ## 8. Criterio de cierre (`done-means`)
 El mensaje del commit debe describir lo que entrega el texto final. Publicar un mensaje que lo contradice equivale a publicar una nota que miente.
+
+El tiempo de ciclo que se reporte se deriva de los timestamps reales del Item (creación → cierre), no de una estimación a ojo.
 
 1. Entregables comprometidos en un commit limpio en la rama del worktree (nunca en `main`).
 2. Todas las evidencias en verde, con la salida real pegada.

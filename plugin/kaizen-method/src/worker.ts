@@ -1,7 +1,8 @@
 import type { OrcaWorkerApi } from 'orca/worker'
-import { CICLO_AGENTE, CICLO_CLAVE, CICLO_HORARIO, CICLO_NOMBRE, CICLO_PROMPT, CICLO_ZONA } from './ciclo'
+import { CICLO_AGENTE, CICLO_CLAVE, CICLO_HORARIO, CICLO_NOMBRE, CICLO_PREFIJO, CICLO_PROMPT, CICLO_ZONA } from './ciclo'
 import { comandosDeHerramienta, evaluar, extrasDelAjuste } from './guard'
-import type { EstadoPanel, VetoVista } from './protocol'
+import { resumenDeReglas } from './reglas'
+import type { CicloVista, EstadoFlota, EstadoPanel, FilaFlota, VetoVista } from './protocol'
 
 const PROYECTO_POR_DEFECTO = 'kaizen-org'
 
@@ -11,13 +12,47 @@ const MAX_VETOS = 20
 const MAX_TEXTO_VETO = 160
 const MAX_MOTIVO_VETO = 240
 
+// Contadores del guardia: se vuelcan al almacenamiento por lotes para no gastar el presupuesto de 2 s de los hooks.
+// Un veto se vuelca al instante; una inspeccion permitida, cada LOTE_INSPECCIONES o si pasaron ESPERA_VOLCADO_MS desde el ultimo volcado.
+const CLAVE_CONTADORES = 'contadores'
+const LOTE_INSPECCIONES = 25
+const ESPERA_VOLCADO_MS = 5000
+
+// Flota: filas visibles como maximo (el esquema de paneles admite 5000 nodos por render).
+const MAX_FILAS_FLOTA = 40
+const RANGO_ESTADO: Record<string, number> = { permission: 0, working: 1, active: 2, done: 3, inactive: 4 }
+
 const SIN_CICLO =
   'No hay ciclo Kaizen activado en este Orca. Para activarlo usa el comando "Kaizen: activar el ciclo semanal" de la paleta.'
 
-// El ciclo se reconoce por su nombre, el mismo criterio con el que lo busca "activar": el que importa
-// el bot tambien lo lleva y no es obra del plugin. Nunca por posicion en la lista.
-function esDelCiclo(a: { name: string }): boolean {
+// Un ciclo del metodo se reconoce por el prefijo `Kaizen ·` de su nombre (el diario del bot y el semanal del plugin),
+// el mismo criterio en el comando de estado, en "activar" y en el panel. Nunca por posicion en la lista.
+function esKaizen(a: { name: string }): boolean {
+  return a.name.trim().startsWith(CICLO_PREFIJO)
+}
+
+// El ciclo semanal del plugin en concreto (el que "activar" puede activar o crear).
+function esElSemanal(a: { name: string }): boolean {
   return a.name === CICLO_NOMBRE
+}
+
+function corta(ms: number | null): string | null {
+  if (ms === null) return null
+  const texto = new Date(ms).toLocaleString('es-CO', { timeZone: CICLO_ZONA, hour12: false, day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
+  return `${texto} (${CICLO_ZONA})`
+}
+
+function vistaDeCiclo(a: { name: string; enabled: boolean; nextRunAt: number | null; lastRunAt: number | null }): CicloVista {
+  return { name: a.name, enabled: a.enabled, proxima: corta(a.nextRunAt), ultima: corta(a.lastRunAt), nextRunAt: a.nextRunAt, lastRunAt: a.lastRunAt }
+}
+
+/** `local`, `ssh:usuario@maquina` o `runtime:nombre` en una etiqueta corta; sin usuario. */
+function etiquetaDeHost(hostId: string | null): string {
+  if (hostId === null || hostId === 'local') return 'local'
+  const tipo = hostId.split(':')[0] ?? hostId
+  const resto = hostId.slice(tipo.length + 1)
+  const nombre = (resto.split('@').pop() ?? resto).slice(0, 24)
+  return nombre === '' ? tipo : `${tipo} · ${nombre}`
 }
 
 function fecha(ms: number | null): string {
@@ -48,6 +83,10 @@ export default function activate(orca: OrcaWorkerApi): void {
   // Historial de vetos: en memoria para que el hook no espere nada y copiado al almacenamiento despues
   // de decidir. Si el almacenamiento falla, el veto se aplica igual y solo se pierde el registro.
   let vetos: VetoVista[] = []
+  let inspeccionados = 0
+  let vetosTotal = 0
+  let sinVolcar = 0
+  let ultimoVolcado = Date.now()
   const cargados = (async (): Promise<void> => {
     try {
       const guardado = await orca.storage.get(CLAVE_VETOS)
@@ -56,9 +95,37 @@ export default function activate(orca: OrcaWorkerApi): void {
     } catch (error) {
       orca.log(`no se pudo leer el historial de vetos: ${String(error)}`)
     }
+    try {
+      const c = (await orca.storage.get(CLAVE_CONTADORES)) as { inspeccionados?: unknown; vetos?: unknown } | null
+      if (c !== null && typeof c === 'object') {
+        if (typeof c.inspeccionados === 'number') inspeccionados += c.inspeccionados
+        if (typeof c.vetos === 'number') vetosTotal += c.vetos
+      }
+    } catch (error) {
+      orca.log(`no se pudieron leer los contadores: ${String(error)}`)
+    }
   })()
+  // Copia los contadores al almacenamiento DESPUES de decidir: el hook no espera nada y un fallo solo pierde el registro.
+  const volcar = (): void => {
+    sinVolcar = 0
+    ultimoVolcado = Date.now()
+    void cargados.then(async () => {
+      try {
+        await orca.storage.set(CLAVE_CONTADORES, { inspeccionados, vetos: vetosTotal } as never)
+      } catch (error) {
+        orca.log(`no se pudieron guardar los contadores: ${String(error)}`)
+      }
+    })
+  }
+  const inspeccion = (): void => {
+    inspeccionados += 1
+    sinVolcar += 1
+    if (sinVolcar >= LOTE_INSPECCIONES || Date.now() - ultimoVolcado >= ESPERA_VOLCADO_MS) volcar()
+  }
   const registrarVeto = (via: string, forma: string, motivo: string): void => {
+    vetosTotal += 1
     vetos = [{ at: Date.now(), via, forma: forma.slice(0, MAX_TEXTO_VETO), motivo: motivo.slice(0, MAX_MOTIVO_VETO) }, ...vetos].slice(0, MAX_VETOS)
+    volcar()
     void cargados.then(async () => {
       try {
         await orca.storage.set(CLAVE_VETOS, vetos as never)
@@ -69,6 +136,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
 
   orca.hooks.on('terminal.send', (event) => {
+    inspeccion()
     const veredicto = evaluar(event.text, extras)
     if (veredicto !== undefined) {
       orca.log(`terminal.send denegado en ${event.terminalId} (regla ${veredicto.id})`)
@@ -79,6 +147,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   orca.hooks.on('agent.tool.before', (event) => {
+    inspeccion()
     for (const comando of comandosDeHerramienta(event.input)) {
       const veredicto = evaluar(comando, extras)
       if (veredicto !== undefined) {
@@ -101,13 +170,14 @@ export default function activate(orca: OrcaWorkerApi): void {
     const avisoLista = truncated
       ? ' Aviso: la lista de automatizaciones viene truncada; puede haber copias que no se ven.'
       : ''
-    const iguales = automations.filter(esDelCiclo)
-    if (iguales.some((a) => a.enabled)) {
-      return aviso(`El ciclo ya existe y esta activo; no se crea un duplicado.${avisoLista}`)
+    const existentes = automations.filter(esKaizen)
+    if (existentes.some((a) => a.enabled)) {
+      const nombres = existentes.filter((a) => a.enabled).map((a) => a.name).join(', ')
+      return aviso(`El ciclo Kaizen (${nombres}) ya existe y esta activo; no se crea un duplicado.${avisoLista}`)
     }
-    const desactivada = iguales[0]
+    const desactivada = existentes.find(esElSemanal)
     if (desactivada) {
-      // Ciclo importado en pausa: esta activacion es la decision explicita del Owner.
+      // Ciclo semanal importado en pausa: esta activacion es la decision explicita del Owner.
       await orca.host.call('notifications.show', {
         title: 'Kaizen: ciclo semanal',
         body: 'El ciclo existe desactivado. Se va a ACTIVAR (lunes 08:00 America/Bogota); si no es lo que quieres, desactivalo en Automatizaciones.'
@@ -120,6 +190,11 @@ export default function activate(orca: OrcaWorkerApi): void {
         updated
           ? `Ciclo activado: corre los lunes a las 08:00 (${CICLO_ZONA}).${avisoLista}`
           : `No se activo el ciclo (${reason ?? 'sin motivo'}); sigue desactivado. Habilitalo en Automatizaciones.${avisoLista}`
+      )
+    }
+    if (existentes.length > 0) {
+      return aviso(
+        `Ya hay un ciclo Kaizen configurado en este Orca pero desactivado (${existentes.map((a) => a.name).join(', ')}); no se crea otro. Activalo en Automatizaciones.${avisoLista}`
       )
     }
     if (truncated) {
@@ -152,8 +227,8 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   orca.commands.register('kaizen.estadoCiclo', async () => {
     const { automations, truncated } = await orca.host.call('automation.list', {})
-    // Solo el ciclo del plugin: las demas automatizaciones del Orca no son asunto del metodo.
-    const ciclos = automations.filter(esDelCiclo)
+    // Solo los ciclos `Kaizen ·` (diarios o semanales): las demas automatizaciones del Orca no son asunto del metodo.
+    const ciclos = automations.filter(esKaizen)
     const lineas =
       ciclos.length === 0
         ? [SIN_CICLO]
@@ -166,14 +241,65 @@ export default function activate(orca: OrcaWorkerApi): void {
     return cuerpo
   })
 
-  // Panel lateral: mismo criterio de identificacion del ciclo que el comando de estado (esDelCiclo).
+  // Panel lateral: mismo criterio de identificacion de ciclos que el comando de estado (esKaizen).
   orca.panels.handle('kaizen.estado', async (): Promise<EstadoPanel> => {
     await cargados
     const { automations, truncated } = await orca.host.call('automation.list', {})
-    const ciclos = automations
-      .filter(esDelCiclo)
-      .map((a) => ({ name: a.name, enabled: a.enabled, nextRunAt: a.nextRunAt, lastRunAt: a.lastRunAt }))
-    return { ciclos, truncated, vetos }
+    const ciclos = automations.filter(esKaizen).map(vistaDeCiclo)
+    return {
+      leidoEn: corta(Date.now()) ?? '',
+      ciclos,
+      truncated,
+      vetos,
+      guardia: { reglas: resumenDeReglas(), locales: extras.length, inspeccionados, vetosTotal }
+    }
+  })
+
+  // Flota: workspaces de todos los hosts que este Orca alcanza, con su estado. Solo lectura.
+  orca.panels.handle('kaizen.flota', async (): Promise<EstadoFlota> => {
+    const lista = await orca.host.call('workspace.list', { includeStatus: true })
+    let proyectos: { id: string; name: string; hostId: string | null }[] = []
+    let truncated = lista.truncated
+    try {
+      const p = await orca.host.call('project.list', {})
+      proyectos = p.projects
+      truncated = truncated || p.truncated
+    } catch (error) {
+      orca.log(`project.list no respondio: ${String(error)}`)
+      truncated = true
+    }
+    const nombreDe = (id: string | null | undefined): string | undefined => proyectos.find((p) => p.id === id)?.name
+    const filas: FilaFlota[] = lista.workspaces.map((w) => ({
+      id: w.id,
+      host: etiquetaDeHost(w.hostId),
+      proyecto: w.project ?? nombreDe(w.projectId) ?? w.name,
+      workspace: w.name,
+      rama: w.branch ?? '-',
+      estado: w.status?.state ?? 'inactive',
+      lastActivityAt: w.status?.lastActivityAt ?? null
+    }))
+    const rango = (e: string): number => RANGO_ESTADO[e] ?? 5
+    filas.sort((a, b) => rango(a.estado) - rango(b.estado) || (b.lastActivityAt ?? 0) - (a.lastActivityAt ?? 0))
+    const hosts = new Set<string>([...lista.workspaces.map((w) => etiquetaDeHost(w.hostId)), ...proyectos.map((p) => etiquetaDeHost(p.hostId))])
+    return {
+      filas: filas.slice(0, MAX_FILAS_FLOTA),
+      ocultas: Math.max(0, filas.length - MAX_FILAS_FLOTA),
+      nodos: Math.max(1, hosts.size),
+      enEjecucion: filas.filter((f) => f.estado === 'working').length,
+      piden: filas.filter((f) => f.estado === 'permission').length,
+      truncated,
+      statusTruncated: lista.statusTruncated === true,
+      soloLocal: filas.every((f) => f.host === 'local')
+    }
+  })
+
+  orca.panels.handle('kaizen.abrir', async ({ workspaceId }) => {
+    try {
+      await orca.host.call('workspace.open', { workspaceId })
+      return { mensaje: 'Workspace abierto.' }
+    } catch (error) {
+      return { mensaje: `No se pudo abrir el workspace: ${String((error as Error).message ?? error)}` }
+    }
   })
 
   // El boton hace exactamente lo que el comando de paleta: misma funcion, mismas guardas y mismos mensajes.

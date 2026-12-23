@@ -439,11 +439,19 @@ export const LITERALES_NO_ORDEN: readonly { categoria: string; valores: readonly
   },
   {
     categoria: "hook, comando, ajuste y llamada del anfitrion",
-    valores: ["terminal.send", "agent.tool.before", "kaizen.activarCiclo", "kaizen.estadoCiclo", "patronesProhibidos", "proyecto", "automation.list", "automation.update", "automation.create", "project.list", "notifications.show", "kaizen.estado", "kaizen.activar", "vetos"]
+    valores: ["terminal.send", "agent.tool.before", "kaizen.activarCiclo", "kaizen.estadoCiclo", "patronesProhibidos", "proyecto", "automation.list", "automation.update", "automation.create", "project.list", "notifications.show", "kaizen.estado", "kaizen.activar", "kaizen.flota", "kaizen.abrir", "vetos", "workspace.list", "workspace.open", "contadores"]
   },
   {
     categoria: "identificador del ciclo semanal",
-    valores: ["kaizen-org", "antigravity", "America/Bogota", "es-CO", "kaizen-method:ciclo-semanal:v1"]
+    valores: ["kaizen-org", "antigravity", "America/Bogota", "es-CO", "kaizen-method:ciclo-semanal:v1", "Kaizen ·"]
+  },
+  {
+    categoria: "estado de un workspace (workspace.list), host y valores de formato de fecha",
+    valores: ["working", "permission", "active", "inactive", "local", "2-digit", "Workspace abierto."]
+  },
+  {
+    categoria: "separadores de los textos del panel y de los comandos",
+    valores: ["@", ", ", "${} · ${}", "${} (${})"]
   },
   {
     categoria: "mensaje corto",
@@ -587,3 +595,8 @@ export function bloqueMotivo(id: string, reglas: readonly Regla[] = REGLAS): str
 
 /** Fila cuyo motivo se muestra de ejemplo en el README. */
 export const FILA_DEL_EJEMPLO = 'git-reset-hard'
+
+/** Vista corta de las filas armadas para el panel: id, nombre y las formas que cada una deniega. */
+export function resumenDeReglas(reglas: readonly Regla[] = REGLAS): { id: string; nombre: string; formas: string }[] {
+  return reglas.map((r) => ({ id: r.id, nombre: r.nombre, formas: r.patrones.join(' / ') }))
+}

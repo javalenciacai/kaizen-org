@@ -1,5 +1,7 @@
 // Definicion del Ciclo de Gobierno semanal que activa el comando de la paleta.
 
+// Todo ciclo del metodo lleva este prefijo (el diario del bot y el semanal del plugin).
+export const CICLO_PREFIJO = 'Kaizen ·'
 export const CICLO_NOMBRE = 'Kaizen · Ciclo de Gobierno semanal'
 export const CICLO_CLAVE = 'kaizen-method:ciclo-semanal:v1'
 export const CICLO_AGENTE = 'antigravity'

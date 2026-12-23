@@ -1,18 +1,56 @@
 import { afterEach, assert, mockHost, mount, test, type TestPanel } from 'orca/testing'
+import { readFileSync } from 'node:fs'
 import * as panelModule from './panel'
-import { INSTRUCCION_IMPORTAR } from './panel'
+import { INSTRUCCION_IMPORTAR, VERSION_PLUGIN } from './panel'
 
 let panel: TestPanel | undefined
 afterEach(() => panel?.unmount())
 
-const CICLO = { name: 'Kaizen · Ciclo de Gobierno semanal', enabled: true, nextRunAt: Date.UTC(2026, 11, 21, 13, 0), lastRunAt: null }
+const DIARIO = { name: 'Kaizen · Mejora Continua diaria', enabled: true, proxima: '23/12, 21:00 (America/Bogota)', ultima: '22/12, 21:00 (America/Bogota)', nextRunAt: 1, lastRunAt: 2 }
+const SEMANAL = { name: 'Kaizen · Ciclo de Gobierno semanal', enabled: false, proxima: null, ultima: null, nextRunAt: null, lastRunAt: null }
 const VETO = { at: Date.UTC(2026, 11, 18, 15, 30), via: 'terminal.send', forma: 'rm -rf / rm -fr', motivo: 'Kaizen [rm-rf]: se denego.' }
-
-const montar = (estado: unknown, activar: unknown = { mensaje: 'Ciclo activado.' }) => {
-  const host = mockHost({ requests: { 'kaizen.estado': () => estado, 'kaizen.activar': () => activar } as never })
-  return mount(panelModule, { host })
+const GUARDIA = {
+  reglas: [
+    { id: 'rm-rf', nombre: 'rm -rf', formas: 'rm -rf / rm -fr' },
+    { id: 'mkfs', nombre: 'mkfs', formas: 'mkfs' }
+  ],
+  locales: 1,
+  inspeccionados: 148,
+  vetosTotal: 0
+}
+const estadoDe = (ciclos: unknown[] = [], vetos: unknown[] = [], extra: object = {}) => ({
+  leidoEn: '23/12, 10:32 (America/Bogota)',
+  ciclos,
+  truncated: false,
+  vetos,
+  guardia: GUARDIA,
+  ...extra
+})
+const FLOTA = {
+  filas: [
+    { id: 'w2', host: 'runtime · vm', proyecto: 'Reportia', workspace: 'reportia-main', rama: 'main', estado: 'permission', lastActivityAt: 1000 },
+    { id: 'w1', host: 'local', proyecto: 'kaizen-org', workspace: 'diag-panel', rama: 'feat', estado: 'working', lastActivityAt: 2000 }
+  ],
+  ocultas: 0,
+  nodos: 2,
+  enEjecucion: 1,
+  piden: 1,
+  truncated: false,
+  statusTruncated: false,
+  soloLocal: false
+}
+const montar = (e: unknown, f: unknown = FLOTA, extras: Record<string, unknown> = {}, persisted?: { plugin: Record<string, unknown> }) => {
+  const host = mockHost({
+    requests: { 'kaizen.estado': () => e, 'kaizen.flota': () => f, 'kaizen.activar': () => ({ mensaje: 'Ciclo activado.' }), 'kaizen.abrir': () => ({ mensaje: 'Workspace abierto.' }), ...extras } as never
+  })
+  return mount(panelModule, { host, persisted })
 }
 const texto = (p: TestPanel): string => JSON.stringify(p.tree())
+
+test('la version del panel es la del manifiesto', () => {
+  const m = JSON.parse(readFileSync(new URL('../orca-plugin.json', import.meta.url), 'utf8')) as { version: string }
+  assert.equal(VERSION_PLUGIN, m.version)
+})
 
 test('la instruccion de importacion apunta al paquete del repo y no promete crear el bot sin el Owner', () => {
   assert.match(INSTRUCCION_IMPORTAR, /export-bot\/kaizen/)
@@ -20,61 +58,164 @@ test('la instruccion de importacion apunta al paquete del repo y no promete crea
   assert.match(INSTRUCCION_IMPORTAR, /No escribas nada hasta que yo apruebe/)
 })
 
-test('sin ciclo y sin vetos: lo dice, y la guia de importacion sale igual', async () => {
-  panel = await montar({ ciclos: [], truncated: false, vetos: [] })
+test('cabecera: Nodo activo con un ciclo Kaizen habilitado, hora en Bogota y cuatro pestanas', async () => {
+  panel = await montar(estadoDe([DIARIO]))
   const t = texto(panel)
-  assert.match(t, /No hay ciclo Kaizen activado/)
-  assert.match(t, /Sin vetos registrados/)
-  assert.match(t, /Crear bot/)
-  assert.match(t, /No se escribe nada hasta que apruebes el plan/)
-})
-
-test('con ciclo y con vetos: muestra nombre, estado, corridas y la tabla de vetos', async () => {
-  panel = await montar({ ciclos: [CICLO], truncated: false, vetos: [VETO] })
-  const t = texto(panel)
-  assert.match(t, /Ciclo de Gobierno semanal/)
-  assert.match(t, /activo/)
-  assert.match(t, /2026-12-21 13:00 UTC/)
-  assert.match(t, /nunca/)
+  assert.match(t, /Nodo activo/)
+  assert.ok(!/Nodo cliente|Ciclo pausado/.test(t))
+  assert.match(t, /0\.4\.0/)
+  assert.match(t, /Leido 23\/12, 10:32 \(America\/Bogota\)/)
+  for (const pestana of ['Resumen', 'Flota', 'Metodo', 'Guardia']) assert.match(t, new RegExp(pestana))
+  assert.match(t, /Mejora Continua diaria/)
+  assert.match(t, /23\/12, 21:00 \(America\/Bogota\)/)
   assert.deepEqual(panel.warnings, [])
-  assert.match(t, /Forma vetada/)
-  assert.match(t, /rm -rf/)
-  assert.ok(!/Sin vetos registrados/.test(t))
 })
 
-test('el boton activa por el worker y refresca el estado', async () => {
+test('cabecera: Ciclo pausado si todos los ciclos Kaizen estan deshabilitados', async () => {
+  panel = await montar(estadoDe([{ ...SEMANAL }]))
+  assert.match(texto(panel), /Ciclo pausado/)
+})
+
+const CONFIG = 'Configuracion e importacion del bot'
+
+test('nodo cliente: sin ciclos lo explica y la configuracion (con la guia y el boton) sale cerrada', async () => {
+  panel = await montar(estadoDe([]))
+  const t = texto(panel)
+  assert.match(t, /Nodo cliente/)
+  assert.match(t, /Este Orca es nodo cliente/)
+  assert.match(t, /nodo principal/)
+  assert.equal(panel.find({ text: 'Activar ciclo semanal' }), null, 'el boton de activar no esta en primer plano')
+  assert.equal(panel.find({ type: 'CodeView' }), null, 'la guia no se ve hasta abrir Configuracion')
+  await panel.toggle({ text: new RegExp(CONFIG) })
+  assert.ok(panel.find({ text: 'Activar ciclo semanal' }) !== null)
+  assert.ok(panel.find({ type: 'CodeView' }) !== null)
+})
+
+test('resumen: KPIs de la flota, linea de guardia y el pulso del metodo', async () => {
+  panel = await montar(estadoDe([DIARIO]))
+  const t = texto(panel)
+  assert.match(t, /Nodos visibles/)
+  assert.match(t, /En ejecucion/)
+  assert.match(t, /Piden persona/)
+  assert.match(t, /3 reglas armadas · 148 inspeccionados · 0 vetos/)
+  assert.match(t, /v0\.5\.17/)
+})
+
+test('resumen: avisa si los estados de la flota vienen truncados', async () => {
+  panel = await montar(estadoDe([DIARIO]), { ...FLOTA, statusTruncated: true })
+  assert.match(texto(panel), /estados vienen truncados/)
+})
+
+test('el boton Activar esta deshabilitado cuando existe cualquier ciclo Kaizen', async () => {
+  panel = await montar(estadoDe([DIARIO]))
+  await panel.toggle({ text: new RegExp(CONFIG) })
+  assert.equal(panel.find({ text: 'Activar ciclo semanal' })!.disabled, true)
+  await panel.unmount()
+  panel = await montar(estadoDe([SEMANAL]))
+  await panel.toggle({ text: new RegExp(CONFIG) })
+  assert.equal(panel.find({ text: 'Activar ciclo semanal' })!.disabled, true, 'un ciclo configurado pero pausado tambien lo bloquea')
+})
+
+test('ocultar la guia la quita y el estado se guarda en el almacenamiento del plugin', async () => {
+  panel = await montar(estadoDe([]))
+  await panel.toggle({ text: new RegExp(CONFIG) })
+  assert.ok(panel.find({ type: 'CodeView' }) !== null)
+  await panel.toggle({ label: 'Mostrar la guia de importacion del bot' })
+  assert.equal(panel.find({ type: 'CodeView' }), null)
+  assert.equal(panel.persisted.storage['kaizen.guiaOculta'], true)
+})
+
+test('sin ciclos el boton activa por el worker y refresca el estado', async () => {
   let activado = false
-  const host = mockHost({
-    requests: {
-      'kaizen.estado': () => ({ ciclos: activado ? [CICLO] : [], truncated: false, vetos: [] }),
-      'kaizen.activar': () => {
-        activado = true
-        return { mensaje: 'Ciclo creado y ACTIVO.' }
-      }
-    } as never
+  panel = await montar(undefined, FLOTA, {
+    'kaizen.estado': () => estadoDe(activado ? [DIARIO] : []),
+    'kaizen.activar': () => {
+      activado = true
+      return { mensaje: 'Ciclo creado y ACTIVO.' }
+    }
   })
-  panel = await mount(panelModule, { host })
-  assert.match(texto(panel), /No hay ciclo Kaizen activado/)
+  assert.match(texto(panel), /Nodo cliente/)
+  await panel.toggle({ text: new RegExp(CONFIG) })
   await panel.press({ text: 'Activar ciclo semanal' })
   const t = texto(panel)
   assert.match(t, /Ciclo creado y ACTIVO/)
-  assert.ok(!/No hay ciclo Kaizen activado/.test(t))
+  assert.match(t, /Nodo activo/)
+})
+
+test('flota: filas con estado, host, proyecto y rama, y la accion Abrir workspace llama al worker', async () => {
+  const abiertos: unknown[] = []
+  panel = await montar(estadoDe([DIARIO]), FLOTA, { 'kaizen.abrir': (i: unknown) => (abiertos.push(i), { mensaje: 'Workspace abierto.' }) }, { plugin: { 'kaizen.pestana': 'flota' } })
+  const t = texto(panel)
+  assert.match(t, /permission/)
+  assert.match(t, /runtime · vm · Reportia · main/)
+  assert.deepEqual(panel.warnings, [])
+  await panel.press({ text: 'Abrir workspace' })
+  assert.equal(abiertos.length, 1)
+  assert.match(texto(panel), /Workspace abierto/)
+})
+
+test('flota: solo local explica el alcance; con hosts emparejados no lo repite', async () => {
+  panel = await montar(estadoDe([]), { ...FLOTA, soloLocal: true }, {}, { plugin: { 'kaizen.pestana': 'flota' } })
+  assert.match(texto(panel), /hosts emparejados que Orca alcance/)
+  await panel.unmount()
+  panel = await montar(estadoDe([]), FLOTA, {}, { plugin: { 'kaizen.pestana': 'flota' } })
+  assert.ok(!/hosts emparejados que Orca alcance/.test(texto(panel)))
+})
+
+test('flota: avisa cuando hay mas filas de las visibles', async () => {
+  panel = await montar(estadoDe([]), { ...FLOTA, ocultas: 7 }, {}, { plugin: { 'kaizen.pestana': 'flota' } })
+  assert.match(texto(panel), /hay 7 mas/)
+})
+
+test('flota: un evento de workspace o de agente relee la flota sin pulsar Actualizar', async () => {
+  let lecturas = 0
+  panel = await montar(estadoDe([]), undefined, { 'kaizen.flota': () => (lecturas++, FLOTA) })
+  const antes = lecturas
+  await panel.emit('agent.status.changed', { workspaceId: null, paneKey: 'p', state: 'blocked', receivedAt: 0 } as never)
+  await panel.emit('workspace.created', { workspaceId: 'x', kind: 'worktree', path: '/x', branch: 'b' } as never)
+  assert.ok(lecturas > antes, 'la flota no se releyo')
+})
+
+test('metodo: lista las entregas y el boton abre las releases por shell.openExternal', async () => {
+  panel = await montar(estadoDe([]), FLOTA, {}, { plugin: { 'kaizen.pestana': 'metodo' } })
+  const t = texto(panel)
+  assert.match(t, /v0\.5\.16/)
+  assert.match(t, /Ver notas en GitHub/)
+  await panel.press({ text: 'Ver notas en GitHub' })
+  assert.ok(panel.host.callsOf('shell.openExternal').some((c) => JSON.stringify(c).includes('https://github.com/javalenciacai/kaizen-org/releases')))
+})
+
+test('guardia sin vetos: KPIs, cobertura declarada y reglas en un desplegable; no hay tabla de vetos', async () => {
+  panel = await montar(estadoDe([DIARIO]), FLOTA, {}, { plugin: { 'kaizen.pestana': 'guardia' } })
+  const t = texto(panel)
+  assert.match(t, /Reglas armadas/)
+  assert.match(t, /Inspeccionados/)
+  assert.match(t, /Guardia armada/)
+  assert.match(t, /Vinculante solo con Claude Code local/)
+  assert.match(t, /No pasan por el hook/)
+  assert.ok(!/Forma vetada/.test(t))
+  assert.match(t, /rm -rf: rm -rf \/ rm -fr/)
+})
+
+test('guardia con vetos: muestra la tabla con hora, forma y motivo', async () => {
+  panel = await montar(estadoDe([DIARIO], [VETO]), FLOTA, {}, { plugin: { 'kaizen.pestana': 'guardia' } })
+  const t = texto(panel)
+  assert.match(t, /Forma vetada/)
+  assert.match(t, /rm -rf/)
+  assert.deepEqual(panel.warnings, [])
 })
 
 test('si el worker falla, el panel lo muestra y no finge estado', async () => {
-  const host = mockHost({ requests: { 'kaizen.estado': () => { throw new Error('sin worker') } } as never })
+  const host = mockHost({ requests: { 'kaizen.estado': () => { throw new Error('sin worker') }, 'kaizen.flota': () => FLOTA } as never })
   panel = await mount(panelModule, { host })
   assert.match(texto(panel), /No se pudo leer el estado/)
 })
 
-test('el boton Actualizar vuelve a leer el ciclo cuando cambia fuera del panel', async () => {
+test('el boton Actualizar vuelve a leer ciclos y flota', async () => {
   let ciclos: unknown[] = []
-  const host = mockHost({ requests: { 'kaizen.estado': () => ({ ciclos, truncated: false, vetos: [] }) } as never })
-  panel = await mount(panelModule, { host })
-  assert.match(texto(panel), /No hay ciclo Kaizen activado/)
-  ciclos = [{ ...CICLO, enabled: false }]
+  panel = await montar(undefined, FLOTA, { 'kaizen.estado': () => estadoDe(ciclos) })
+  assert.match(texto(panel), /Nodo cliente/)
+  ciclos = [DIARIO]
   await panel.press({ text: 'Actualizar' })
-  const t = texto(panel)
-  assert.match(t, /desactivado/)
-  assert.ok(!/No hay ciclo Kaizen activado/.test(t))
+  assert.match(texto(panel), /Nodo activo/)
 })

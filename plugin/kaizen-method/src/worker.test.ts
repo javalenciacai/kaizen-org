@@ -1,4 +1,4 @@
-import { assert, mockHost, mountWorker, test } from 'orca/testing'
+import { assert, hostError, mockHost, mountWorker, test } from 'orca/testing'
 import { readdirSync, readFileSync } from 'node:fs'
 import { conReglas, reglaQueDeniega } from './guard'
 import {
@@ -20,6 +20,7 @@ import {
   filasTabla,
   type Regla
 } from './reglas'
+import { ENTREGAS, VERSION_VIGENTE } from './pulso'
 import * as main from './worker'
 
 // LA TABLA ES LA UNICA FUENTE DE VERDAD (`reglas.ts`). Aqui no hay una sola lista de comandos escrita
@@ -129,7 +130,7 @@ test('sin acceso al ajuste el guardia sigue denegando', async () => {
 })
 
 const COMANDOS = ['kaizen.activarCiclo', 'kaizen.estadoCiclo']
-const CAPS = ['workspace:read', 'automation:read', 'automation:write', 'settings:own', 'notifications:show', 'storage:own']
+const CAPS = ['workspace:read', 'workspace:write', 'agent:read', 'automation:read', 'automation:write', 'settings:own', 'notifications:show', 'storage:own']
 const AUTO = {
   id: 'a0',
   name: 'Kaizen · Ciclo de Gobierno semanal',
@@ -1022,4 +1023,209 @@ test('panel: un almacenamiento que falla no cambia el veto', async () => {
   const worker = await mountWorker(main, { host, hooks: HOOKS })
   assert.equal((await worker.hooks.fire('terminal.send', send('rm -rf x'))).kind, 'deny')
   await worker.deactivate()
+})
+
+// ---------------------------------------------------------------- 0.4.0: ciclos `Kaizen ·`, flota, contadores y pulso
+
+const DIARIA = { ...AUTO, id: 'a1', name: 'Kaizen · Mejora Continua diaria', schedule: null, createdByThisPlugin: false, nextRunAt: Date.UTC(2026, 11, 24, 2, 0), lastRunAt: Date.UTC(2026, 11, 23, 2, 0) }
+const AJENA_GOOGLE = { ...AUTO, id: 'a8', name: 'Revisar conector Google nativo' }
+type Estado = { leidoEn: string; ciclos: { name: string; enabled: boolean; proxima: string | null; ultima: string | null }[]; truncated: boolean; vetos: unknown[]; guardia: { reglas: { id: string }[]; locales: number; inspeccionados: number; vetosTotal: number } }
+
+test('el manifiesto pide exactamente los permisos que usa el plugin 0.4.0', () => {
+  const caps = (JSON.parse(LEER('../orca-plugin.json')) as { capabilities: { kind: string }[] }).capabilities.map((c) => c.kind)
+  assert.deepEqual([...caps].sort(), [...CAPS].sort())
+})
+
+test('0.4.0: el estado del panel lista todo ciclo `Kaizen ·` (diario con schedule null o semanal), en Bogota, y no las ajenas', async () => {
+  const host = mockHost({ capabilities: CAPS, results: { 'automation.list': { automations: [AJENA_GOOGLE, DIARIA, { ...AUTO, name: '  Kaizen · Ciclo de Gobierno semanal', enabled: false }], truncated: false } } })
+  const worker = await mountWorker(main, { host })
+  const r = (await worker.request('kaizen.estado', {})) as Estado
+  assert.deepEqual(r.ciclos.map((c) => c.name), ['Kaizen · Mejora Continua diaria', '  Kaizen · Ciclo de Gobierno semanal'])
+  assert.equal(r.ciclos[0]!.enabled, true)
+  assert.equal(r.ciclos[1]!.enabled, false)
+  assert.match(r.ciclos[0]!.proxima ?? '', /23\/12, 21:00 \(America\/Bogota\)/)
+  assert.match(r.ciclos[0]!.ultima ?? '', /22\/12, 21:00 \(America\/Bogota\)/)
+  assert.equal(r.ciclos[1]!.proxima, null)
+  assert.match(r.leidoEn, /\(America\/Bogota\)$/)
+  assert.ok(r.guardia.reglas.length === REGLAS.length && r.guardia.reglas.every((x, i) => x.id === REGLAS[i]!.id), 'las reglas del panel salen de la tabla')
+  await worker.deactivate()
+})
+
+test('0.4.0: el comando de estado lista los ciclos diarios y semanales en hora de Bogota', async () => {
+  const host = mockHost({ capabilities: CAPS, results: { 'automation.list': { automations: [AJENA_GOOGLE, DIARIA, AUTO], truncated: false } } })
+  const worker = await mountWorker(main, { host, commands: COMANDOS })
+  const salida = String(await worker.command('kaizen.estadoCiclo'))
+  assert.match(salida, /Kaizen · Mejora Continua diaria \(activa\)/)
+  assert.match(salida, /Kaizen · Ciclo de Gobierno semanal \(activa\)/)
+  assert.ok(!/Revisar conector/.test(salida))
+  assert.match(salida, /America\/Bogota/)
+  await worker.deactivate()
+})
+
+test('0.4.0: activar no crea un semanal si ya hay cualquier ciclo Kaizen, activo o configurado', async () => {
+  const habilitada = mockHost({ capabilities: CAPS, results: { 'automation.list': { automations: [DIARIA], truncated: false }, 'project.list': { projects: [PROYECTO], truncated: false } } })
+  const w1 = await mountWorker(main, { host: habilitada, commands: COMANDOS })
+  assert.match(String(await w1.command('kaizen.activarCiclo')), /ya existe y esta activo/)
+  assert.equal(habilitada.callsOf('automation.create').length, 0)
+  assert.equal(habilitada.callsOf('automation.update').length, 0)
+  await w1.deactivate()
+  const pausada = mockHost({ capabilities: CAPS, results: { 'automation.list': { automations: [{ ...DIARIA, enabled: false }], truncated: false }, 'project.list': { projects: [PROYECTO], truncated: false } } })
+  const w2 = await mountWorker(main, { host: pausada, commands: COMANDOS })
+  assert.match(String(await w2.command('kaizen.activarCiclo')), /configurado en este Orca pero desactivado/)
+  assert.equal(pausada.callsOf('automation.create').length, 0)
+  assert.equal(pausada.callsOf('automation.update').length, 0, 'un ciclo diario pausado no se activa por el comando del semanal')
+  await w2.deactivate()
+})
+
+// ---- Flota
+
+const wsFila = (id: string, hostId: string | null, state: string | undefined, t: number | null, extra: object = {}) => ({
+  id,
+  kind: 'worktree',
+  name: `ws-${id}`,
+  project: null,
+  projectId: 'p1',
+  path: '/x',
+  branch: 'main',
+  hostId,
+  ...(state === undefined ? {} : { status: { state, unread: false, terminalCount: 1, lastActivityAt: t } }),
+  ...extra
+})
+type Flota = { filas: { id: string; host: string; proyecto: string; estado: string; rama: string }[]; ocultas: number; nodos: number; enEjecucion: number; piden: number; truncated: boolean; statusTruncated: boolean; soloLocal: boolean }
+const hostFlota = (workspaces: unknown[], extra: object = {}, proyectos: unknown = { projects: [PROYECTO], truncated: false }) =>
+  mockHost({ capabilities: CAPS, results: { 'workspace.list': { workspaces, truncated: false, ...extra }, 'project.list': proyectos as never } })
+
+test('flota: ordena permission, working, active y luego por actividad reciente; cuenta nodos y estados', async () => {
+  const host = hostFlota([
+    wsFila('a', 'local', 'done', 5000),
+    wsFila('b', 'runtime:vm', 'working', 1000),
+    wsFila('c', 'ssh:ubuntu@servidor', 'permission', 10),
+    wsFila('d', 'local', 'active', 10),
+    wsFila('e', 'local', 'done', 9000),
+    wsFila('f', 'local', 'inactive', null)
+  ])
+  const worker = await mountWorker(main, { host })
+  const r = (await worker.request('kaizen.flota', {})) as Flota
+  assert.deepEqual(r.filas.map((f) => f.id), ['c', 'b', 'd', 'e', 'a', 'f'])
+  assert.deepEqual([r.nodos, r.enEjecucion, r.piden], [3, 1, 1])
+  assert.equal(r.filas[0]!.host, 'ssh · servidor', 'el host sale sin usuario')
+  assert.equal(r.filas[1]!.host, 'runtime · vm')
+  assert.equal(r.filas[0]!.proyecto, 'kaizen-org')
+  assert.equal(r.soloLocal, false)
+  assert.equal(host.callsOf('workspace.list')[0] !== undefined && JSON.stringify(host.callsOf('workspace.list')[0]), '{"includeStatus":true}')
+  await worker.deactivate()
+})
+
+test('flota: solo local, sin estado y con estados truncados no miente (al menos un nodo)', async () => {
+  const host = hostFlota([wsFila('a', null, undefined, null)], { statusTruncated: true })
+  const worker = await mountWorker(main, { host })
+  const r = (await worker.request('kaizen.flota', {})) as Flota
+  assert.equal(r.soloLocal, true)
+  assert.equal(r.statusTruncated, true)
+  assert.equal(r.filas[0]!.estado, 'inactive')
+  assert.equal(r.filas[0]!.host, 'local')
+  assert.equal(r.nodos, 1)
+  const vacio = hostFlota([], {}, { projects: [], truncated: false })
+  const w2 = await mountWorker(main, { host: vacio })
+  assert.equal(((await w2.request('kaizen.flota', {})) as Flota).nodos, 1)
+  await worker.deactivate()
+  await w2.deactivate()
+})
+
+test('flota: acota a 40 filas visibles, avisa de las ocultas y cuenta sobre todas', async () => {
+  const todas = Array.from({ length: 55 }, (_, i) => wsFila(`w${i}`, 'local', i < 50 ? 'working' : 'permission', i))
+  const worker = await mountWorker(main, { host: hostFlota(todas) })
+  const r = (await worker.request('kaizen.flota', {})) as Flota
+  assert.equal(r.filas.length, 40)
+  assert.equal(r.ocultas, 15)
+  assert.deepEqual([r.enEjecucion, r.piden], [50, 5])
+  assert.equal(r.filas[0]!.estado, 'permission')
+  await worker.deactivate()
+})
+
+test('flota: si project.list falla la flota sigue y lo marca truncado', async () => {
+  const host = mockHost({
+    capabilities: CAPS,
+    results: { 'workspace.list': { workspaces: [wsFila('a', 'local', 'working', 1)], truncated: false }, 'project.list': hostError('unavailable') as never }
+  })
+  const worker = await mountWorker(main, { host })
+  const r = (await worker.request('kaizen.flota', {})) as Flota
+  assert.equal(r.filas.length, 1)
+  assert.equal(r.truncated, true)
+  await worker.deactivate()
+})
+
+test('abrir: llama a workspace.open con el id y no finge exito si Orca lo rechaza', async () => {
+  const host = mockHost({ capabilities: CAPS, results: { 'workspace.open': { opened: true } } })
+  const worker = await mountWorker(main, { host })
+  const r = (await worker.request('kaizen.abrir', { workspaceId: 'w1' })) as { mensaje: string }
+  assert.match(r.mensaje, /abierto/)
+  assert.deepEqual(host.callsOf('workspace.open'), [{ workspaceId: 'w1' }])
+  await worker.deactivate()
+  const sin = mockHost({ capabilities: ['workspace:read'] }) // sin workspace:write
+  const w2 = await mountWorker(main, { host: sin })
+  const r2 = (await w2.request('kaizen.abrir', { workspaceId: 'w1' })) as { mensaje: string }
+  assert.match(r2.mensaje, /No se pudo abrir el workspace/)
+  await w2.deactivate()
+})
+
+// ---- Contadores por lotes
+
+const volcadosDeContadores = (host: ReturnType<typeof mockHost>) => (host.callsOf('storage.set') as { key: string; value: { inspeccionados: number; vetos: number } }[]).filter((c) => c.key === 'contadores')
+
+test('contadores: lo permitido se vuelca por lotes de 25 y no en cada inspeccion', async () => {
+  const host = mockHost({ capabilities: CAPS })
+  const worker = await mountWorker(main, { host, hooks: HOOKS })
+  for (let i = 0; i < 24; i++) assert.equal((await worker.hooks.fire('terminal.send', send('git status'))).kind, 'continue')
+  assert.equal(volcadosDeContadores(host).length, 0, 'antes del lote no se escribe nada')
+  await worker.hooks.fire('agent.tool.before', tool({ command: 'ls' }))
+  await new Promise((r) => setTimeout(r, 10))
+  const v = volcadosDeContadores(host)
+  assert.equal(v.length, 1)
+  assert.deepEqual(v[0]!.value, { inspeccionados: 25, vetos: 0 })
+  const r = (await worker.request('kaizen.estado', {})) as Estado
+  assert.equal(r.guardia.inspeccionados, 25)
+  await worker.deactivate()
+})
+
+test('contadores: un veto se vuelca al instante y los contadores sobreviven a un reinicio', async () => {
+  const host = mockHost({ capabilities: CAPS })
+  const worker = await mountWorker(main, { host, hooks: HOOKS })
+  await worker.hooks.fire('terminal.send', send('git status'))
+  assert.equal((await worker.hooks.fire('terminal.send', send('rm -rf /tmp/x'))).kind, 'deny')
+  await new Promise((r) => setTimeout(r, 10))
+  const v = volcadosDeContadores(host)
+  assert.equal(v.length, 1, 'el veto escribe ya, sin esperar al lote')
+  assert.deepEqual(v[0]!.value, { inspeccionados: 2, vetos: 1 })
+  await worker.deactivate()
+  const otro = mockHost({ capabilities: CAPS, storage: { contadores: v[0]!.value as never }, results: { 'automation.list': { automations: [], truncated: false } } })
+  const w2 = await mountWorker(main, { host: otro, hooks: HOOKS })
+  await w2.hooks.fire('terminal.send', send('git status'))
+  const r = (await w2.request('kaizen.estado', {})) as Estado
+  assert.equal(r.guardia.inspeccionados, 3)
+  assert.equal(r.guardia.vetosTotal, 1)
+  await w2.deactivate()
+})
+
+test('contadores: el hook decide sin esperar al almacenamiento ni depender de el', async () => {
+  const host = mockHost({ capabilities: ['settings:own'] })
+  const worker = await mountWorker(main, { host, hooks: HOOKS })
+  for (let i = 0; i < 30; i++) assert.equal((await worker.hooks.fire('terminal.send', send('git status'))).kind, 'continue')
+  assert.equal((await worker.hooks.fire('agent.tool.before', tool({ command: 'git push -f' }))).kind, 'deny')
+  await worker.deactivate()
+})
+
+// ---- Pulso del metodo: sin deriva silenciosa respecto del repo
+
+test('pulso: las entregas empaquetadas son las ultimas del CHANGELOG y tienen su nota de release', () => {
+  const changelog = LEER('../../../CHANGELOG.md')
+  const encabezados = [...changelog.matchAll(/^## (v\d+\.\d+\.\d+ · \d{4}-\d{2}-\d{2} · .+)$/gm)].map((m) => m[1]!)
+  assert.ok(encabezados.length >= ENTREGAS.length, 'el CHANGELOG tiene menos versiones que el pulso')
+  assert.deepEqual([...ENTREGAS], encabezados.slice(0, ENTREGAS.length), 'src/pulso.ts no coincide con los ultimos encabezados de CHANGELOG.md: actualizalo')
+  assert.equal(VERSION_VIGENTE, ENTREGAS[0]!.split(' ')[0])
+  const notas = readdirSync(new URL('../../../release-notes/', import.meta.url), { withFileTypes: true }).map((e) => e.name)
+  for (const e of ENTREGAS) {
+    const [version, fecha] = e.split(' · ') as [string, string]
+    assert.ok(notas.includes(`${fecha}-kaizen-org-${version}.md`), `falta la nota de release de ${version}`)
+  }
 })

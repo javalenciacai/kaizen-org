@@ -8,8 +8,25 @@ export const TIEMPO_LOCAL_MS = 6000
 export const TIEMPO_REMOTO_MS = 15000
 export const MAX_SALIDA = 4 * 1024 * 1024
 /** Variables que desviarian el destino del CLI o su relevo: el subproceso no las hereda. */
-const VARIABLES_FUERA = ['ORCA_ENVIRONMENT', 'ORCA_PAIRING_CODE', 'ORCA_CLI_HANDOFF']
-const VARIABLES_NODO = ['BUN_BE_BUN', 'BUN_OPTIONS', 'NODE_OPTIONS']
+/** Variables heredadas que condicionan al lanzador del CLI: se quitan siempre y solo despues se asignan las validadas. */
+const VARIABLES_LANZADOR = [
+  'ELECTRON_RUN_AS_NODE',
+  'BUN_BE_BUN',
+  'BUN_OPTIONS',
+  'NODE_OPTIONS',
+  'NODE_REPL_EXTERNAL_MODULE',
+  'ORCA_NODE_OPTIONS',
+  'ORCA_NODE_REPL_EXTERNAL_MODULE',
+  'ORCA_APP_EXECUTABLE',
+  'ORCA_APP_EXECUTABLE_NEEDS_APP_ROOT',
+  'ORCA_CLI_HANDOFF',
+  'ORCA_CLI_ELECTRON_EXECUTABLE',
+  'ORCA_CLI_APP_ROOT',
+  'ORCA_APP_RESOURCES_PATH',
+  'ORCA_WINDOWS_PACKAGED_CLI_LAUNCHER',
+  'ORCA_ENVIRONMENT',
+  'ORCA_PAIRING_CODE'
+]
 const ERRORES_DE_LANZAMIENTO = ['ENOENT', 'EINVAL', 'EACCES', 'EPERM']
 
 export type EntornoCli = {
@@ -49,10 +66,13 @@ export class ErrorCli extends Error {
  */
 export function sanearMotivo(texto: unknown): string {
   const t = String(texto)
-    .replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[url]')
-    .replace(/\b[A-Za-z_][A-Za-z0-9_]*=\S+/g, '[valor]')
-    .replace(/(?:\b[A-Za-z]:[\\/]|\\\\)\S*/g, '[ruta]')
-    .replace(/(^|[\s"'(=:,;])\/[^\s"')]*/g, '$1[ruta]')
+    .replace(/\b[A-Za-z_][A-Za-z0-9_]*\s*=\s*(?:"[^"]*"|'[^']*'|\S+)/g, '[valor]')
+    .replace(/"(?:[a-z][a-z0-9+.-]*:\/\/)[^"]*"|'(?:[a-z][a-z0-9+.-]*:\/\/)[^']*'|[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[url]')
+    .replace(/"(?:[A-Za-z]:[\\/]|\\\\|\/)[^"]*"/g, '[ruta]')
+    .replace(/'(?:[A-Za-z]:[\\/]|\\\\|\/)[^']*'/g, '[ruta]')
+    .replace(/(?:[A-Za-z]:[\\/]|\\\\[^\s\\/]+[\\/])[^\r\n"';,)]*/g, '[ruta]')
+    .replace(/(?:^|(?<=[\s(:,]))\/[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._ -]*[A-Za-z0-9._-]+)*/g, '[ruta]')
+    .replace(/\S*\\\S*/g, '[ruta]')
   let limpio = ''
   for (const ch of t) limpio += ch.charCodeAt(0) < 32 ? ' ' : ch
   return limpio.trim().slice(0, 160)
@@ -160,7 +180,7 @@ export function resolverCandidatos(entorno: EntornoCli): Lanzador[] {
   const win = entorno.plataforma === 'win32'
   const sep = win ? '\\' : '/'
   const recursos = carpetaDeRecursos(entorno)
-  const base = limpiarEntorno(entorno.env, win, VARIABLES_FUERA)
+  const base = limpiarEntorno(entorno.env, win, VARIABLES_LANZADOR)
   // En Linux `/usr/bin/orca` y `/bin/orca` suelen ser el lector de pantalla de GNOME: ningun candidato puede ser ese binario.
   const prohibido = (ruta: string): boolean => entorno.plataforma === 'linux' && RUTAS_PROHIBIDAS.includes(normalizar(ruta))
   const valido = (ruta: string): boolean => esAbsoluta(ruta) && sinControl(ruta) && !prohibido(ruta) && entorno.existe(ruta)
@@ -181,7 +201,7 @@ export function resolverCandidatos(entorno: EntornoCli): Lanzador[] {
         via: 'runtime',
         comando: runtime,
         prefijo: ['--orca-internal-child', 'cli'],
-        env: limpiarEntorno(entorno.env, win, [...VARIABLES_FUERA, 'ELECTRON_RUN_AS_NODE', ...VARIABLES_NODO], {
+        env: limpiarEntorno(entorno.env, win, VARIABLES_LANZADOR, {
           ORCA_APP_RESOURCES_PATH: res,
           ORCA_CLI_APP_ROOT: raiz,
           ...(electron === null ? {} : { ORCA_CLI_ELECTRON_EXECUTABLE: electron })
@@ -190,7 +210,7 @@ export function resolverCandidatos(entorno: EntornoCli): Lanzador[] {
       }
     ]
     if (electron !== null) {
-      lista.push({ via: 'electron-node', comando: electron, prefijo: [cli], env: limpiarEntorno(entorno.env, win, [...VARIABLES_FUERA, 'ELECTRON_RUN_AS_NODE', ...VARIABLES_NODO], { ELECTRON_RUN_AS_NODE: '1' }), requiere: [electron, cli] })
+      lista.push({ via: 'electron-node', comando: electron, prefijo: [cli], env: limpiarEntorno(entorno.env, win, VARIABLES_LANZADOR, { ELECTRON_RUN_AS_NODE: '1' }), requiere: [electron, cli] })
     }
     return lista
   }

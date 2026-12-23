@@ -1959,3 +1959,94 @@ test('0.5.1 win32: dos guiones distintos con el mismo ComSpec no se deduplican y
     assert.match(lineas.join('\n'), /via=env cmd=host list ms=\d+ fin=(timeout|spawn-error)\ncli via=cmd cmd=host list ms=\d+ fin=ok/)
   }
 })
+
+// ---------------------------------------------------------------- 0.5.1 (ronda 3): saneado completo y limpieza del entorno del lanzador
+
+test('0.5.1 sanearMotivo: rutas con espacios (Windows y Unix, con y sin comillas) y asignaciones con comillas no dejan restos', () => {
+  const usuarioW = ['Ana', 'Perez'].join(' ')
+  const archivo = ['priv', 'ado.txt'].join('')
+  const winSin = `E:\\Users\\${usuarioW}\\Docs\\${archivo}`
+  const unixDir = ['My', 'Projects'].join(' ')
+  const unixSin = ['', 'srv', unixDir, archivo].join('/')
+  const casos = [
+    `fallo ${winSin} al leer`,
+    `fallo "${winSin}" al leer`,
+    `fallo '${winSin}' al leer`,
+    `fallo ${winSin}`,
+    `fallo "${unixSin}" al leer`,
+    `fallo '${unixSin}' al leer`,
+    `fallo ${unixSin}`,
+    `fallo en (${unixSin}), reintentar`
+  ]
+  const prohibidas = ['Ana', 'Perez', archivo, 'My Projects', 'Projects']
+  for (const c of casos) {
+    const limpio = sanearMotivo(c)
+    assert.ok(limpio.includes('[ruta]'), limpio)
+    for (const p of prohibidas) assert.ok(!limpio.includes(p), `${p} en ${limpio}`)
+  }
+  const secreto = ['zq', 'kvw'].join('')
+  const clave = ['CLA', 'VEX'].join('')
+  const privado = ['sec', 'reto', 'xy'].join('')
+  for (const c of [`${clave}="${secreto} ${privado}"`, `${clave}='${secreto} ${privado}'`, `${clave} = "${secreto} ${privado}" fin`, `${clave}=${secreto}`]) {
+    const limpio = sanearMotivo(`error: ${c}`)
+    for (const p of [clave, secreto, privado]) assert.ok(!limpio.includes(p), `${p} en ${limpio}`)
+  }
+  for (const sano of ['tiempo de espera agotado', 'Orca no está disponible', 'nodo no alcanzable', 'consulta rechazada por el CLI', 'consulta rechazada por el CLI (otro_codigo.x)', 'tiempo de espera agotado (tras probar 3 métodos)']) {
+    assert.equal(sanearMotivo(sano), sano)
+  }
+})
+
+test('0.5.1 privacidad: rutas con espacios y asignaciones con comillas no llegan a orca.log ni a los avisos', async () => {
+  const dato = ['zq', 'kvw', 'ana'].join('')
+  const msg = `EACCES "E:\\Users\\${dato} Perez\\${dato}.txt" y ${['', 'srv', `${dato} Dir`, `${dato}.txt`].join('/')} CLAVEZ="${dato} dos"`
+  const sin = (t: string): boolean => !t.includes(dato)
+  const w = await montarCli({ entorno: ENTORNO_LINUX, hostname: () => 'equipo-uno', ejecutar: async () => { throw new ErrorCli(msg, 'spawn-error') } })
+  const n = (await w.request('kaizen.nodos', {})) as EstadoNodos
+  assert.ok(sin(JSON.stringify(n)), JSON.stringify(n))
+  for (const l of w.logs) assert.ok(sin(l), l)
+  await w.deactivate()
+  const parcial = cliFalso((args) => {
+    if (args[0] === 'automations') throw new Error(msg)
+    return args[0] === 'worktree' ? { worktrees: [] } : { plugins: [] }
+  })
+  const w2 = await montarCli(parcial.deps)
+  const p = (await w2.request('kaizen.remoto', { environmentId: ID_REMOTO })) as EstadoRemoto
+  assert.ok(sin(JSON.stringify(p)), JSON.stringify(p))
+  for (const l of w2.logs) assert.ok(sin(l), l)
+  await w2.deactivate()
+})
+
+test('0.5.1 Linux: el entorno del candidato runtime no hereda ORCA_CLI_ELECTRON_EXECUTABLE ni ORCA_APP_EXECUTABLE prohibidos', () => {
+  const RUN = '/usr/bin/resources/runtime/bun-aot/orca-runtime'
+  const existen = ['/usr/bin/orca', RUN]
+  const heredado: Record<string, string> = {
+    ORCA_CLI_ELECTRON_EXECUTABLE: '/bin/orca',
+    ORCA_APP_EXECUTABLE: '/usr/bin/orca',
+    ORCA_USER_DATA_PATH: '/srv/datos',
+    NODE_REPL_EXTERNAL_MODULE: 'x',
+    ORCA_NODE_OPTIONS: 'x',
+    ORCA_WINDOWS_PACKAGED_CLI_LAUNCHER: 'x',
+    ORCA_APP_EXECUTABLE_NEEDS_APP_ROOT: '1',
+    ORCA_NODE_REPL_EXTERNAL_MODULE: 'x',
+    ORCA_CLI_APP_ROOT: '/otra/raiz'
+  }
+  const e: EntornoCli = { plataforma: 'linux', env: heredado, execPath: RUN, resourcesPath: undefined, existe: (r) => existen.includes(r) }
+  const c = resolverCandidatos(e).find((x) => x.via === 'runtime')
+  assert.ok(c !== undefined)
+  assert.equal(c.env.ORCA_CLI_ELECTRON_EXECUTABLE, undefined)
+  assert.equal(c.env.ORCA_APP_EXECUTABLE, undefined)
+  for (const k of ['NODE_REPL_EXTERNAL_MODULE', 'ORCA_NODE_OPTIONS', 'ORCA_WINDOWS_PACKAGED_CLI_LAUNCHER', 'ORCA_APP_EXECUTABLE_NEEDS_APP_ROOT', 'ORCA_NODE_REPL_EXTERNAL_MODULE']) assert.equal(c.env[k], undefined, k)
+  assert.equal(c.env.ORCA_USER_DATA_PATH, '/srv/datos')
+  assert.equal(c.env.ORCA_CLI_APP_ROOT, '/usr/bin/resources/app.asar.unpacked')
+})
+
+test('0.5.1 win32: la limpieza del lanzador no distingue mayusculas y conserva ORCA_USER_DATA_PATH', () => {
+  const e = entornoW(TODOS_W)
+  const sucio: EntornoCli = { ...e, env: { ...e.env, electron_run_as_node: '1', Orca_App_Executable: 'x', ORCA_USER_DATA_PATH: 'E:\\datos' } }
+  const lista = resolverCandidatos(sucio)
+  assert.ok(lista.length > 0)
+  for (const c of lista) {
+    for (const k of Object.keys(c.env)) assert.ok(!/^(orca_app_executable|electron_run_as_node)$/i.test(k) || (c.via === 'electron-node' && k === 'ELECTRON_RUN_AS_NODE'), `${c.via} ${k}`)
+    assert.equal(c.env.ORCA_USER_DATA_PATH, 'E:\\datos')
+  }
+})

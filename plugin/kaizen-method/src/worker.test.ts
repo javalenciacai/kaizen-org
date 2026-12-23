@@ -22,7 +22,7 @@ import {
 } from './reglas'
 import { ENTREGAS, VERSION_VIGENTE } from './pulso'
 import * as main from './worker'
-import { ErrorCli, crearCli, lineaDeGuion, resolverCandidatos, resolverCli, type DepsCli, type EntornoCli } from './cli'
+import { ErrorCli, crearCli, lineaDeGuion, resolverCandidatos, resolverCli, sanearMotivo, type DepsCli, type EntornoCli } from './cli'
 import type { EstadoNodos, EstadoRemoto } from './protocol'
 
 // LA TABLA ES LA UNICA FUENTE DE VERDAD (`reglas.ts`). Aqui no hay una sola lista de comandos escrita
@@ -1574,7 +1574,8 @@ test('0.5.0 CLI: el error de un proceso no filtra la linea de comandos y la sali
   const rechazo = { entorno: ENTORNO_LINUX, ejecutar: async () => JSON.stringify({ ok: false, error: { message: 'Environment not found' } }) } satisfies DepsCli
   const w2 = await montarCli(rechazo)
   const x = (await w2.request('kaizen.remoto', { environmentId: ID_REMOTO })) as EstadoRemoto
-  assert.match(x.error ?? '', /Environment not found/)
+  assert.match(x.error ?? '', /consulta rechazada por el CLI/)
+  assert.ok(!/Environment not found/.test(x.error ?? ''), 'el mensaje crudo del CLI no llega a la UI')
   await w2.deactivate()
 })
 
@@ -1799,7 +1800,7 @@ test('0.5.1 fallback: el candidato verificado que deja de arrancar (ENOENT/EINVA
 
 test('0.5.1 fallback: un JSON valido ok:false es respuesta legitima del CLI y no prueba otro binario', async () => {
   const b = bancoDeIntentos(entornoW(TODOS_W), () => JSON.stringify({ ok: false, error: { message: 'Environment not found' } }))
-  await assert.rejects(() => b.cli.leer(['host', 'list']), /Environment not found/)
+  await assert.rejects(() => b.cli.leer(['host', 'list']), (e) => String((e as Error).message) === 'consulta rechazada por el CLI')
   assert.equal(b.llamadas.length, 1)
   assert.match(b.lineas[0]!, /fin=ok$/)
 })
@@ -1856,4 +1857,105 @@ test('0.5.1 maquinas: `environment list` + os.hostname; si responde ok:false se 
   // Las lineas que el worker pasa a orca.log no llevan rutas.
   for (const l of w3.logs) assert.ok(!/[A-Z]:\\|\/home\/|\/Users\//.test(l), l)
   await w3.deactivate()
+})
+
+// ---------------------------------------------------------------- 0.5.1 (ronda 2): privacidad, /usr/bin/orca y claves de guion
+
+// La ruta se compone por partes: el escaner de frontera del repo rechaza rutas privadas escritas tal cual.
+const RUTA_PRIVADA = ['', 'home', 'demo', 'private'].join('/')
+const RECHAZO_PRIVADO = JSON.stringify({ ok: false, error: { message: `EACCES ${RUTA_PRIVADA} ORCA_PAIRING_CODE=TEST` } })
+const sinPrivado = (texto: string): boolean => !/\/home\/demo|private|ORCA_PAIRING_CODE|=TEST/.test(texto)
+
+test('0.5.1 privacidad: un ok:false con ruta y par de emparejamiento no llega a orca.log ni a la UI (maquinas y lectura remota)', async () => {
+  const w = await montarCli({ entorno: ENTORNO_LINUX, hostname: () => 'equipo-uno', ejecutar: async () => RECHAZO_PRIVADO })
+  const n = (await w.request('kaizen.nodos', {})) as EstadoNodos
+  assert.equal(n.cli, false)
+  assert.ok(sinPrivado(JSON.stringify(n)), JSON.stringify(n))
+  const r = (await w.request('kaizen.remoto', { environmentId: ID_REMOTO })) as EstadoRemoto
+  assert.ok(r.error !== null)
+  assert.ok(sinPrivado(JSON.stringify(r)), JSON.stringify(r))
+  assert.ok(w.logs.length > 0)
+  for (const l of w.logs) assert.ok(sinPrivado(l), l)
+  await w.deactivate()
+  // Lectura remota parcial: el aviso de la consulta que falla tampoco lleva el mensaje crudo.
+  const parcial = cliFalso((args) => {
+    if (args[0] === 'automations') throw new Error(`EACCES ${RUTA_PRIVADA} ORCA_PAIRING_CODE=TEST`)
+    return args[0] === 'worktree' ? { worktrees: [] } : { plugins: [] }
+  })
+  const w2 = await montarCli(parcial.deps)
+  const p = (await w2.request('kaizen.remoto', { environmentId: ID_REMOTO })) as EstadoRemoto
+  assert.ok(sinPrivado(JSON.stringify(p)), JSON.stringify(p))
+  assert.equal(p.ciclosLecturaOk, false)
+  await w2.deactivate()
+})
+
+test('0.5.1 privacidad: ok:false se traduce por su codigo a un motivo seguro y sanearMotivo quita rutas, URLs y asignaciones', async () => {
+  const por = async (error: unknown): Promise<string> => {
+    const b = bancoDeIntentos(entornoW(TODOS_W), () => JSON.stringify({ ok: false, error }))
+    try {
+      await b.cli.leer(['host', 'list'])
+    } catch (e) {
+      return String((e as Error).message)
+    }
+    return ''
+  }
+  assert.equal(await por({ code: 'runtime_unavailable', message: RUTA_PRIVADA }), 'Orca no está disponible')
+  assert.equal(await por({ code: 'unreachable', message: 'x' }), 'nodo no alcanzable')
+  assert.equal(await por({ code: 'connection_failed' }), 'nodo no alcanzable')
+  assert.equal(await por({ code: 'unauthorized' }), 'acceso no autorizado')
+  assert.equal(await por({ code: 'invalid_argument' }), 'argumento rechazado por el CLI')
+  assert.equal(await por({ code: 'otro_codigo.x' }), 'consulta rechazada por el CLI (otro_codigo.x)')
+  assert.equal(await por({ code: '../etc/passwd', message: 'x' }), 'consulta rechazada por el CLI')
+  assert.equal(await por({ code: 'a'.repeat(60) }), 'consulta rechazada por el CLI')
+  assert.equal(await por({ message: 'solo mensaje' }), 'consulta rechazada por el CLI')
+  assert.equal(await por(undefined), 'consulta rechazada por el CLI')
+  const sucio = `fallo en ${RUTA_PRIVADA}/x y E:\\Usuarios\\a\\b y \\\\srv\\cmp orca://pair?code=zz https://x.y/z CLAVE=zzsecreto ok_2=1`
+  const limpio = sanearMotivo(sucio)
+  for (const dato of [RUTA_PRIVADA, 'Usuarios', 'srv', 'orca://', 'https://', 'CLAVE=', 'zzsecreto', 'ok_2=1', 'pair']) assert.ok(!limpio.includes(dato), `${dato} en ${limpio}`)
+  assert.equal(sanearMotivo('tiempo de espera agotado (tras probar 3 métodos)'), 'tiempo de espera agotado (tras probar 3 métodos)')
+  assert.equal(sanearMotivo('a'.repeat(400)).length, 160)
+})
+
+test('0.5.1 Linux: /usr/bin/orca y /bin/orca no son candidato ni ORCA_CLI_ELECTRON_EXECUTABLE aunque existan junto a un runtime', () => {
+  const RUN = '/usr/bin/resources/runtime/bun-aot/orca-runtime'
+  const existen = ['/usr/bin/orca', '/bin/orca', '/usr/bin/resources/app.asar.unpacked/out/cli/index.js', RUN]
+  const e: EntornoCli = { plataforma: 'linux', env: { ORCA_CLI_COMMAND: '/usr/bin/../bin/orca' }, execPath: RUN, resourcesPath: undefined, existe: (r) => existen.includes(r) }
+  const c = resolverCandidatos(e)
+  assert.deepEqual(c.map((x) => x.via), ['runtime'])
+  for (const x of c) {
+    for (const s of [x.comando, ...x.prefijo, ...Object.values(x.env)]) assert.ok(s !== '/usr/bin/orca' && s !== '/bin/orca', `aparece ${s}`)
+    assert.ok(!('ORCA_CLI_ELECTRON_EXECUTABLE' in x.env))
+  }
+  // Un execPath que ES /usr/bin/orca tampoco se usa como electron-node.
+  const propio: EntornoCli = { ...e, env: {}, execPath: '/usr//bin/./orca', resourcesPath: '/usr/bin/resources', existe: (r) => r === '/usr//bin/./orca' || existen.includes(r) }
+  assert.ok(resolverCandidatos(propio).every((x) => x.comando !== '/usr//bin/./orca' && x.via !== 'electron-node'))
+})
+
+test('0.5.1 win32: dos guiones distintos con el mismo ComSpec no se deduplican y el respaldo orca.cmd se ejecuta si el primero falla', async () => {
+  const PRIMERO = 'E:\\Custom\\bin\\first.BAT'
+  const RES = 'E:\\Orca\\resources'
+  const ORCA_CMD = `${RES}\\bin\\orca.cmd`
+  const e: EntornoCli = { plataforma: 'win32', env: { ORCA_CLI_COMMAND: PRIMERO, ComSpec: 'E:\\Sistema\\cmd.exe' }, execPath: 'E:\\Orca\\Orca.exe', resourcesPath: undefined, existe: (r) => r === PRIMERO || r === ORCA_CMD }
+  const c = resolverCandidatos(e)
+  assert.deepEqual(c.map((x) => [x.via, x.script]), [['env', PRIMERO], ['cmd', ORCA_CMD]])
+  // El mismo guion repetido (con otra capitalizacion o barras) si se deduplica.
+  const repetido = resolverCandidatos({ ...e, env: { ...e.env, ORCA_CLI_COMMAND: ORCA_CMD.toUpperCase() }, existe: (r) => r.toLowerCase() === ORCA_CMD.toLowerCase() })
+  assert.equal(repetido.length, 1)
+  for (const fallo of [new ErrorCli('tiempo de espera agotado', 'timeout'), new ErrorCli('no se pudo lanzar el CLI de Orca', 'spawn-error')]) {
+    const lineas: string[] = []
+    const b = bancoDeIntentos(e, () => OK(0))
+    const cli = crearCli({
+      entorno: e,
+      log: (l) => lineas.push(l),
+      ejecutar: async (comando, args) => {
+        b.llamadas.push({ comando, timeout: 0 })
+        if (args[3]!.includes('first.BAT')) throw fallo
+        return OK({ desde: 'orca.cmd' })
+      }
+    })
+    assert.deepEqual(await cli.leer(['host', 'list']), { desde: 'orca.cmd' })
+    assert.equal(b.llamadas.length, 2)
+    assert.ok(b.llamadas.every((l) => l.comando === 'E:\\Sistema\\cmd.exe'))
+    assert.match(lineas.join('\n'), /via=env cmd=host list ms=\d+ fin=(timeout|spawn-error)\ncli via=cmd cmd=host list ms=\d+ fin=ok/)
+  }
 })

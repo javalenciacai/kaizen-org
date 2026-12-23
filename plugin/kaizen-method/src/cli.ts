@@ -39,8 +39,34 @@ type Candidato = Lanzador & { requiere: string[] }
 /** Fallo de una invocacion: `fin` es el codigo compacto del diagnostico (`timeout`, `codigo:N`, `no-json`, `spawn-error`, `ok-false`). */
 export class ErrorCli extends Error {
   constructor(mensaje: string, readonly fin: string) {
-    super(mensaje)
+    super(sanearMotivo(mensaje))
   }
+}
+
+/**
+ * Quita de un mensaje de error todo lo que podria ser privado antes de mostrarlo o registrarlo: URLs con esquema, asignaciones
+ * `CLAVE=valor` (pares de emparejamiento, variables), rutas de Windows y rutas Unix. Acota ademas la longitud.
+ */
+export function sanearMotivo(texto: unknown): string {
+  const t = String(texto)
+    .replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[url]')
+    .replace(/\b[A-Za-z_][A-Za-z0-9_]*=\S+/g, '[valor]')
+    .replace(/(?:\b[A-Za-z]:[\\/]|\\\\)\S*/g, '[ruta]')
+    .replace(/(^|[\s"'(=:,;])\/[^\s"')]*/g, '$1[ruta]')
+  let limpio = ''
+  for (const ch of t) limpio += ch.charCodeAt(0) < 32 ? ' ' : ch
+  return limpio.trim().slice(0, 160)
+}
+
+/** Motivo seguro de una respuesta `ok: false` del CLI: por su codigo, nunca por su mensaje (puede llevar rutas o secretos). */
+function motivoDeRechazo(error: { code?: unknown } | undefined): string {
+  const codigo = typeof error?.code === 'string' && /^[a-z0-9_.-]{1,48}$/i.test(error.code) ? error.code.toLowerCase() : null
+  if (codigo === null) return 'consulta rechazada por el CLI'
+  if (codigo === 'runtime_unavailable') return 'Orca no está disponible'
+  if (codigo === 'unreachable' || codigo === 'connection_failed') return 'nodo no alcanzable'
+  if (codigo === 'unauthorized') return 'acceso no autorizado'
+  if (codigo === 'invalid_argument') return 'argumento rechazado por el CLI'
+  return `consulta rechazada por el CLI (${codigo})`
 }
 
 function esAbsoluta(ruta: string): boolean {
@@ -51,6 +77,18 @@ function sinControl(texto: string): boolean {
   for (let i = 0; i < texto.length; i++) if (texto.charCodeAt(i) < 32) return false
   return texto !== ''
 }
+
+/** Ruta Unix sin `//`, `/./` ni `..` para comparar con la lista de prohibidas. */
+function normalizar(ruta: string): string {
+  const partes: string[] = []
+  for (const p of ruta.split('/')) {
+    if (p === '' || p === '.') continue
+    if (p === '..') partes.pop()
+    else partes.push(p)
+  }
+  return `/${partes.join('/')}`
+}
+const RUTAS_PROHIBIDAS = ['/usr/bin/orca', '/bin/orca']
 
 function directorioDe(ruta: string): string {
   const i = Math.max(ruta.lastIndexOf('/'), ruta.lastIndexOf('\\'))
@@ -123,7 +161,9 @@ export function resolverCandidatos(entorno: EntornoCli): Lanzador[] {
   const sep = win ? '\\' : '/'
   const recursos = carpetaDeRecursos(entorno)
   const base = limpiarEntorno(entorno.env, win, VARIABLES_FUERA)
-  const valido = (ruta: string): boolean => esAbsoluta(ruta) && sinControl(ruta) && ruta !== '/usr/bin/orca' && entorno.existe(ruta)
+  // En Linux `/usr/bin/orca` y `/bin/orca` suelen ser el lector de pantalla de GNOME: ningun candidato puede ser ese binario.
+  const prohibido = (ruta: string): boolean => entorno.plataforma === 'linux' && RUTAS_PROHIBIDAS.includes(normalizar(ruta))
+  const valido = (ruta: string): boolean => esAbsoluta(ruta) && sinControl(ruta) && !prohibido(ruta) && entorno.existe(ruta)
   const esGuion = (ruta: string): boolean => win && /\.(cmd|bat)$/i.test(ruta)
   const interprete = base.ComSpec ?? Object.entries(base).find(([k]) => win && k.toUpperCase() === 'COMSPEC')?.[1] ?? ['C:', 'Windows', 'System32', 'cmd.exe'].join('\\')
   const porComSpec = (via: string, guion: string): Candidato => ({ via, comando: interprete, prefijo: ['/d', '/s', '/c'], env: base, script: guion, requiere: [guion] })
@@ -132,7 +172,8 @@ export function resolverCandidatos(entorno: EntornoCli): Lanzador[] {
     if (res === '') return []
     const exe = win ? '.exe' : ''
     const runtime = `${res}${sep}runtime${sep}bun-aot${sep}orca-runtime${exe}`
-    const electron = ejecutableElectron(entorno, res)
+    const hallado = ejecutableElectron(entorno, res)
+    const electron = hallado !== null && prohibido(hallado) ? null : hallado
     const raiz = `${res}${sep}app.asar.unpacked`
     const cli = `${raiz}${sep}out${sep}cli${sep}index.js`
     const lista: Candidato[] = [
@@ -174,8 +215,10 @@ export function resolverCandidatos(entorno: EntornoCli): Lanzador[] {
   const vistos = new Set<string>()
   return candidatos
     .filter((c) => c.requiere.every((r) => entorno.existe(r)))
+    .filter((c) => !prohibido(c.comando))
     .filter((c) => {
-      const clave = JSON.stringify([c.comando, c.prefijo])
+      // El guion envuelto por ComSpec es parte de la identidad: dos `.cmd` distintos comparten interprete y `/d /s /c`.
+      const clave = JSON.stringify([win ? c.comando.toLowerCase() : c.comando, c.prefijo, c.script === undefined ? null : c.script.toLowerCase().replace(/\//g, '\\')])
       if (vistos.has(clave)) return false
       vistos.add(clave)
       return true
@@ -286,7 +329,7 @@ export function crearCli(deps: DepsCli = {}): ClienteCli {
           ultimo = e
           continue
         }
-        let datos: { ok?: unknown; result?: unknown; error?: { message?: unknown } }
+        let datos: { ok?: unknown; result?: unknown; error?: { code?: unknown } }
         try {
           datos = JSON.parse(salida) as typeof datos
           if (datos === null || typeof datos !== 'object') throw new Error('no es un objeto')
@@ -298,7 +341,7 @@ export function crearCli(deps: DepsCli = {}): ClienteCli {
         // Respondio JSON de Orca: este metodo funciona, y un `ok: false` es respuesta legitima (no se prueba otro binario).
         cerrar('ok')
         verificado = l
-        if (datos.ok === false) throw new ErrorCli(String(datos.error?.message ?? 'el CLI de Orca rechazó la consulta').slice(0, 160), 'ok-false')
+        if (datos.ok === false) throw new ErrorCli(motivoDeRechazo(datos.error), 'ok-false')
         return datos.result
       }
       throw new ErrorCli(intentos > 1 ? `${ultimo.message} (tras probar ${intentos} métodos)` : ultimo.message, ultimo.fin)

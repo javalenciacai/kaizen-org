@@ -69,7 +69,7 @@ function vetoValido(v: unknown): v is VetoVista {
 }
 
 export default function activate(orca: OrcaWorkerApi, deps: DepsCli = {}): void {
-  const cli = crearCli(deps)
+  const cli = crearCli({ ...deps, log: deps.log ?? ((linea) => orca.log(linea)) })
   // Los patrones extra se leen fuera del hook y se guardan en memoria: el hook decide
   // sin esperar nada, asi que un fallo al leer el ajuste nunca convierte un deniego en un paso.
   let extras: string[] = []

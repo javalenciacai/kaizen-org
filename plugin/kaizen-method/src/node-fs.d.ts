@@ -16,5 +16,10 @@ declare module 'node:child_process' {
     args: string[],
     opciones: { timeout: number; maxBuffer: number; env: Record<string, string>; windowsHide: boolean; encoding: 'utf8'; windowsVerbatimArguments?: boolean },
     llamada: (error: (Error & { killed?: boolean; code?: unknown; stderr?: unknown }) | null, stdout: string, stderr: string) => void
-  ): unknown
+  ): { stdin?: { end(): void } | null }
+}
+
+// Solo el nombre del equipo, para rotular `Este Orca`.
+declare module 'node:os' {
+  export function hostname(): string
 }

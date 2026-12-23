@@ -1262,3 +1262,61 @@ test('flota: dos hosts con el mismo prefijo largo cuentan como dos nodos aunque 
   assert.equal(r.nodos, 2)
   await worker.deactivate()
 })
+
+// ---- 0.4.1: formas inesperadas y lecturas parciales de la flota
+
+test('flota 0.4.1: carpetas de bot, hostId nulo, rama vacia o nula y workspaces sin estado no tumban la lectura', async () => {
+  const carpeta = { id: 'folder:7908d2fd', kind: 'folder', name: 'bot-kaizen', project: null, projectId: null, path: '/x', branch: null, hostId: null }
+  const sinHost = { id: 'w2', kind: 'worktree', name: 'sin-host', path: '/y', branch: '', hostId: null, status: { state: 'inactive', unread: false, terminalCount: 0, lastActivityAt: null } }
+  const sinProyecto = { id: 'w3', kind: 'worktree', name: 'w3', path: '/z', branch: null, hostId: 'local', projectId: null }
+  const conProyecto = { id: 'w4', kind: 'worktree', name: 'con-proyecto', path: '/w', branch: 'x', hostId: 'local', projectId: 'p1' }
+  const host = mockHost({
+    capabilities: CAPS,
+    results: {
+      'workspace.list': { workspaces: [carpeta, sinHost, sinProyecto, conProyecto], truncated: false },
+      'project.list': { projects: [{ id: 'folder:7908d2fd', name: 'bots', kind: 'folder', hostId: null, path: '/b' }, PROYECTO], truncated: false }
+    }
+  })
+  const worker = await mountWorker(main, { host })
+  const r = (await worker.request('kaizen.flota', {})) as Flota & { lecturaOk: boolean; avisos: string[] }
+  assert.equal(r.lecturaOk, true)
+  assert.deepEqual(r.avisos, [])
+  assert.equal(r.filas.length, 4)
+  for (const f of r.filas) {
+    assert.equal(f.host, 'local')
+    assert.equal(f.estado, 'inactive', `${f.id}: sin estado es inactive`)
+    assert.ok(f.rama === '-' || f.rama === 'x', `${f.id}: rama ${f.rama}`)
+  }
+  assert.equal(r.filas.find((f) => f.id === 'w3')!.proyecto, 'w3')
+  assert.equal(r.filas.find((f) => f.id === 'w4')!.proyecto, 'kaizen-org')
+  assert.equal(r.filas.find((f) => f.id === 'folder:7908d2fd')!.workspace, 'bot-kaizen')
+  assert.equal(r.nodos, 1)
+  assert.equal(r.soloLocal, true)
+  await worker.deactivate()
+})
+
+test('flota 0.4.1: si falla workspace.list lo dice con el motivo y no inventa recuentos; si falla project.list sigue con las filas', async () => {
+  const sinWs = mockHost({ capabilities: CAPS, results: { 'workspace.list': hostError('unavailable') as never, 'project.list': { projects: [PROYECTO], truncated: false } } })
+  const w1 = await mountWorker(main, { host: sinWs })
+  const a = (await w1.request('kaizen.flota', {})) as Flota & { lecturaOk: boolean; avisos: string[] }
+  assert.equal(a.lecturaOk, false)
+  assert.equal(a.filas.length, 0)
+  assert.equal(a.avisos.length, 1)
+  assert.match(a.avisos[0]!, /workspace\.list/)
+  await w1.deactivate()
+  const sinPr = mockHost({ capabilities: CAPS, results: { 'workspace.list': { workspaces: [wsFila('a', 'local', 'working', 1)], truncated: false }, 'project.list': hostError('unavailable') as never } })
+  const w2 = await mountWorker(main, { host: sinPr })
+  const b = (await w2.request('kaizen.flota', {})) as Flota & { lecturaOk: boolean; avisos: string[] }
+  assert.equal(b.lecturaOk, true)
+  assert.equal(b.filas.length, 1)
+  assert.equal(b.truncated, true)
+  assert.match(b.avisos.join(' '), /project\.list/)
+  await w2.deactivate()
+  const ninguna = mockHost({ capabilities: ['settings:own'] }) // sin workspace:read: las dos lecturas se rechazan
+  const w3 = await mountWorker(main, { host: ninguna })
+  const c = (await w3.request('kaizen.flota', {})) as Flota & { lecturaOk: boolean; avisos: string[] }
+  assert.equal(c.lecturaOk, false)
+  assert.equal(c.avisos.length, 2)
+  assert.equal(c.nodos, 1)
+  await w3.deactivate()
+})

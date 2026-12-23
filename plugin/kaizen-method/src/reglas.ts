@@ -454,6 +454,10 @@ export const LITERALES_NO_ORDEN: readonly { categoria: string; valores: readonly
     valores: ["@", ", ", "${} · ${}", "${} (${})"]
   },
   {
+    categoria: "resultado de Promise.allSettled y clave de una fila sin id",
+    valores: ["fulfilled", "rejected", "sin-id-${}"]
+  },
+  {
     categoria: "mensaje corto",
     valores: ["nunca", "activa", "desactivada", "sin motivo", "No hay automatizaciones.", "Kaizen: ciclo semanal", " (${})"]
   },

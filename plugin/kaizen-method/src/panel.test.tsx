@@ -37,7 +37,9 @@ const FLOTA = {
   piden: 1,
   truncated: false,
   statusTruncated: false,
-  soloLocal: false
+  soloLocal: false,
+  lecturaOk: true,
+  avisos: [] as string[]
 }
 const montar = (e: unknown, f: unknown = FLOTA, extras: Record<string, unknown> = {}, persisted?: { plugin: Record<string, unknown> }) => {
   const host = mockHost({
@@ -63,9 +65,9 @@ test('cabecera: Nodo activo con un ciclo Kaizen habilitado, hora en Bogota y cua
   const t = texto(panel)
   assert.match(t, /Nodo activo/)
   assert.ok(!/Nodo cliente|Ciclo pausado/.test(t))
-  assert.match(t, /0\.4\.0/)
-  assert.match(t, /Leido 23\/12, 10:32 \(America\/Bogota\)/)
-  for (const pestana of ['Resumen', 'Flota', 'Metodo', 'Guardia']) assert.match(t, new RegExp(pestana))
+  assert.match(t, /0\.4\.1/)
+  assert.match(t, /Leído 23\/12, 10:32 \(America\/Bogota\)/)
+  for (const pestana of ['Resumen', 'Flota', 'Método', 'Guardia']) assert.match(t, new RegExp(pestana))
   assert.match(t, /Mejora Continua diaria/)
   assert.match(t, /23\/12, 21:00 \(America\/Bogota\)/)
   assert.deepEqual(panel.warnings, [])
@@ -76,7 +78,7 @@ test('cabecera: Ciclo pausado si todos los ciclos Kaizen estan deshabilitados', 
   assert.match(texto(panel), /Ciclo pausado/)
 })
 
-const CONFIG = 'Configuracion e importacion del bot'
+const CONFIG = 'Configuración e importación del bot'
 
 test('nodo cliente: sin ciclos lo explica y la configuracion (con la guia y el boton) sale cerrada', async () => {
   panel = await montar(estadoDe([]))
@@ -95,7 +97,7 @@ test('resumen: KPIs de la flota, linea de guardia y el pulso del metodo', async 
   panel = await montar(estadoDe([DIARIO]))
   const t = texto(panel)
   assert.match(t, /Nodos visibles/)
-  assert.match(t, /En ejecucion/)
+  assert.match(t, /En ejecución/)
   assert.match(t, /Piden persona/)
   assert.match(t, /3 reglas armadas · 148 inspeccionados · 0 vetos/)
   assert.match(t, /v0\.5\.17/)
@@ -120,7 +122,7 @@ test('ocultar la guia la quita y el estado se guarda en el almacenamiento del pl
   panel = await montar(estadoDe([]))
   await panel.toggle({ text: new RegExp(CONFIG) })
   assert.ok(panel.find({ type: 'CodeView' }) !== null)
-  await panel.toggle({ label: 'Mostrar la guia de importacion del bot' })
+  await panel.toggle({ label: 'Mostrar la guía de importación del bot' })
   assert.equal(panel.find({ type: 'CodeView' }), null)
   assert.equal(panel.persisted.storage['kaizen.guiaOculta'], true)
 })
@@ -164,7 +166,7 @@ test('flota: solo local explica el alcance; con hosts emparejados no lo repite',
 
 test('flota: avisa cuando hay mas filas de las visibles', async () => {
   panel = await montar(estadoDe([]), { ...FLOTA, ocultas: 7 }, {}, { plugin: { 'kaizen.pestana': 'flota' } })
-  assert.match(texto(panel), /hay 7 mas/)
+  assert.match(texto(panel), /hay 7 más/)
 })
 
 test('flota: un evento de workspace o de agente relee la flota sin pulsar Actualizar', async () => {
@@ -218,4 +220,55 @@ test('el boton Actualizar vuelve a leer ciclos y flota', async () => {
   ciclos = [DIARIO]
   await panel.press({ text: 'Actualizar' })
   assert.match(texto(panel), /Nodo activo/)
+})
+
+test('0.4.1: las cuatro pestañas no llevan icono (caben en 360 px) y llevan sus rótulos con tilde', async () => {
+  panel = await montar(estadoDe([DIARIO]))
+  const pestanas = panel.findAll({ type: 'Tab' })
+  assert.deepEqual(pestanas.map((p) => p.props.label), ['Resumen', 'Flota', 'Método', 'Guardia'])
+  for (const p of pestanas) assert.equal(p.props.icon, undefined, `la pestaña ${String(p.props.label)} lleva icono`)
+})
+
+test('0.4.1: los ciclos salen en filas apiladas con el nombre completo, el estado y las fechas completas (sin tabla de 4 columnas)', async () => {
+  panel = await montar(estadoDe([DIARIO, SEMANAL]))
+  assert.equal(panel.find({ type: 'Table' }), null, 'no hay tabla de ciclos')
+  const t = texto(panel)
+  assert.match(t, /Kaizen · Mejora Continua diaria/)
+  assert.match(t, /Activa/)
+  assert.match(t, /Pausada/)
+  assert.match(t, /Próxima: 23\/12, 21:00 \(America\/Bogota\)/)
+  assert.match(t, /Última: 22\/12, 21:00 \(America\/Bogota\)/)
+  assert.match(t, /Próxima: sin programar/)
+  assert.match(t, /Última: nunca/)
+  const filas = panel.findAll({ type: 'Box' }).filter((b) => /Próxima:/.test(b.text))
+  assert.equal(filas.length, 2, 'una fila apilada por ciclo')
+  assert.deepEqual(panel.warnings, [])
+})
+
+test('0.4.1: si la flota falla, Resumen muestra un aviso con el motivo y nunca una caja muda (Skeleton permanente)', async () => {
+  panel = await montar(estadoDe([DIARIO]), undefined, { 'kaizen.flota': () => { throw new Error('workspace.list: timeout') } })
+  assert.equal(panel.find({ type: 'Skeleton' }), null, 'no queda ningún Skeleton una vez terminada la lectura')
+  const t = texto(panel)
+  assert.match(t, /Flota no disponible/)
+  assert.match(t, /workspace\.list: timeout/)
+  await panel.unmount()
+  panel = await montar(estadoDe([DIARIO]), undefined, { 'kaizen.flota': () => { throw new Error('boom') } }, { plugin: { 'kaizen.pestana': 'flota' } })
+  assert.equal(panel.find({ type: 'Skeleton' }), null)
+  assert.match(texto(panel), /Flota no disponible/)
+})
+
+test('0.4.1: una lectura parcial avisa con el motivo y no inventa recuentos', async () => {
+  const parcial = { ...FLOTA, filas: [], nodos: 1, enEjecucion: 0, piden: 0, lecturaOk: false, avisos: ['No se pudo leer workspace.list: timeout'] }
+  panel = await montar(estadoDe([DIARIO]), parcial)
+  const t = texto(panel)
+  assert.match(t, /Lectura parcial de la flota/)
+  assert.match(t, /No se pudo leer workspace\.list: timeout/)
+  assert.equal(panel.find({ type: 'Skeleton' }), null)
+})
+
+test('0.4.1: si el estado falla, la guardia avisa en vez de dejar una caja muda', async () => {
+  const host = mockHost({ requests: { 'kaizen.estado': () => { throw new Error('sin worker') }, 'kaizen.flota': () => FLOTA } as never })
+  panel = await mount(panelModule, { host, persisted: { plugin: { 'kaizen.pestana': 'guardia' } } })
+  assert.equal(panel.find({ type: 'Skeleton' }), null)
+  assert.match(texto(panel), /Guardia no disponible/)
 })

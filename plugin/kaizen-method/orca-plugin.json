@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "kaizen-method",
   "name": "Kaizen Method",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Deniega las formas enumeradas en la tabla de su README (rm -rf, rm -fr, git reset --hard, git checkout --, git clean -fdx, git push --force, git push -f, mkfs, dd if=, Remove-Item -Recurse) y activa el Ciclo de Gobierno semanal. Lo que no esta en esa tabla no se bloquea: es un veto contra accidentes, no un limite de seguridad.",
   "engines": {
     "orca": ">=1.4.276"

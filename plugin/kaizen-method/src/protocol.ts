@@ -63,6 +63,10 @@ export type EstadoFlota = {
   /** Los estados vienen incompletos: los recuentos pueden quedarse cortos. */
   statusTruncated: boolean
   soloLocal: boolean
+  /** `workspace.list` respondio: si es false, los recuentos no son datos reales. */
+  lecturaOk: boolean
+  /** Motivos legibles de las lecturas que fallaron (vacio si todo respondio). */
+  avisos: string[]
 }
 
 declare module 'orca' {

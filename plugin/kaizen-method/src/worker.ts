@@ -47,8 +47,8 @@ function vistaDeCiclo(a: { name: string; enabled: boolean; nextRunAt: number | n
 }
 
 /** `local`, `ssh:usuario@maquina` o `runtime:nombre` en una etiqueta corta; sin usuario. */
-function etiquetaDeHost(hostId: string | null): string {
-  if (hostId === null || hostId === 'local') return 'local'
+function etiquetaDeHost(hostId: string | null | undefined): string {
+  if (typeof hostId !== 'string' || hostId === 'local') return 'local'
   const tipo = hostId.split(':')[0] ?? hostId
   const resto = hostId.slice(tipo.length + 1)
   const nombre = (resto.split('@').pop() ?? resto).slice(0, 24)
@@ -256,41 +256,63 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   // Flota: workspaces de todos los hosts que este Orca alcanza, con su estado. Solo lectura.
+  // Cada lectura se aisla (un fallo de una no tumba la otra) y los campos se normalizan: Orca puede devolver
+  // carpetas sin rama ni proyecto, estados nulos o ausentes, ramas vacias o un hostId nulo.
   orca.panels.handle('kaizen.flota', async (): Promise<EstadoFlota> => {
-    const lista = await orca.host.call('workspace.list', { includeStatus: true })
-    let proyectos: { id: string; name: string; hostId: string | null }[] = []
-    let truncated = lista.truncated
-    try {
-      const p = await orca.host.call('project.list', {})
-      proyectos = p.projects
-      truncated = truncated || p.truncated
-    } catch (error) {
-      orca.log(`project.list no respondio: ${String(error)}`)
-      truncated = true
+    const [lecturaWs, lecturaPr] = await Promise.allSettled([
+      orca.host.call('workspace.list', { includeStatus: true }),
+      orca.host.call('project.list', {})
+    ])
+    const avisos: string[] = []
+    const motivo = (e: unknown): string => {
+      const r = e as { message?: unknown; code?: unknown }
+      const texto = String(r?.message ?? e).slice(0, 120)
+      return typeof r?.code === 'string' ? `${texto} (${r.code})` : texto
     }
-    const nombreDe = (id: string | null | undefined): string | undefined => proyectos.find((p) => p.id === id)?.name
-    const filas: FilaFlota[] = lista.workspaces.map((w) => ({
-      id: w.id,
-      host: etiquetaDeHost(w.hostId),
-      proyecto: w.project ?? nombreDe(w.projectId) ?? w.name,
-      workspace: w.name,
-      rama: w.branch ?? '-',
-      estado: w.status?.state ?? 'inactive',
-      lastActivityAt: w.status?.lastActivityAt ?? null
-    }))
+    const lecturaOk = lecturaWs.status === 'fulfilled'
+    if (lecturaWs.status === 'rejected') {
+      orca.log(`workspace.list no respondio: ${String(lecturaWs.reason)}`)
+      avisos.push(`No se pudo leer workspace.list: ${motivo(lecturaWs.reason)}`)
+    }
+    if (lecturaPr.status === 'rejected') {
+      orca.log(`project.list no respondio: ${String(lecturaPr.reason)}`)
+      avisos.push(`No se pudo leer project.list: ${motivo(lecturaPr.reason)}`)
+    }
+    const lista = lecturaWs.status === 'fulfilled' ? lecturaWs.value : undefined
+    const workspaces = Array.isArray(lista?.workspaces) ? lista.workspaces.filter((w) => w !== null && typeof w === 'object') : []
+    const proyectosLeidos = lecturaPr.status === 'fulfilled' ? lecturaPr.value : undefined
+    const proyectos = Array.isArray(proyectosLeidos?.projects) ? proyectosLeidos.projects.filter((p) => p !== null && typeof p === 'object') : []
+    const texto = (v: unknown): string | null => (typeof v === 'string' && v.trim() !== '' ? v : null)
+    const hostDe = (v: unknown): string => texto(v) ?? 'local'
+    const nombreDe = (id: unknown): string | undefined => proyectos.find((p) => p.id === id)?.name
+    const filas: FilaFlota[] = workspaces.map((w, i) => {
+      const estadoCrudo = texto(w.status?.state)
+      const id = texto(w.id) ?? `sin-id-${i}`
+      return {
+        id,
+        host: etiquetaDeHost(hostDe(w.hostId)),
+        proyecto: texto(w.project) ?? texto(nombreDe(w.projectId)) ?? texto(w.name) ?? '-',
+        workspace: texto(w.name) ?? id,
+        rama: texto(w.branch) ?? '-',
+        estado: estadoCrudo !== null && estadoCrudo in RANGO_ESTADO ? estadoCrudo : 'inactive',
+        lastActivityAt: typeof w.status?.lastActivityAt === 'number' ? w.status.lastActivityAt : null
+      }
+    })
     const rango = (e: string): number => RANGO_ESTADO[e] ?? 5
     filas.sort((a, b) => rango(a.estado) - rango(b.estado) || (b.lastActivityAt ?? 0) - (a.lastActivityAt ?? 0))
     // Nodos distintos por el hostId COMPLETO: la etiqueta se recorta a 24 caracteres y dos hosts largos con el mismo prefijo no deben colapsar en uno.
-    const hosts = new Set<string>([...lista.workspaces.map((w) => w.hostId ?? 'local'), ...proyectos.map((p) => p.hostId ?? 'local')])
+    const hosts = new Set<string>([...workspaces.map((w) => hostDe(w.hostId)), ...proyectos.map((p) => hostDe(p.hostId))])
     return {
       filas: filas.slice(0, MAX_FILAS_FLOTA),
       ocultas: Math.max(0, filas.length - MAX_FILAS_FLOTA),
       nodos: Math.max(1, hosts.size),
       enEjecucion: filas.filter((f) => f.estado === 'working').length,
       piden: filas.filter((f) => f.estado === 'permission').length,
-      truncated,
-      statusTruncated: lista.statusTruncated === true,
-      soloLocal: filas.every((f) => f.host === 'local')
+      truncated: lista?.truncated === true || proyectosLeidos?.truncated === true || lecturaPr.status === 'rejected',
+      statusTruncated: lista?.statusTruncated === true,
+      soloLocal: filas.every((f) => f.host === 'local'),
+      lecturaOk,
+      avisos
     }
   })
 

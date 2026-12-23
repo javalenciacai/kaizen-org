@@ -74,6 +74,7 @@ const REMOTO = {
   environmentId: ID_VM,
   leidoEn: '23/12, 11:00 (America/Bogota)',
   ciclos: [{ name: DIARIA.name, enabled: true, proxima: '23/12, 21:00 (America/Bogota)', ultima: '22/12, 21:00 (America/Bogota)', nextRunAt: DIARIA.nextRunAt, lastRunAt: DIARIA.lastRunAt }],
+  ciclosLecturaOk: true,
   ciclosTruncated: false,
   flota: {
     filas: [
@@ -100,6 +101,7 @@ export default defineCheck({
   'local con selector y un servidor emparejado': { results: base([DIARIA]), requests: { 'kaizen.nodos': () => NODOS } },
   'remota activa': { results: base([]), requests: { 'kaizen.nodos': () => NODOS, 'kaizen.remoto': () => REMOTO }, storage: { 'kaizen.nodo': ID_VM } },
   'remota activa en Flota': { results: base([]), requests: { 'kaizen.nodos': () => NODOS, 'kaizen.remoto': () => REMOTO }, storage: { 'kaizen.nodo': ID_VM }, persisted: pestana('flota') },
+  'remota con ciclos sin leer': { results: base([]), requests: { 'kaizen.nodos': () => NODOS, 'kaizen.remoto': () => ({ ...REMOTO, ciclos: [], ciclosLecturaOk: false, avisos: ['No se pudo leer automations list: tiempo de espera agotado'] }) }, storage: { 'kaizen.nodo': ID_VM } },
   'remota desconectada': { results: base([]), requests: { 'kaizen.nodos': () => NODOS, 'kaizen.remoto': () => DESCONECTADO }, storage: { 'kaizen.nodo': ID_VM } },
   'resumen nodo activo con ciclo diario': { requests: { 'kaizen.nodos': () => SIN_OTROS }, results: base([AJENA, DIARIA]), storage: { contadores: { inspeccionados: 148, vetos: 0 } } },
   'resumen nodo cliente sin ciclos': { requests: { 'kaizen.nodos': () => SIN_OTROS }, results: base([AJENA], SOLO_LOCAL), storage: { contadores: { inspeccionados: 12, vetos: 0 } } },

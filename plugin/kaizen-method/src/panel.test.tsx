@@ -319,6 +319,7 @@ const REMOTO = {
   environmentId: ID_VM,
   leidoEn: '23/12, 11:00 (America/Bogota)',
   ciclos: [DIARIO],
+  ciclosLecturaOk: true,
   ciclosTruncated: false,
   flota: {
     ...FLOTA,
@@ -455,4 +456,17 @@ test('0.5.0 panel: los textos nuevos llevan sus tildes', async () => {
   const t = texto(panel)
   for (const palabra of ['Máquina observada', 'Leído']) assert.match(t, new RegExp(palabra))
   assert.ok(!/Maquina observada/.test(t))
+})
+
+test('0.5.0 remoto: si falla la lectura de ciclos no se dice «Nodo cliente», sino «Ciclo sin leer» con el motivo (la flota sigue)', async () => {
+  const caido = { ...REMOTO, ciclos: [], ciclosLecturaOk: false, avisos: ['No se pudo leer automations list: tiempo de espera agotado'] }
+  panel = await montarNodo({ guardado: ID_VM, remoto: caido })
+  const t = texto(panel)
+  assert.match(t, /Ciclo sin leer/)
+  assert.match(t, /Ciclos sin leer/)
+  assert.match(t, /tiempo de espera agotado/)
+  assert.match(t, /no significa que no existan/)
+  assert.ok(!/Nodo cliente|Este servidor es nodo cliente|Nodo activo|Ciclo pausado/.test(t))
+  assert.match(t, /"3"/, 'los indicadores de la flota se conservan')
+  assert.deepEqual(panel.warnings, [])
 })

@@ -20,7 +20,7 @@ export type EntornoCli = {
 export type Ejecutor = (
   comando: string,
   args: string[],
-  opciones: { timeout: number; maxBuffer: number; env: Record<string, string> }
+  opciones: { timeout: number; maxBuffer: number; env: Record<string, string>; windowsVerbatimArguments?: boolean }
 ) => Promise<string>
 
 export type DepsCli = {
@@ -28,7 +28,8 @@ export type DepsCli = {
   ejecutar?: Ejecutor
 }
 
-export type Lanzador = { comando: string; prefijo: string[]; env: Record<string, string> }
+/** `script`: un `.cmd`/`.bat` de Windows que `comando` (ComSpec) ejecuta con `prefijo` (`/d /s /c`). */
+export type Lanzador = { comando: string; prefijo: string[]; env: Record<string, string>; script?: string }
 
 function esAbsoluta(ruta: string): boolean {
   return ruta.startsWith('/') || /^[A-Za-z]:[\\/]/.test(ruta) || ruta.startsWith('\\\\')
@@ -75,8 +76,34 @@ export function resolverCli(entorno: EntornoCli): Lanzador | null {
   for (const [k, v] of Object.entries(entorno.env)) if (typeof v === 'string' && !VARIABLES_FUERA.includes(k)) env[k] = v
   const valido = (ruta: string): boolean => esAbsoluta(ruta) && sinControl(ruta) && ruta !== '/usr/bin/orca' && entorno.existe(ruta)
 
+  const win = entorno.plataforma === 'win32'
+  // En Windows un `.cmd` o `.bat` no se puede lanzar con `execFile` (Node 20.12+ lo rechaza con EINVAL): va siempre por ComSpec.
+  const esGuion = (ruta: string): boolean => win && /\.(cmd|bat)$/i.test(ruta)
+  const interprete = env.ComSpec ?? ['C:', 'Windows', 'System32', 'cmd.exe'].join('\\')
+  const porComSpec = (guion: string): Lanzador & { requiere: string[] } => ({ comando: interprete, prefijo: ['/d', '/s', '/c'], env, script: guion, requiere: [guion] })
+  // Los ejecutables nativos que cuelgan de la carpeta de recursos de la app.
+  const nativos = (res: string): (Lanzador & { requiere: string[] })[] => {
+    if (res === '') return []
+    const exe = win ? '.exe' : ''
+    const cli = `${res}${sep}app.asar.unpacked${sep}out${sep}cli${sep}index.js`
+    const runtime = `${res}${sep}runtime${sep}bun-aot${sep}orca-runtime${exe}`
+    const lista: (Lanzador & { requiere: string[] })[] = []
+    if (entorno.execPath !== '') lista.push({ comando: entorno.execPath, prefijo: [cli], env: { ...env, ELECTRON_RUN_AS_NODE: '1' }, requiere: [entorno.execPath, cli] })
+    lista.push({ comando: runtime, prefijo: ['--orca-internal-child', 'cli'], env, requiere: [runtime] })
+    return lista
+  }
+  const primero = (c: (Lanzador & { requiere: string[] })[]): Lanzador | null => {
+    const e = c.find((x) => x.requiere.every((r) => entorno.existe(r)))
+    return e === undefined ? null : { comando: e.comando, prefijo: e.prefijo, env: e.env, ...(e.script === undefined ? {} : { script: e.script }) }
+  }
+
   const indicado = entorno.env.ORCA_CLI_COMMAND
-  if (typeof indicado === 'string' && valido(indicado)) return { comando: indicado, prefijo: [], env }
+  if (typeof indicado === 'string' && valido(indicado)) {
+    if (!esGuion(indicado)) return { comando: indicado, prefijo: [], env }
+    // `<APP>\resources\bin\orca.cmd`: primero el nativo del mismo arbol de recursos; solo si no esta, el guion por ComSpec.
+    const res = directorioDe(directorioDe(indicado))
+    return primero([...nativos(res), porComSpec(indicado)])
+  }
 
   // Cada candidato dice que ficheros deben existir para usarlo.
   const candidatos: (Lanzador & { requiere: string[] })[] = []
@@ -85,21 +112,14 @@ export function resolverCli(entorno: EntornoCli): Lanzador | null {
       if (ruta !== '') candidatos.push({ comando: ruta, prefijo: [], env, requiere: [ruta] })
     }
   } else if (recursos !== '') {
-    const exe = entorno.plataforma === 'win32' ? '.exe' : ''
-    const cli = `${recursos}${sep}app.asar.unpacked${sep}out${sep}cli${sep}index.js`
-    const runtime = `${recursos}${sep}runtime${sep}bun-aot${sep}orca-runtime${exe}`
-    const guion = `${recursos}${sep}bin${sep}${entorno.plataforma === 'win32' ? 'orca.cmd' : 'orca'}`
-    candidatos.push({ comando: entorno.execPath, prefijo: [cli], env: { ...env, ELECTRON_RUN_AS_NODE: '1' }, requiere: [entorno.execPath, cli] })
-    candidatos.push({ comando: runtime, prefijo: ['--orca-internal-child', 'cli'], env, requiere: [runtime] })
-    if (entorno.plataforma !== 'win32') candidatos.push({ comando: guion, prefijo: [], env, requiere: [guion] })
-    // Solo Windows: el guion `.cmd` necesita el interprete que Windows declara en ComSpec (nunca una ruta inventada).
-    else if (env.ComSpec !== undefined) candidatos.push({ comando: env.ComSpec, prefijo: ['/d', '/c', guion], env, requiere: [guion] })
+    candidatos.push(...nativos(recursos))
+    const guion = `${recursos}${sep}bin${sep}${win ? 'orca.cmd' : 'orca'}`
+    candidatos.push(win ? porComSpec(guion) : { comando: guion, prefijo: [], env, requiere: [guion] })
   }
-  const elegido = candidatos.find((c) => c.requiere.every((r) => entorno.existe(r)))
-  return elegido === undefined ? null : { comando: elegido.comando, prefijo: elegido.prefijo, env: elegido.env }
+  return primero(candidatos)
 }
 
-async function ejecutorReal(comando: string, args: string[], opciones: { timeout: number; maxBuffer: number; env: Record<string, string> }): Promise<string> {
+async function ejecutorReal(comando: string, args: string[], opciones: { timeout: number; maxBuffer: number; env: Record<string, string>; windowsVerbatimArguments?: boolean }): Promise<string> {
   const { execFile } = await import('node:child_process')
   return new Promise<string>((resolve, reject) => {
     execFile(comando, args, { ...opciones, windowsHide: true, encoding: 'utf8' }, (error, stdout, stderr) => {
@@ -119,6 +139,17 @@ async function entornoConExistencia(): Promise<EntornoCli | null> {
   return { ...base, existe: (r) => existsSync(r) }
 }
 
+/**
+ * Linea para `cmd.exe /d /s /c`: con `/s` cmd quita la primera y la ultima comilla, asi que la ruta del guion (con espacios)
+ * va entre comillas y todo el conjunto entre otro par. Solo se admiten argumentos simples ya validados y rutas sin
+ * caracteres que cmd interprete dentro de las comillas.
+ */
+export function lineaDeGuion(guion: string, args: readonly string[]): string {
+  if (/["%!&|<>^]/.test(guion) || !sinControl(guion)) throw new Error('la ruta del CLI de Orca no es segura para cmd.exe')
+  for (const a of args) if (!/^[A-Za-z0-9._=:-]+$/.test(a)) throw new Error('argumento no válido para el CLI de Orca')
+  return `""${guion}" ${args.join(' ')}"`
+}
+
 export type ClienteCli = {
   /** `result` del JSON del CLI. Rechaza con un motivo legible; con `environmentId` apunta a ese servidor. */
   leer(args: readonly string[], environmentId?: string): Promise<unknown>
@@ -136,11 +167,14 @@ export function crearCli(deps: DepsCli = {}): ClienteCli {
       if (environmentId !== undefined && (environmentId === 'local' || !ID_ENTORNO.test(environmentId))) throw new Error('identificador de servidor no válido')
       const l = await obtener()
       if (l === null) throw new Error('el CLI de Orca no está disponible en este equipo')
-      const completos = [...l.prefijo, ...args, ...(environmentId === undefined ? [] : ['--environment', environmentId]), '--json']
+      const propios = [...args, ...(environmentId === undefined ? [] : ['--environment', environmentId]), '--json']
+      const guion = l.script !== undefined
+      const completos = guion ? [...l.prefijo, lineaDeGuion(l.script!, propios)] : [...l.prefijo, ...propios]
       const salida = await ejecutar(l.comando, completos, {
         timeout: environmentId === undefined ? TIEMPO_LOCAL_MS : TIEMPO_REMOTO_MS,
         maxBuffer: MAX_SALIDA,
-        env: l.env
+        env: l.env,
+        ...(guion ? { windowsVerbatimArguments: true } : {})
       })
       let datos: { ok?: unknown; result?: unknown; error?: { message?: unknown } }
       try {

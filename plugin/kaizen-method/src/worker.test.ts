@@ -22,7 +22,7 @@ import {
 } from './reglas'
 import { ENTREGAS, VERSION_VIGENTE } from './pulso'
 import * as main from './worker'
-import { resolverCli, type DepsCli, type EntornoCli } from './cli'
+import { lineaDeGuion, resolverCli, type DepsCli, type EntornoCli } from './cli'
 import type { EstadoNodos, EstadoRemoto } from './protocol'
 
 // LA TABLA ES LA UNICA FUENTE DE VERDAD (`reglas.ts`). Aqui no hay una sola lista de comandos escrita
@@ -656,12 +656,9 @@ function listarFuentes(dir: URL, prefijo = ''): string[] {
     e.isDirectory() ? listarFuentes(new URL(`${e.name}/`, dir), `${prefijo}${e.name}/`) : [`${prefijo}${e.name}`]
   )
 }
-// Observacion de otras maquinas por el CLI (solo lectura): no decide vetos ni forma parte del guardia, asi que su auditoria
-// de literales no aplica; sus pruebas propias estan mas abajo.
-const ARCHIVOS_DE_LECTURA = ['cli.ts', 'remoto.ts']
 const FUENTES: Fuente[] = listarFuentes(new URL('./', import.meta.url))
   // El panel (.tsx) es solo interfaz y el escaner de literales no entiende JSX (lo tomaria por expresiones regulares): no aplica reglas.
-  .filter((n) => /\.(ts|js|jsx|mjs|cjs)$/.test(n) && !/\.(test|check)\.[a-z]+$/.test(n) && !n.endsWith('.d.ts') && n !== 'reglas.ts' && !ARCHIVOS_DE_LECTURA.includes(n))
+  .filter((n) => /\.(ts|js|jsx|mjs|cjs)$/.test(n) && !/\.(test|check)\.[a-z]+$/.test(n) && !n.endsWith('.d.ts') && n !== 'reglas.ts')
   .sort()
   .map((nombre) => ({ nombre, texto: LEER(`./${nombre}`) }))
 const GUARD = FUENTES.find((f) => f.nombre === 'guard.ts')!
@@ -1335,14 +1332,14 @@ const ENTORNO_LINUX: EntornoCli = {
   resourcesPath: '/opt/Orca/resources',
   existe: (r) => r === '/opt/Orca/resources/bin/orca-ide'
 }
-type Llamada = { comando: string; args: string[]; timeout: number; maxBuffer: number; env: Record<string, string> }
+type Llamada = { comando: string; args: string[]; timeout: number; maxBuffer: number; env: Record<string, string>; verbatim: boolean }
 /** CLI falso: `responder` recibe los argumentos y devuelve `result` (o lanza). */
 function cliFalso(responder: (args: string[]) => unknown, entorno: EntornoCli = ENTORNO_LINUX) {
   const llamadas: Llamada[] = []
   const deps: DepsCli = {
     entorno,
     ejecutar: async (comando, args, o) => {
-      llamadas.push({ comando, args, timeout: o.timeout, maxBuffer: o.maxBuffer, env: o.env })
+      llamadas.push({ comando, args, timeout: o.timeout, maxBuffer: o.maxBuffer, env: o.env, verbatim: o.windowsVerbatimArguments === true })
       return JSON.stringify({ ok: true, result: await responder(args) })
     }
   }
@@ -1435,7 +1432,8 @@ test('0.5.0 CLI: Windows y macOS resuelven desde los recursos de la app (Electro
   assert.deepEqual(b.prefijo, ['--orca-internal-child', 'cli'])
   const cmd = 'E:\\Apps\\Orca\\resources\\bin\\orca.cmd'
   const c = resolverCli(win([cmd]))!
-  assert.deepEqual(c.prefijo, ['/d', '/c', cmd])
+  assert.deepEqual(c.prefijo, ['/d', '/s', '/c'])
+  assert.equal(c.script, cmd)
   assert.equal(resolverCli(win([])), null)
   const mac: EntornoCli = { plataforma: 'darwin', env: {}, execPath: '/Applications/Orca.app/Contents/MacOS/Orca', resourcesPath: undefined, existe: (r) => r === '/Applications/Orca.app/Contents/Resources/bin/orca' }
   assert.equal(resolverCli(mac)!.comando, '/Applications/Orca.app/Contents/Resources/bin/orca')
@@ -1571,4 +1569,87 @@ test('0.5.0: el manifiesto conserva capabilities, hooks, commands y panels de la
   assert.deepEqual((m.capabilities as { kind: string }[]).map((c) => c.kind), ['workspace:read', 'workspace:write', 'agent:read', 'automation:read', 'automation:write', 'settings:own', 'notifications:show', 'storage:own'])
   assert.deepEqual(m.contributes.hooks, HOOKS.map((h) => ({ ...h })))
   assert.equal(JSON.stringify(m.contributes.panels), '[{"id":"kaizen","title":"Kaizen","entry":"src/panel.tsx","ui":"components","icon":"bot"}]')
+})
+
+// ---------------------------------------------------------------- 0.5.0 (ronda 2): .cmd/.bat de Windows nunca directo a execFile
+
+const GUION_RE = /\.(cmd|bat)$/i
+const entornoWin = (guion: string, existen: string[], extra: Record<string, string> = {}): EntornoCli => ({
+  plataforma: 'win32',
+  env: { ORCA_CLI_COMMAND: guion, ORCA_PAIRING_CODE: 'x', ...extra },
+  execPath: 'E:\\Program Files\\Orca App\\Orca.exe',
+  resourcesPath: undefined,
+  existe: (r) => r === guion || existen.includes(r)
+})
+for (const nombre of ['orca.cmd', 'orca.BAT']) {
+  for (const base of ['E:\\Program Files\\Orca App', 'E:\\Usuarios\\Nombre Apellido\\AppData\\Orca']) {
+    const guion = `${base}\\resources\\bin\\${nombre}`
+    const runtime = `${base}\\resources\\runtime\\bun-aot\\orca-runtime.exe`
+    test(`0.5.0 win32: ORCA_CLI_COMMAND=${nombre} en ${base.split('\\').pop()} usa el .exe adyacente y no el guion`, async () => {
+      const { deps, llamadas } = cliFalso(() => HOSTS, entornoWin(guion, [runtime]))
+      const worker = await montarCli(deps)
+      const r = (await worker.request('kaizen.nodos', {})) as EstadoNodos
+      assert.equal(r.cli, true)
+      assert.equal(llamadas.length, 1)
+      assert.equal(llamadas[0]!.comando, runtime)
+      assert.deepEqual(llamadas[0]!.args, ['--orca-internal-child', 'cli', 'host', 'list', '--json'])
+      assert.ok(!GUION_RE.test(llamadas[0]!.comando), 'jamas un .cmd/.BAT directo a execFile')
+      await worker.deactivate()
+    })
+    test(`0.5.0 win32: ORCA_CLI_COMMAND=${nombre} sin .exe va por ComSpec con /d /s /c, comillas exactas y argumentos verbatim`, async () => {
+      for (const comspec of [{ ComSpec: 'E:\\Sistema\\cmd.exe' }, {}]) {
+        const { deps, llamadas } = cliFalso(() => HOSTS, entornoWin(guion, [], comspec))
+        const worker = await montarCli(deps)
+        await worker.request('kaizen.nodos', {})
+        await worker.request('kaizen.remoto', { environmentId: 'servidor-vm-2' })
+        assert.ok(llamadas.length >= 2)
+        for (const l of llamadas) {
+          assert.ok(!GUION_RE.test(l.comando), `comando directo ${l.comando}`)
+          assert.match(l.comando, /cmd\.exe$/i)
+          assert.deepEqual(l.args.slice(0, 3), ['/d', '/s', '/c'])
+          assert.equal(l.args.length, 4)
+          assert.equal(l.verbatim, true)
+        }
+        if ('ComSpec' in comspec) assert.equal(llamadas[0]!.comando, comspec.ComSpec)
+        assert.equal(llamadas[0]!.args[3], `""${guion}" host list --json"`)
+        assert.equal(llamadas[1]!.args[3], `""${guion}" automations list --environment servidor-vm-2 --json"`)
+        await worker.deactivate()
+      }
+    })
+  }
+}
+
+test('0.5.0 win32: el guion de respaldo de los recursos tambien va por ComSpec y nunca directo', async () => {
+  const guion = 'E:\\Program Files\\Orca App\\resources\\bin\\orca.cmd'
+  const env: EntornoCli = { plataforma: 'win32', env: { ComSpec: 'E:\\Sistema\\cmd.exe' }, execPath: 'E:\\Program Files\\Orca App\\Orca.exe', resourcesPath: 'E:\\Program Files\\Orca App\\resources', existe: (r) => r === guion }
+  const l = resolverCli(env)!
+  assert.equal(l.comando, 'E:\\Sistema\\cmd.exe')
+  assert.equal(l.script, guion)
+  assert.ok(!GUION_RE.test(l.comando))
+})
+
+test('0.5.0 win32: una ruta de guion con caracteres que cmd interpreta se rechaza y los argumentos no simples tambien', () => {
+  for (const mala of ['E:\\a&b\\orca.cmd', 'E:\\a"b\\orca.cmd', 'E:\\%PATH%\\orca.cmd', 'E:\\a^b\\orca.cmd', 'E:\\a|b\\orca.cmd']) {
+    assert.throws(() => lineaDeGuion(mala, ['host', 'list']), /no es segura/)
+  }
+  assert.throws(() => lineaDeGuion('E:\\ok\\orca.cmd', ['host', 'x y']), /argumento no válido/)
+  assert.throws(() => lineaDeGuion('E:\\ok\\orca.cmd', ['a&b']), /argumento no válido/)
+  assert.equal(lineaDeGuion('E:\\o k\\orca.cmd', ['host', 'list', '--json']), '""E:\\o k\\orca.cmd" host list --json"')
+})
+
+test('0.5.0 ciclos: si falla `automations list` pero `worktree ps` responde, ciclosLecturaOk es false con su motivo y la flota se conserva', async () => {
+  const { deps } = remotoCon({ 'automations list': new Error('tiempo de espera agotado'), 'worktree ps': { worktrees: [arbol('w1', { status: 'working' })] }, 'plugin list': { plugins: [] } })
+  const worker = await montarCli(deps)
+  const r = (await worker.request('kaizen.remoto', { environmentId: 'servidor-vm-2' })) as EstadoRemoto
+  assert.equal(r.error, null)
+  assert.equal(r.ciclosLecturaOk, false)
+  assert.deepEqual(r.ciclos, [])
+  assert.match(r.avisos.join(' '), /automations list: tiempo de espera agotado/)
+  assert.equal(r.flota!.enEjecucion, 1)
+  const ok = remotoCon({ 'automations list': { automations: [] }, 'worktree ps': { worktrees: [] }, 'plugin list': { plugins: [] } })
+  const w2 = await montarCli(ok.deps)
+  const b = (await w2.request('kaizen.remoto', { environmentId: 'servidor-vm-2' })) as EstadoRemoto
+  assert.equal(b.ciclosLecturaOk, true, 'cero ciclos leidos con exito es un nodo cliente')
+  await worker.deactivate()
+  await w2.deactivate()
 })

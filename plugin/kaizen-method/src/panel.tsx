@@ -179,9 +179,11 @@ function Kpi({ valor, etiqueta, nota }: { valor: string; etiqueta: string; nota?
   )
 }
 
-function Cabecera({ ciclos, leidoEn, esRemoto }: { ciclos: CicloVista[] | null; leidoEn: string | null; esRemoto: boolean }) {
+function Cabecera({ ciclos, leidoEn, esRemoto, ciclosSinLeer }: { ciclos: CicloVista[] | null; leidoEn: string | null; esRemoto: boolean; ciclosSinLeer: boolean }) {
   const rol =
-    ciclos === null ? null : ciclos.length === 0 ? (
+    ciclosSinLeer ? (
+      <Badge tone="warning">Ciclo sin leer</Badge>
+    ) : ciclos === null ? null : ciclos.length === 0 ? (
       <Badge tone="accent">Nodo cliente</Badge>
     ) : ciclos.some((c) => c.enabled) ? (
       <Badge tone="success">Nodo activo</Badge>
@@ -326,7 +328,13 @@ function ResumenRemoto({ r }: { r: EstadoRemoto }) {
         </Callout>
       ) : null}
       <Card title="Automatizaciones Kaizen en ese servidor">
-        <Ciclos datos={{ ciclos: r.ciclos, truncated: r.ciclosTruncated }} esRemoto />
+        {r.ciclosLecturaOk ? (
+          <Ciclos datos={{ ciclos: r.ciclos, truncated: r.ciclosTruncated }} esRemoto />
+        ) : (
+          <Callout tone="warning" icon="warning" title="Ciclos sin leer">
+            {r.avisos.find((a) => a.includes('automations list')) ?? 'No se pudo leer la lista de automatizaciones de ese servidor.'} Que no se vean ciclos no significa que no existan.
+          </Callout>
+        )}
       </Card>
       <Card title="Método" description={`kaizen-org ${VERSION_VIGENTE}`}>
         <Stack gap="xs">
@@ -548,11 +556,12 @@ export default function Panel() {
   const f = read(flota)
   const r = read(remoto)
   const errorRemoto = esRemoto ? (read(falloRemoto) ?? r?.error ?? null) : null
-  const ciclos = esRemoto ? (r === null || r.error !== null ? null : r.ciclos) : (datos?.ciclos ?? null)
+  const ciclosSinLeer = esRemoto && r !== null && r.error === null && !r.ciclosLecturaOk
+  const ciclos = esRemoto ? (r === null || r.error !== null || ciclosSinLeer ? null : r.ciclos) : (datos?.ciclos ?? null)
   const leidoEn = esRemoto ? (r === null || r.error !== null ? null : r.leidoEn) : (datos?.leidoEn ?? null)
   return (
     <Stack gap="md">
-      <Cabecera ciclos={ciclos} leidoEn={leidoEn} esRemoto={esRemoto} />
+      <Cabecera ciclos={ciclos} leidoEn={leidoEn} esRemoto={esRemoto} ciclosSinLeer={ciclosSinLeer} />
       <SelectorNodo />
       {esRemoto ? null : read(fallo) !== null ? <Callout tone="danger" title="Error">{read(fallo)}</Callout> : null}
       {errorRemoto !== null ? (

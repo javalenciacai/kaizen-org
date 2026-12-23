@@ -14,7 +14,7 @@ declare module 'node:child_process' {
   export function execFile(
     archivo: string,
     args: string[],
-    opciones: { timeout: number; maxBuffer: number; env: Record<string, string>; windowsHide: boolean; encoding: 'utf8' },
+    opciones: { timeout: number; maxBuffer: number; env: Record<string, string>; windowsHide: boolean; encoding: 'utf8'; windowsVerbatimArguments?: boolean },
     llamada: (error: (Error & { killed?: boolean; code?: unknown; stderr?: unknown }) | null, stdout: string, stderr: string) => void
   ): unknown
 }

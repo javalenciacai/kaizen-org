@@ -462,8 +462,16 @@ export const LITERALES_NO_ORDEN: readonly { categoria: string; valores: readonly
     valores: ["nunca", "activa", "desactivada", "sin motivo", "No hay automatizaciones.", "Kaizen: ciclo semanal", " (${})"]
   },
   {
+    categoria: "rutas, argumentos y plataformas del CLI de Orca (cli.ts: observar otras maquinas, solo lectura)",
+    valores: ["\"\"${}\" ${}\"", "${}${}app.asar.unpacked${}out${}cli${}index.js", "${}${}bin${}${}", "${}${}resources", "${}${}runtime${}bun-aot${}orca-runtime${}", "${}/Resources", "${}/bin/orca-ide", "--environment", "--json", "--orca-internal-child", ".exe", "/", "/c", "/d", "/opt/Orca/resources/bin/orca-ide", "/s", "/usr/bin/orca", "/usr/bin/orca-ide", "1", "C:", "ORCA_ENVIRONMENT", "ORCA_PAIRING_CODE", "System32", "Windows", "\\\\", "cli", "cmd.exe", "darwin", "linux", "node:child_process", "node:fs", "orca.cmd", "utf8", "win32"]
+  },
+  {
+    categoria: "consultas del CLI de Orca a un servidor emparejado, estados de agente y plugin Kaizen (remoto.ts)",
+    valores: ["--limit", "Este Orca", "automations", "automations list", "blocked", "done", "environment", "host", "javalenciacai.kaizen-method", "list", "plugin", "plugin list", "ps", "waiting", "worktree", "worktree ps"]
+  },
+  {
     categoria: "expresion",
-    valores: ["\\s+", "\\r?\\n", "\\\\([\"\\\\$`])", "^\\d+$", "^.*[\\\\/]", "^[A-Za-z_]\\w*=", "^-[A-Za-z]+$", "^-[0-9A-Za-z]", "^[-+]", "[oO]$", "^\\+[oO]$", "^-(c|co|com|comm|comma|comman|command)$"]
+    valores: ["\\s+", "\\r?\\n", "\\\\([\"\\\\$`])", "^\\d+$", "^.*[\\\\/]", "^[A-Za-z_]\\w*=", "^-[A-Za-z]+$", "^-[0-9A-Za-z]", "^[-+]", "[oO]$", "^\\+[oO]$", "^-(c|co|com|comm|comma|comman|command)$", "[\"%!&|<>^]", "\\.(cmd|bat)$", "^[A-Za-z0-9._-]+$", "^[A-Za-z0-9._=:-]+$", "^[A-Za-z]:[\\\\/]", "[\\u0000-\\u001f\\u007f]"]
   }
 ]
 

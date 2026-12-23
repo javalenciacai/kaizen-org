@@ -87,6 +87,8 @@ export type EstadoRemoto = {
   environmentId: string
   leidoEn: string
   ciclos: CicloVista[]
+  /** `automations list` respondio: si es false, una lista vacia NO significa que no haya ciclos (el motivo esta en `avisos`). */
+  ciclosLecturaOk: boolean
   ciclosTruncated: boolean
   flota: EstadoFlota | null
   plugin: PluginRemoto | null

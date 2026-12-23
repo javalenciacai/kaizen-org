@@ -59,7 +59,7 @@ export function registrarRemoto(orca: OrcaWorkerApi, cli: ClienteCli, ayudas: Ay
 
   // Lectura de un servidor emparejado: tres consultas del CLI en paralelo, cada una aislada. Solo lectura.
   orca.panels.handle('kaizen.remoto', async ({ environmentId }): Promise<EstadoRemoto> => {
-    const vacio: EstadoRemoto = { environmentId, leidoEn: corta(Date.now()) ?? '', ciclos: [], ciclosTruncated: false, flota: null, plugin: null, avisos: [], error: null }
+    const vacio: EstadoRemoto = { environmentId, leidoEn: corta(Date.now()) ?? '', ciclos: [], ciclosLecturaOk: false, ciclosTruncated: false, flota: null, plugin: null, avisos: [], error: null }
     if (typeof environmentId !== 'string' || environmentId === 'local' || !ID_ENTORNO.test(environmentId)) {
       return { ...vacio, environmentId: '', error: 'El identificador del servidor no es válido.' }
     }
@@ -147,6 +147,6 @@ export function registrarRemoto(orca: OrcaWorkerApi, cli: ClienteCli, ayudas: Ay
               hooks: (Array.isArray(p.hooks) ? p.hooks : []).map((h) => limpio(typeof h === 'string' ? h : objeto(h).event, 40)).filter((h): h is string => h !== null)
             }
     }
-    return { ...vacio, ciclos, ciclosTruncated, flota, plugin, avisos }
+    return { ...vacio, ciclos, ciclosLecturaOk: autos.status === 'fulfilled', ciclosTruncated, flota, plugin, avisos }
   })
 }

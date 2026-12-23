@@ -2,6 +2,8 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import { CICLO_AGENTE, CICLO_CLAVE, CICLO_HORARIO, CICLO_NOMBRE, CICLO_PREFIJO, CICLO_PROMPT, CICLO_ZONA } from './ciclo'
 import { comandosDeHerramienta, evaluar, extrasDelAjuste } from './guard'
 import { resumenDeReglas } from './reglas'
+import { crearCli, type DepsCli } from './cli'
+import { registrarRemoto } from './remoto'
 import type { CicloVista, EstadoFlota, EstadoPanel, FilaFlota, VetoVista } from './protocol'
 
 const PROYECTO_POR_DEFECTO = 'kaizen-org'
@@ -66,7 +68,8 @@ function vetoValido(v: unknown): v is VetoVista {
   return typeof o.at === 'number' && typeof o.via === 'string' && typeof o.forma === 'string' && typeof o.motivo === 'string'
 }
 
-export default function activate(orca: OrcaWorkerApi): void {
+export default function activate(orca: OrcaWorkerApi, deps: DepsCli = {}): void {
+  const cli = crearCli(deps)
   // Los patrones extra se leen fuera del hook y se guardan en memoria: el hook decide
   // sin esperar nada, asi que un fallo al leer el ajuste nunca convierte un deniego en un paso.
   let extras: string[] = []
@@ -333,4 +336,6 @@ export default function activate(orca: OrcaWorkerApi): void {
       return { mensaje: `No se pudo activar el ciclo: ${String(error)}` }
     }
   })
+
+  registrarRemoto(orca, cli, { esKaizen, vistaDeCiclo, corta, etiquetaDeHost, rango: (e) => RANGO_ESTADO[e] ?? 5, maxFilas: MAX_FILAS_FLOTA })
 }

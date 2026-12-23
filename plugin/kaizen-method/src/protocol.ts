@@ -69,11 +69,38 @@ export type EstadoFlota = {
   avisos: string[]
 }
 
+/** Un Orca que este equipo alcanza: `local` es este Orca; los demas son servidores emparejados (`kind: environment`). */
+export type NodoVista = { id: string; etiqueta: string; plataforma: string | null }
+
+export type EstadoNodos = {
+  nodos: NodoVista[]
+  /** El CLI de Orca respondio: si es false solo hay `Este Orca` y no se pueden observar otros servidores. */
+  cli: boolean
+  aviso: string | null
+}
+
+/** El plugin Kaizen en el nodo observado, segun `plugin list` de ese nodo. */
+export type PluginRemoto = { instalado: boolean; estado: string | null; version: string | null; hooks: string[] }
+
+/** Lectura de un servidor emparejado. `error` != null: no se pudo leer nada (desconectado, CLI ausente, id invalido). */
+export type EstadoRemoto = {
+  environmentId: string
+  leidoEn: string
+  ciclos: CicloVista[]
+  ciclosTruncated: boolean
+  flota: EstadoFlota | null
+  plugin: PluginRemoto | null
+  avisos: string[]
+  error: string | null
+}
+
 declare module 'orca' {
   interface PluginRequests {
     'kaizen.estado': { input: Record<string, never>; output: EstadoPanel }
     'kaizen.activar': { input: Record<string, never>; output: { mensaje: string } }
     'kaizen.flota': { input: Record<string, never>; output: EstadoFlota }
+    'kaizen.nodos': { input: Record<string, never>; output: EstadoNodos }
+    'kaizen.remoto': { input: { environmentId: string }; output: EstadoRemoto }
     'kaizen.abrir': { input: { workspaceId: string }; output: { mensaje: string } }
   }
 }

@@ -59,15 +59,56 @@ const base = (automations: unknown[], workspaceList: unknown = FLOTA) => ({
 })
 const pestana = (nombre: string) => ({ plugin: { 'kaizen.pestana': nombre } })
 
+const ID_VM = 'servidor-vm-2'
+// El selector lee `kaizen.nodos` del worker: los escenarios lo fijan para no lanzar nunca el CLI real de esta maquina.
+const NODOS = {
+  cli: true,
+  aviso: null,
+  nodos: [
+    { id: 'local', etiqueta: 'Este Orca · equipo-uno', plataforma: 'win32' },
+    { id: ID_VM, etiqueta: 'VM Oracle 2', plataforma: 'linux' }
+  ]
+}
+const SIN_OTROS = { cli: true, aviso: null, nodos: [{ id: 'local', etiqueta: 'Este Orca', plataforma: null }] }
+const REMOTO = {
+  environmentId: ID_VM,
+  leidoEn: '23/12, 11:00 (America/Bogota)',
+  ciclos: [{ name: DIARIA.name, enabled: true, proxima: '23/12, 21:00 (America/Bogota)', ultima: '22/12, 21:00 (America/Bogota)', nextRunAt: DIARIA.nextRunAt, lastRunAt: DIARIA.lastRunAt }],
+  ciclosTruncated: false,
+  flota: {
+    filas: [
+      { id: 'r1', host: 'local', proyecto: 'Reportia', workspace: 'reportia-main', rama: 'main', estado: 'permission', lastActivityAt: Date.UTC(2026, 11, 23, 15, 0) },
+      { id: 'r2', host: 'local', proyecto: 'kaizen-org', workspace: 'diag-panel', rama: 'feat/x', estado: 'working', lastActivityAt: Date.UTC(2026, 11, 23, 14, 0) }
+    ],
+    ocultas: 0,
+    nodos: 1,
+    enEjecucion: 1,
+    piden: 1,
+    truncated: false,
+    statusTruncated: false,
+    soloLocal: true,
+    lecturaOk: true,
+    avisos: []
+  },
+  plugin: { instalado: true, estado: 'running', version: '0.4.1', hooks: ['terminal.send', 'agent.tool.before'] },
+  avisos: [],
+  error: null
+}
+const DESCONECTADO = { ...REMOTO, ciclos: [], flota: null, plugin: null, error: 'No se pudo leer el servidor: tiempo de espera agotado. Puede estar desconectado.' }
+
 export default defineCheck({
-  'resumen nodo activo con ciclo diario': { results: base([AJENA, DIARIA]), storage: { contadores: { inspeccionados: 148, vetos: 0 } } },
-  'resumen nodo cliente sin ciclos': { results: base([AJENA], SOLO_LOCAL), storage: { contadores: { inspeccionados: 12, vetos: 0 } } },
-  'resumen ciclo pausado': { results: base([{ ...AUTO, enabled: false, nextRunAt: null, lastRunAt: null }]) },
-  'resumen con diario y semanal, lista truncada': { results: { ...base([DIARIA, AUTO]), 'automation.list': { automations: [DIARIA, AUTO], truncated: true } } },
-  'flota multinodo': { results: base([DIARIA]), persisted: pestana('flota') },
-  'flota solo local con estados truncados': { results: base([], SOLO_LOCAL), persisted: pestana('flota') },
-  'metodo': { results: base([DIARIA]), persisted: pestana('metodo') },
-  'guardia sin vetos': { results: base([DIARIA]), storage: { contadores: { inspeccionados: 148, vetos: 0 } }, persisted: pestana('guardia') },
-  'guardia con vetos': { results: base([DIARIA]), storage: { vetos: VETOS, contadores: { inspeccionados: 300, vetos: 2 } }, persisted: pestana('guardia') },
-  'guia oculta': { results: base([DIARIA]), storage: { 'kaizen.guiaOculta': true } }
+  'local con selector y un servidor emparejado': { results: base([DIARIA]), requests: { 'kaizen.nodos': () => NODOS } },
+  'remota activa': { results: base([]), requests: { 'kaizen.nodos': () => NODOS, 'kaizen.remoto': () => REMOTO }, storage: { 'kaizen.nodo': ID_VM } },
+  'remota activa en Flota': { results: base([]), requests: { 'kaizen.nodos': () => NODOS, 'kaizen.remoto': () => REMOTO }, storage: { 'kaizen.nodo': ID_VM }, persisted: pestana('flota') },
+  'remota desconectada': { results: base([]), requests: { 'kaizen.nodos': () => NODOS, 'kaizen.remoto': () => DESCONECTADO }, storage: { 'kaizen.nodo': ID_VM } },
+  'resumen nodo activo con ciclo diario': { requests: { 'kaizen.nodos': () => SIN_OTROS }, results: base([AJENA, DIARIA]), storage: { contadores: { inspeccionados: 148, vetos: 0 } } },
+  'resumen nodo cliente sin ciclos': { requests: { 'kaizen.nodos': () => SIN_OTROS }, results: base([AJENA], SOLO_LOCAL), storage: { contadores: { inspeccionados: 12, vetos: 0 } } },
+  'resumen ciclo pausado': { requests: { 'kaizen.nodos': () => SIN_OTROS }, results: base([{ ...AUTO, enabled: false, nextRunAt: null, lastRunAt: null }]) },
+  'resumen con diario y semanal, lista truncada': { requests: { 'kaizen.nodos': () => SIN_OTROS }, results: { ...base([DIARIA, AUTO]), 'automation.list': { automations: [DIARIA, AUTO], truncated: true } } },
+  'flota multinodo': { requests: { 'kaizen.nodos': () => SIN_OTROS }, results: base([DIARIA]), persisted: pestana('flota') },
+  'flota solo local con estados truncados': { requests: { 'kaizen.nodos': () => SIN_OTROS }, results: base([], SOLO_LOCAL), persisted: pestana('flota') },
+  'metodo': { requests: { 'kaizen.nodos': () => SIN_OTROS }, results: base([DIARIA]), persisted: pestana('metodo') },
+  'guardia sin vetos': { requests: { 'kaizen.nodos': () => SIN_OTROS }, results: base([DIARIA]), storage: { contadores: { inspeccionados: 148, vetos: 0 } }, persisted: pestana('guardia') },
+  'guardia con vetos': { requests: { 'kaizen.nodos': () => SIN_OTROS }, results: base([DIARIA]), storage: { vetos: VETOS, contadores: { inspeccionados: 300, vetos: 2 } }, persisted: pestana('guardia') },
+  'guia oculta': { requests: { 'kaizen.nodos': () => SIN_OTROS }, results: base([DIARIA]), storage: { 'kaizen.guiaOculta': true } }
 })

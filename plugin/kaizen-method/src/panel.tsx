@@ -1,9 +1,9 @@
-import { Badge, Box, Button, Callout, Card, CodeView, Collapsible, Grid, Heading, KeyValue, RelativeTime, Row, Separator, Skeleton, Stack, Switch, Tab, Table, Tabs, Text, atom, on, plugin, read, set, shell, storage } from 'orca'
-import type { EstadoFlota, EstadoPanel } from './protocol'
+import { Badge, Box, Button, Callout, Card, CodeView, Collapsible, Grid, Heading, KeyValue, RelativeTime, Row, Select, Separator, Skeleton, Stack, Switch, Tab, Table, Tabs, Text, atom, on, plugin, read, set, shell, storage } from 'orca'
+import type { CicloVista, EstadoFlota, EstadoNodos, EstadoPanel, EstadoRemoto, PluginRemoto } from './protocol'
 import { ENTREGAS, VERSION_VIGENTE } from './pulso'
 import './protocol'
 
-export const VERSION_PLUGIN = '0.4.1'
+export const VERSION_PLUGIN = '0.5.0'
 export const URL_NOTAS = 'https://github.com/javalenciacai/kaizen-org/releases'
 
 // Instruccion que se pega en el chat de cualquier bot para que proponga la tarjeta "Crear bot".
@@ -26,6 +26,14 @@ const mensajeFlota = atom<string | null>(null)
 // La pestana abierta sobrevive a una recarga del panel; la guia oculta, al propio plugin (almacenamiento).
 const pestana = atom('kaizen.pestana', 'resumen', { persist: 'plugin' })
 const guiaOculta = atom('kaizen.guiaOculta', false, { persist: 'storage' })
+// Maquina observada: `local` es este Orca; cualquier otro valor es el id de un servidor emparejado. Si ese id deja de existir, se vuelve a `local`.
+const nodo = atom('kaizen.nodo', 'local', { persist: 'storage' })
+const nodos = atom<EstadoNodos | null>(null)
+const remoto = atom<EstadoRemoto | null>(null)
+const leyendoRemoto = atom(false)
+const falloRemoto = atom<string | null>(null)
+const LOCAL = 'local'
+const SIN_NODOS: EstadoNodos = { nodos: [{ id: LOCAL, etiqueta: 'Este Orca', plataforma: null }], cli: false, aviso: null }
 
 /** Agrupa las lecturas: si llega otra peticion mientras una esta en vuelo, se repite UNA vez al terminar (sin temporizadores). */
 function sinSolapar(tarea: () => Promise<void>): () => Promise<void> {
@@ -72,8 +80,58 @@ const leerFlota = sinSolapar(async () => {
   }
 })
 
+const leerNodos = sinSolapar(async () => {
+  try {
+    const lectura = await plugin.request('kaizen.nodos', {})
+    set(nodos, lectura)
+    // El nodo guardado ya no existe (servidor desemparejado): se vuelve a este Orca.
+    if (read(nodo) !== LOCAL && !lectura.nodos.some((n) => n.id === read(nodo))) set(nodo, LOCAL)
+  } catch (error) {
+    set(nodos, { ...SIN_NODOS, aviso: `No se pudo listar las máquinas conectadas: ${String((error as Error).message ?? error)}` })
+  }
+})
+
+const leerRemoto = sinSolapar(async () => {
+  const id = read(nodo)
+  if (id === LOCAL) return
+  set(leyendoRemoto, true)
+  try {
+    const lectura = await plugin.request('kaizen.remoto', { environmentId: id })
+    if (read(nodo) === id) {
+      set(remoto, lectura)
+      set(falloRemoto, null)
+    }
+  } catch (error) {
+    if (read(nodo) === id) {
+      set(remoto, null)
+      set(falloRemoto, `No se pudo leer el servidor: ${String((error as Error).message ?? error)}`)
+    }
+  } finally {
+    set(leyendoRemoto, false)
+  }
+})
+
+/** Lee lo que corresponde al nodo elegido: la vía rápida local (orca.host.call) o el servidor emparejado (CLI). */
+async function leerNodoActual(): Promise<void> {
+  if (read(nodo) === LOCAL) await Promise.all([leerEstado(), leerFlota()])
+  else await leerRemoto()
+}
+
 async function refrescar(): Promise<void> {
-  await Promise.all([leerEstado(), leerFlota()])
+  if (read(nodo) === LOCAL) {
+    await Promise.all([leerNodos(), leerEstado(), leerFlota()])
+    return
+  }
+  await leerNodos()
+  await leerNodoActual()
+}
+
+async function elegirNodo(id: string): Promise<void> {
+  set(nodo, id)
+  set(remoto, null)
+  set(falloRemoto, null)
+  set(mensajeFlota, null)
+  await leerNodoActual()
 }
 
 async function activar(): Promise<void> {
@@ -101,9 +159,10 @@ async function abrir(workspaceId: string): Promise<void> {
 export function setup(ctx: { subscriptions: { dispose(): void }[] }): void {
   void refrescar()
   // Vetos y contadores los escribe el worker; los workspaces y los agentes cambian solos: la flota se relee sin pulsar el boton.
-  ctx.subscriptions.push(storage.onDidChange(({ key }) => (key === 'vetos' || key === 'contadores' ? void leerEstado() : undefined)))
+  // Esos eventos y esos contadores son de ESTE Orca: viendo un servidor remoto no se releen.
+  ctx.subscriptions.push(storage.onDidChange(({ key }) => (read(nodo) === LOCAL && (key === 'vetos' || key === 'contadores') ? void leerEstado() : undefined)))
   for (const evento of ['workspace.created', 'workspace.removed', 'workspace.changed', 'agent.status.changed'] as const) {
-    ctx.subscriptions.push(on(evento, () => void leerFlota()))
+    ctx.subscriptions.push(on(evento, () => (read(nodo) === LOCAL ? void leerFlota() : undefined)))
   }
 }
 
@@ -120,11 +179,11 @@ function Kpi({ valor, etiqueta, nota }: { valor: string; etiqueta: string; nota?
   )
 }
 
-function Cabecera({ datos }: { datos: EstadoPanel | null }) {
+function Cabecera({ ciclos, leidoEn, esRemoto }: { ciclos: CicloVista[] | null; leidoEn: string | null; esRemoto: boolean }) {
   const rol =
-    datos === null ? null : datos.ciclos.length === 0 ? (
+    ciclos === null ? null : ciclos.length === 0 ? (
       <Badge tone="accent">Nodo cliente</Badge>
-    ) : datos.ciclos.some((c) => c.enabled) ? (
+    ) : ciclos.some((c) => c.enabled) ? (
       <Badge tone="success">Nodo activo</Badge>
     ) : (
       <Badge tone="warning">Ciclo pausado</Badge>
@@ -134,14 +193,36 @@ function Cabecera({ datos }: { datos: EstadoPanel | null }) {
       <Row gap="sm" align="center" wrap>
         <Heading level={2}>Kaizen</Heading>
         <Badge>{VERSION_PLUGIN}</Badge>
+        {esRemoto ? <Badge tone="neutral">Nodo remoto</Badge> : null}
         {rol}
       </Row>
       <Row gap="sm" align="center" justify="between" wrap>
-        <Text size="xs" muted>{datos === null ? 'Leyendo…' : `Leído ${datos.leidoEn}`}</Text>
+        <Text size="xs" muted>{leidoEn === null ? 'Leyendo…' : `Leído ${leidoEn}`}</Text>
         <Button icon="refresh" size="xs" variant="outline" tooltip="Vuelve a leer ciclos, flota y guardia" onPress={() => void refrescar()}>
           Actualizar
         </Button>
       </Row>
+    </Stack>
+  )
+}
+
+/** Fila compacta de ancho completo para elegir que Orca se observa (este o un servidor emparejado). */
+function SelectorNodo() {
+  const lista = read(nodos) ?? SIN_NODOS
+  const otros = lista.nodos.filter((n) => n.id !== LOCAL)
+  const valor = lista.nodos.some((n) => n.id === read(nodo)) ? read(nodo) : LOCAL
+  return (
+    <Stack gap="xs">
+      <Select
+        label="Máquina observada"
+        value={valor}
+        options={lista.nodos.map((n) => ({ value: n.id, label: n.plataforma !== null && n.id !== LOCAL ? `${n.etiqueta} · ${n.plataforma}` : n.etiqueta }))}
+        disabled={otros.length === 0}
+        onChange={(v) => void elegirNodo(v)}
+      />
+      {otros.length === 0 ? (
+        <Text size="xs" muted>{lista.aviso ?? 'No hay otros servidores Orca emparejados desde este equipo.'}</Text>
+      ) : null}
     </Stack>
   )
 }
@@ -151,11 +232,19 @@ function LineaGuardia({ datos }: { datos: EstadoPanel }) {
   return <Text size="sm">{`${g.reglas.length + g.locales} reglas armadas · ${g.inspeccionados} inspeccionados · ${g.vetosTotal} vetos`}</Text>
 }
 
-function Ciclos({ datos }: { datos: EstadoPanel }) {
+function LineaGuardiaRemota({ p }: { p: PluginRemoto | null }) {
+  if (p === null) return <Text size="sm" muted>No se pudo leer el estado del plugin en este servidor.</Text>
+  if (!p.instalado) return <Text size="sm">Kaizen Method no está instalado en este servidor.</Text>
+  return <Text size="sm">{`Guardia ${p.estado ?? 'sin estado'} · v${p.version ?? '?'} · ${p.hooks.length} hooks`}</Text>
+}
+
+function Ciclos({ datos, esRemoto }: { datos: { ciclos: CicloVista[]; truncated: boolean }; esRemoto: boolean }) {
   if (datos.ciclos.length === 0) {
     return (
-      <Callout tone="accent" icon="info" title="Este Orca es nodo cliente">
-        Aquí no hay ciclos Kaizen: la ejecución corre en el nodo principal. Este panel muestra el método, la flota que este Orca alcanza y los guardarraíles de este equipo.
+      <Callout tone="accent" icon="info" title={esRemoto ? 'Este servidor es nodo cliente' : 'Este Orca es nodo cliente'}>
+        {esRemoto
+          ? 'Ese servidor no tiene ciclos Kaizen: la ejecución corre en el nodo principal.'
+          : 'Aquí no hay ciclos Kaizen: la ejecución corre en el nodo principal. Este panel muestra el método, la flota que este Orca alcanza y los guardarraíles de este equipo.'}
       </Callout>
     )
   }
@@ -179,10 +268,9 @@ function Ciclos({ datos }: { datos: EstadoPanel }) {
 }
 
 /** Los indicadores de la flota: con datos, con aviso si alguna lectura falló, o mientras se leen; nunca una caja muda. */
-function Kpis({ f }: { f: EstadoFlota | null }) {
-  const fallo = read(falloFlota)
+function Kpis({ f, leyendo, fallo }: { f: EstadoFlota | null; leyendo: boolean; fallo: string | null }) {
   if (f === null) {
-    if (read(leyendoFlota)) return <Skeleton shape="block" label="Leyendo la flota" />
+    if (leyendo) return <Skeleton shape="block" label="Leyendo la flota" />
     return (
       <Callout tone="warning" icon="warning" title="Flota no disponible">
         {fallo ?? 'La lectura de la flota no devolvió datos.'}
@@ -212,11 +300,11 @@ function Kpis({ f }: { f: EstadoFlota | null }) {
 function Resumen({ datos, f }: { datos: EstadoPanel | null; f: EstadoFlota | null }) {
   return (
     <Stack gap="md">
-      <Kpis f={f} />
+      <Kpis f={f} leyendo={read(leyendoFlota)} fallo={read(falloFlota)} />
       <Card title="Automatizaciones Kaizen aquí">{datos === null ? (
           read(cargando) ? <Skeleton shape="block" label="Leyendo ciclos" /> : <Text size="sm" muted>Sin datos de ciclos: revisa el aviso de error de arriba.</Text>
         ) : (
-          <Ciclos datos={datos} />
+          <Ciclos datos={datos} esRemoto={false} />
         )}</Card>
       <Card title="Método" description={`kaizen-org ${VERSION_VIGENTE}`}>
         <Stack gap="xs">
@@ -228,12 +316,34 @@ function Resumen({ datos, f }: { datos: EstadoPanel | null; f: EstadoFlota | nul
   )
 }
 
-function Flota({ f }: { f: EstadoFlota | null }) {
+function ResumenRemoto({ r }: { r: EstadoRemoto }) {
+  return (
+    <Stack gap="md">
+      <Kpis f={r.flota} leyendo={false} fallo={r.avisos.find((a) => a.includes('worktree ps')) ?? null} />
+      {r.avisos.length > 0 ? (
+        <Callout tone="warning" icon="warning" title="Lectura parcial del servidor">
+          {r.avisos.join(' · ')}
+        </Callout>
+      ) : null}
+      <Card title="Automatizaciones Kaizen en ese servidor">
+        <Ciclos datos={{ ciclos: r.ciclos, truncated: r.ciclosTruncated }} esRemoto />
+      </Card>
+      <Card title="Método" description={`kaizen-org ${VERSION_VIGENTE}`}>
+        <Stack gap="xs">
+          <Text size="sm">{ENTREGAS[0]}</Text>
+          <LineaGuardiaRemota p={r.plugin} />
+        </Stack>
+      </Card>
+    </Stack>
+  )
+}
+
+function Flota({ f, esRemoto, leyendo, fallo }: { f: EstadoFlota | null; esRemoto: boolean; leyendo: boolean; fallo: string | null }) {
   if (f === null) {
-    if (read(leyendoFlota)) return <Skeleton shape="block" lines={3} label="Leyendo la flota" />
+    if (leyendo) return <Skeleton shape="block" lines={3} label="Leyendo la flota" />
     return (
       <Callout tone="warning" icon="warning" title="Flota no disponible">
-        {read(falloFlota) ?? 'La lectura de la flota no devolvió datos.'}
+        {fallo ?? 'La lectura de la flota no devolvió datos.'}
       </Callout>
     )
   }
@@ -244,13 +354,14 @@ function Flota({ f }: { f: EstadoFlota | null }) {
           {f.avisos.join(' · ')}
         </Callout>
       ) : null}
-      {read(falloFlota) !== null ? <Text tone="warning" size="xs">{`${read(falloFlota)} Se muestra la última lectura buena.`}</Text> : null}
-      {f.soloLocal ? (
+      {fallo !== null && !esRemoto ? <Text tone="warning" size="xs">{`${fallo} Se muestra la última lectura buena.`}</Text> : null}
+      {f.soloLocal && !esRemoto ? (
         <Text size="xs" muted>Solo se ven los workspaces de este equipo y de los hosts emparejados que Orca alcance desde aquí.</Text>
       ) : null}
+      {esRemoto ? <Text size="xs" muted>Solo lectura: Abrir workspace actúa sobre este Orca, no sobre el servidor observado.</Text> : null}
       {f.statusTruncated ? <Text tone="warning" size="xs">Los estados vienen truncados: algún workspace puede figurar como inactivo sin estarlo.</Text> : null}
       {f.truncated ? <Text tone="warning" size="xs">La lista viene truncada: puede haber workspaces que no se ven.</Text> : null}
-      {f.lecturaOk && f.filas.length === 0 ? <Text size="sm" muted>Este Orca no lista ningún workspace.</Text> : null}
+      {f.lecturaOk && f.filas.length === 0 ? <Text size="sm" muted>{esRemoto ? 'Ese servidor no lista ningún workspace.' : 'Este Orca no lista ningún workspace.'}</Text> : null}
       {f.filas.map((w) => (
         <Box key={w.id} border radius="md" padding="sm" background="muted">
           <Stack gap="xs">
@@ -262,16 +373,18 @@ function Flota({ f }: { f: EstadoFlota | null }) {
               {w.lastActivityAt !== null ? <RelativeTime at={w.lastActivityAt} format="short" muted /> : null}
             </Row>
             <Text size="xs" muted truncate>{`${w.host} · ${w.proyecto} · ${w.rama}`}</Text>
-            <Row gap="sm">
-              <Button size="xs" variant="outline" icon="open-external" tooltip="Abre este workspace en Orca" onPress={() => void abrir(w.id)}>
-                Abrir workspace
-              </Button>
-            </Row>
+            {esRemoto ? null : (
+              <Row gap="sm">
+                <Button size="xs" variant="outline" icon="open-external" tooltip="Abre este workspace en Orca" onPress={() => void abrir(w.id)}>
+                  Abrir workspace
+                </Button>
+              </Row>
+            )}
           </Stack>
         </Box>
       ))}
       {f.ocultas > 0 ? <Text size="xs" muted>{`Se muestran las ${f.filas.length} primeras; hay ${f.ocultas} más (por estado y actividad reciente).`}</Text> : null}
-      {read(mensajeFlota) !== null ? <Callout tone="accent">{read(mensajeFlota)}</Callout> : null}
+      {read(mensajeFlota) !== null && !esRemoto ? <Callout tone="accent">{read(mensajeFlota)}</Callout> : null}
     </Stack>
   )
 }
@@ -351,7 +464,44 @@ function Guardia({ datos }: { datos: EstadoPanel | null }) {
   )
 }
 
-function Configuracion({ datos }: { datos: EstadoPanel | null }) {
+function GuardiaRemota({ r }: { r: EstadoRemoto }) {
+  const p = r.plugin
+  const activa = p !== null && p.instalado && p.estado === 'running'
+  return (
+    <Stack gap="md">
+      {p === null ? (
+        <Callout tone="warning" icon="warning" title="Guardia sin leer">
+          No se pudo leer la lista de plugins de ese servidor.
+        </Callout>
+      ) : !p.instalado ? (
+        <Callout tone="warning" icon="warning" title="Kaizen Method no está instalado">
+          Ese servidor no tiene el plugin: sus comandos no pasan por la guardia Kaizen.
+        </Callout>
+      ) : activa ? (
+        <Callout tone="success" icon="check" title="Guardia armada en ese servidor">
+          El plugin está instalado y en ejecución allí.
+        </Callout>
+      ) : (
+        <Callout tone="warning" icon="warning" title="Guardia no activa">
+          {`El plugin está instalado pero su estado es ${p.estado ?? 'desconocido'}.`}
+        </Callout>
+      )}
+      {p !== null && p.instalado ? (
+        <KeyValue
+          label="Plugin en ese servidor"
+          items={[
+            { label: 'Estado', value: p.estado ?? 'desconocido' },
+            { label: 'Versión', value: p.version ?? 'desconocida' },
+            { label: 'Hooks', value: p.hooks.length === 0 ? 'ninguno' : p.hooks.join(', ') }
+          ]}
+        />
+      ) : null}
+      <Text size="xs" muted>Los contadores de inspecciones y vetos viven en el almacenamiento privado de cada máquina: este panel no puede leer los de otro servidor. Míralos desde el Orca de esa máquina.</Text>
+    </Stack>
+  )
+}
+
+function Configuracion({ datos, esRemoto }: { datos: EstadoPanel | null; esRemoto: boolean }) {
   const hayCiclo = datos !== null && datos.ciclos.length > 0
   return (
     <Collapsible title="Configuración e importación del bot" defaultOpen={false}>
@@ -359,12 +509,14 @@ function Configuracion({ datos }: { datos: EstadoPanel | null }) {
         <Stack gap="xs">
           <Text size="sm" weight="semibold">Ciclo de Gobierno semanal</Text>
           <Text size="sm" muted>
-            {hayCiclo
+            {esRemoto
+              ? 'Solo actúa sobre el Orca local: para activar el ciclo en otro servidor, vuelve a este Orca y hazlo desde el Orca de esa máquina.'
+              : hayCiclo
               ? 'Este Orca ya tiene un ciclo Kaizen: no se crea otro. Gestiónalo en Automatizaciones.'
               : 'Solo en el nodo que ejecuta el método. Crea el ciclo semanal (lunes 08:00, America/Bogota).'}
           </Text>
           <Row gap="sm">
-            <Button icon="play" disabled={read(activando) || datos === null || hayCiclo} onPress={() => void activar()}>
+            <Button icon="play" disabled={esRemoto || read(activando) || datos === null || hayCiclo} onPress={() => void activar()}>
               Activar ciclo semanal
             </Button>
           </Row>
@@ -390,28 +542,52 @@ function Configuracion({ datos }: { datos: EstadoPanel | null }) {
 }
 
 export default function Panel() {
+  const lista = read(nodos)
+  const esRemoto = read(nodo) !== LOCAL && (lista === null || lista.nodos.some((n) => n.id === read(nodo)))
   const datos = read(estado)
   const f = read(flota)
+  const r = read(remoto)
+  const errorRemoto = esRemoto ? (read(falloRemoto) ?? r?.error ?? null) : null
+  const ciclos = esRemoto ? (r === null || r.error !== null ? null : r.ciclos) : (datos?.ciclos ?? null)
+  const leidoEn = esRemoto ? (r === null || r.error !== null ? null : r.leidoEn) : (datos?.leidoEn ?? null)
   return (
     <Stack gap="md">
-      <Cabecera datos={datos} />
-      {read(fallo) !== null ? <Callout tone="danger" title="Error">{read(fallo)}</Callout> : null}
-      {datos === null && read(cargando) ? <Skeleton shape="block" lines={2} label="Leyendo el estado" /> : null}
-      <Tabs label="Secciones" value={read(pestana)} onChange={(v) => set(pestana, v)}>
-        <Tab value="resumen" label="Resumen">
-          <Resumen datos={datos} f={f} />
-        </Tab>
-        <Tab value="flota" label="Flota">
-          <Flota f={f} />
-        </Tab>
-        <Tab value="metodo" label="Método">
-          <Metodo />
-        </Tab>
-        <Tab value="guardia" label="Guardia">
-          <Guardia datos={datos} />
-        </Tab>
-      </Tabs>
-      <Configuracion datos={datos} />
+      <Cabecera ciclos={ciclos} leidoEn={leidoEn} esRemoto={esRemoto} />
+      <SelectorNodo />
+      {esRemoto ? null : read(fallo) !== null ? <Callout tone="danger" title="Error">{read(fallo)}</Callout> : null}
+      {errorRemoto !== null ? (
+        <Stack gap="sm">
+          <Callout tone="warning" icon="warning" title="Servidor remoto no disponible">
+            {errorRemoto}
+          </Callout>
+          <Row gap="sm">
+            <Button icon="refresh" size="sm" onPress={() => void elegirNodo(LOCAL)}>
+              Volver a este Orca
+            </Button>
+          </Row>
+        </Stack>
+      ) : esRemoto && r === null ? (
+        <Skeleton shape="block" lines={3} label="Leyendo el servidor" />
+      ) : (
+        <>
+          {!esRemoto && datos === null && read(cargando) ? <Skeleton shape="block" lines={2} label="Leyendo el estado" /> : null}
+          <Tabs label="Secciones" value={read(pestana)} onChange={(v) => set(pestana, v)}>
+            <Tab value="resumen" label="Resumen">
+              {esRemoto && r !== null ? <ResumenRemoto r={r} /> : <Resumen datos={datos} f={f} />}
+            </Tab>
+            <Tab value="flota" label="Flota">
+              {esRemoto ? <Flota f={r?.flota ?? null} esRemoto leyendo={false} fallo={r?.avisos.find((a) => a.includes('worktree ps')) ?? null} /> : <Flota f={f} esRemoto={false} leyendo={read(leyendoFlota)} fallo={read(falloFlota)} />}
+            </Tab>
+            <Tab value="metodo" label="Método">
+              <Metodo />
+            </Tab>
+            <Tab value="guardia" label="Guardia">
+              {esRemoto && r !== null ? <GuardiaRemota r={r} /> : <Guardia datos={datos} />}
+            </Tab>
+          </Tabs>
+        </>
+      )}
+      <Configuracion datos={datos} esRemoto={esRemoto} />
     </Stack>
   )
 }

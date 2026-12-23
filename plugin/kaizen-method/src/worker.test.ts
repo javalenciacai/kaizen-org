@@ -22,6 +22,8 @@ import {
 } from './reglas'
 import { ENTREGAS, VERSION_VIGENTE } from './pulso'
 import * as main from './worker'
+import { resolverCli, type DepsCli, type EntornoCli } from './cli'
+import type { EstadoNodos, EstadoRemoto } from './protocol'
 
 // LA TABLA ES LA UNICA FUENTE DE VERDAD (`reglas.ts`). Aqui no hay una sola lista de comandos escrita
 // a mano: las pruebas de las reglas se generan de los datos (una por fila), la estructural comprueba que
@@ -654,9 +656,12 @@ function listarFuentes(dir: URL, prefijo = ''): string[] {
     e.isDirectory() ? listarFuentes(new URL(`${e.name}/`, dir), `${prefijo}${e.name}/`) : [`${prefijo}${e.name}`]
   )
 }
+// Observacion de otras maquinas por el CLI (solo lectura): no decide vetos ni forma parte del guardia, asi que su auditoria
+// de literales no aplica; sus pruebas propias estan mas abajo.
+const ARCHIVOS_DE_LECTURA = ['cli.ts', 'remoto.ts']
 const FUENTES: Fuente[] = listarFuentes(new URL('./', import.meta.url))
   // El panel (.tsx) es solo interfaz y el escaner de literales no entiende JSX (lo tomaria por expresiones regulares): no aplica reglas.
-  .filter((n) => /\.(ts|js|jsx|mjs|cjs)$/.test(n) && !/\.(test|check)\.[a-z]+$/.test(n) && !n.endsWith('.d.ts') && n !== 'reglas.ts')
+  .filter((n) => /\.(ts|js|jsx|mjs|cjs)$/.test(n) && !/\.(test|check)\.[a-z]+$/.test(n) && !n.endsWith('.d.ts') && n !== 'reglas.ts' && !ARCHIVOS_DE_LECTURA.includes(n))
   .sort()
   .map((nombre) => ({ nombre, texto: LEER(`./${nombre}`) }))
 const GUARD = FUENTES.find((f) => f.nombre === 'guard.ts')!
@@ -1319,4 +1324,251 @@ test('flota 0.4.1: si falla workspace.list lo dice con el motivo y no inventa re
   assert.equal(c.avisos.length, 2)
   assert.equal(c.nodos, 1)
   await w3.deactivate()
+})
+
+// ---------------------------------------------------------------- 0.5.0: selector de maquina conectada (CLI inyectado, nunca un proceso real)
+
+const ENTORNO_LINUX: EntornoCli = {
+  plataforma: 'linux',
+  env: { ORCA_ENVIRONMENT: 'desviado', ORCA_PAIRING_CODE: 'orca://pair?x', HOME: '/h' },
+  execPath: '/opt/Orca/orca',
+  resourcesPath: '/opt/Orca/resources',
+  existe: (r) => r === '/opt/Orca/resources/bin/orca-ide'
+}
+type Llamada = { comando: string; args: string[]; timeout: number; maxBuffer: number; env: Record<string, string> }
+/** CLI falso: `responder` recibe los argumentos y devuelve `result` (o lanza). */
+function cliFalso(responder: (args: string[]) => unknown, entorno: EntornoCli = ENTORNO_LINUX) {
+  const llamadas: Llamada[] = []
+  const deps: DepsCli = {
+    entorno,
+    ejecutar: async (comando, args, o) => {
+      llamadas.push({ comando, args, timeout: o.timeout, maxBuffer: o.maxBuffer, env: o.env })
+      return JSON.stringify({ ok: true, result: await responder(args) })
+    }
+  }
+  return { deps, llamadas }
+}
+const conCli = (deps: DepsCli) => ({ default: (orca: Parameters<typeof main.default>[0]) => main.default(orca, deps) })
+const CAPS_050 = ['automation:read', 'workspace:read', 'settings:own', 'storage:own', 'notifications:show']
+const montarCli = (deps: DepsCli) => mountWorker(conCli(deps), { host: mockHost({ capabilities: CAPS_050 }) })
+const HOSTS = {
+  hosts: [
+    { kind: 'local', name: 'this machine', id: 'local', machineName: 'equipo-uno', platform: 'win32' },
+    { kind: 'ssh', name: 'otro', id: 'ssh-1', connected: false },
+    { kind: 'environment', name: 'VM Oracle 2', id: 'servidor-vm-2', platform: 'linux' },
+    { kind: 'environment', name: 'raro', id: 'a b;rm -rf /' },
+    { kind: 'environment', name: 'windows-local', id: 'f7569cc9.x_y-z', platform: 'win32' }
+  ]
+}
+const ID_REMOTO = 'servidor-vm-2'
+const arbol = (id: string, extra: Record<string, unknown> = {}) => ({ worktreeId: id, hostId: 'local', repo: 'R', branch: 'main', isArchived: false, displayName: id, status: 'inactive', lastActivityAt: 1000, agents: [], ...extra })
+
+test('0.5.0 descubrimiento: `host list` da este Orca con su maquina y los servidores emparejados validos, con 4 s de limite', async () => {
+  const { deps, llamadas } = cliFalso(() => HOSTS)
+  const worker = await montarCli(deps)
+  const r = (await worker.request('kaizen.nodos', {})) as EstadoNodos
+  assert.equal(r.cli, true)
+  assert.deepEqual(
+    r.nodos.map((n) => [n.id, n.etiqueta]),
+    [['local', 'Este Orca · equipo-uno'], [ID_REMOTO, 'VM Oracle 2'], ['f7569cc9.x_y-z', 'windows-local']]
+  )
+  assert.equal(llamadas.length, 1)
+  assert.deepEqual(llamadas[0]!.args, ['host', 'list', '--json'])
+  assert.equal(llamadas[0]!.timeout, 4000)
+  assert.ok(llamadas[0]!.maxBuffer > 0 && llamadas[0]!.maxBuffer <= 8 * 1024 * 1024)
+  await worker.deactivate()
+})
+
+test('0.5.0 descubrimiento: sin CLI o con el CLI roto queda solo `Este Orca` y el panel sigue por orca.host.call', async () => {
+  const sinCli = cliFalso(() => HOSTS, { ...ENTORNO_LINUX, existe: () => false })
+  const w1 = await montarCli(sinCli.deps)
+  const a = (await w1.request('kaizen.nodos', {})) as EstadoNodos
+  assert.equal(a.cli, false)
+  assert.deepEqual(a.nodos.map((n) => [n.id, n.etiqueta]), [['local', 'Este Orca']])
+  assert.equal(sinCli.llamadas.length, 0, 'sin CLI no se lanza nada')
+  await w1.deactivate()
+  const roto = cliFalso(() => {
+    throw new Error('boom')
+  })
+  const w2 = await montarCli(roto.deps)
+  const b = (await w2.request('kaizen.nodos', {})) as EstadoNodos
+  assert.equal(b.cli, false)
+  assert.equal(b.nodos.length, 1)
+  // La via local sigue intacta.
+  const local = mockHost({ capabilities: CAPS_050, results: { 'automation.list': { automations: [], truncated: false } } })
+  const w3 = await mountWorker(conCli(sinCli.deps), { host: local })
+  const estado = (await w3.request('kaizen.estado', {})) as { ciclos: unknown[] }
+  assert.deepEqual(estado.ciclos, [])
+  assert.equal(local.callsOf('automation.list').length, 1)
+  await w2.deactivate()
+  await w3.deactivate()
+})
+
+test('0.5.0 CLI: en Linux nunca se invoca `orca` desnudo, ORCA_CLI_COMMAND solo si es ruta absoluta existente, y el subproceso no hereda el destino', () => {
+  const l = resolverCli(ENTORNO_LINUX)!
+  assert.equal(l.comando, '/opt/Orca/resources/bin/orca-ide')
+  assert.equal(l.env.ORCA_ENVIRONMENT, undefined)
+  assert.equal(l.env.ORCA_PAIRING_CODE, undefined)
+  assert.equal(l.env.HOME, '/h')
+  const ninguno = resolverCli({ ...ENTORNO_LINUX, existe: () => false })
+  assert.equal(ninguno, null, 'si no hay orca-ide, no se cae a `orca` por el PATH')
+  const propio = resolverCli({ ...ENTORNO_LINUX, env: { ...ENTORNO_LINUX.env, ORCA_CLI_COMMAND: '/srv/orca-ide' }, existe: (r) => r === '/srv/orca-ide' })!
+  assert.equal(propio.comando, '/srv/orca-ide')
+  for (const mala of ['orca', 'orca-ide', '/usr/bin/orca', '../orca-ide', '/srv/x\ny']) {
+    const r = resolverCli({ ...ENTORNO_LINUX, env: { ...ENTORNO_LINUX.env, ORCA_CLI_COMMAND: mala }, existe: () => true })
+    assert.ok(r === null || (r.comando !== 'orca' && r.comando !== '/usr/bin/orca' && r.comando.startsWith('/')), `ORCA_CLI_COMMAND ${JSON.stringify(mala)}`)
+    assert.ok(r === null || r.comando !== mala, `no se usa ${JSON.stringify(mala)}`)
+  }
+})
+
+test('0.5.0 CLI: Windows y macOS resuelven desde los recursos de la app (Electron como Node, runtime, o el guion)', () => {
+  const win = (existen: string[]): EntornoCli => ({ plataforma: 'win32', env: { ORCA_PAIRING_CODE: 'x', ComSpec: 'E:\\Windows\\System32\\cmd.exe' }, execPath: 'E:\\Apps\\Orca\\Orca.exe', resourcesPath: 'E:\\Apps\\Orca\\resources', existe: (r) => existen.includes(r) })
+  const cli = 'E:\\Apps\\Orca\\resources\\app.asar.unpacked\\out\\cli\\index.js'
+  const a = resolverCli(win(['E:\\Apps\\Orca\\Orca.exe', cli]))!
+  assert.equal(a.comando, 'E:\\Apps\\Orca\\Orca.exe')
+  assert.deepEqual(a.prefijo, [cli])
+  assert.equal(a.env.ELECTRON_RUN_AS_NODE, '1')
+  assert.equal(a.env.ORCA_PAIRING_CODE, undefined)
+  const rt = 'E:\\Apps\\Orca\\resources\\runtime\\bun-aot\\orca-runtime.exe'
+  const b = resolverCli(win([rt]))!
+  assert.equal(b.comando, rt)
+  assert.deepEqual(b.prefijo, ['--orca-internal-child', 'cli'])
+  const cmd = 'E:\\Apps\\Orca\\resources\\bin\\orca.cmd'
+  const c = resolverCli(win([cmd]))!
+  assert.deepEqual(c.prefijo, ['/d', '/c', cmd])
+  assert.equal(resolverCli(win([])), null)
+  const mac: EntornoCli = { plataforma: 'darwin', env: {}, execPath: '/Applications/Orca.app/Contents/MacOS/Orca', resourcesPath: undefined, existe: (r) => r === '/Applications/Orca.app/Contents/Resources/bin/orca' }
+  assert.equal(resolverCli(mac)!.comando, '/Applications/Orca.app/Contents/Resources/bin/orca')
+})
+
+test('0.5.0 CLI: un environmentId fuera de /^[A-Za-z0-9._-]+$/ no lanza ningun proceso', async () => {
+  const { deps, llamadas } = cliFalso(() => ({}))
+  const worker = await montarCli(deps)
+  for (const id of ['a b', 'x;rm -rf /', '$(id)', '../x', 'a/b', '', 'local', 'x\ny', "x'y", 'x`y`']) {
+    const r = (await worker.request('kaizen.remoto', { environmentId: id })) as EstadoRemoto
+    assert.ok(r.error !== null, `debe rechazar ${JSON.stringify(id)}`)
+    assert.equal(r.flota, null)
+  }
+  assert.equal(llamadas.length, 0)
+  await worker.deactivate()
+})
+
+const AUTOS = {
+  automations: [
+    { id: 'a1', name: 'Kaizen · Mejora Continua diaria', enabled: true, nextRunAt: Date.UTC(2026, 11, 24, 2, 0), lastRunAt: null },
+    { id: 'a2', name: ' Kaizen · Ciclo de Gobierno semanal', enabled: false, nextRunAt: null, lastRunAt: Date.UTC(2026, 11, 14, 13, 0) },
+    { id: 'a3', name: 'Otra cosa', enabled: true, nextRunAt: 1, lastRunAt: 1 }
+  ],
+  items: [{ automationId: 'a1', usageSummary: { lastRunAt: Date.UTC(2026, 11, 23, 2, 0) } }],
+  orphanCount: 0
+}
+const remotoCon = (por: Record<string, unknown>) => cliFalso((args) => {
+  const clave = args.slice(0, 2).join(' ')
+  const v = por[clave]
+  if (v instanceof Error) throw v
+  return v
+})
+
+test('0.5.0 remoto: `automations list` se filtra por `Kaizen ·` y la ultima corrida cae a usageSummary.lastRunAt', async () => {
+  const { deps, llamadas } = remotoCon({ 'automations list': AUTOS, 'worktree ps': { worktrees: [], hostScope: { hostIds: ['local'] } }, 'plugin list': { plugins: [] } })
+  const worker = await montarCli(deps)
+  const r = (await worker.request('kaizen.remoto', { environmentId: ID_REMOTO })) as EstadoRemoto
+  assert.equal(r.error, null)
+  assert.deepEqual(r.ciclos.map((c) => [c.name, c.enabled, c.nextRunAt, c.lastRunAt]), [
+    ['Kaizen · Mejora Continua diaria', true, Date.UTC(2026, 11, 24, 2, 0), Date.UTC(2026, 11, 23, 2, 0)],
+    [' Kaizen · Ciclo de Gobierno semanal', false, null, Date.UTC(2026, 11, 14, 13, 0)]
+  ])
+  const a = llamadas.find((l) => l.args[0] === 'automations')!
+  assert.deepEqual(a.args, ['automations', 'list', '--environment', ID_REMOTO, '--json'])
+  assert.equal(a.timeout, 8000)
+  await worker.deactivate()
+})
+
+test('0.5.0 remoto: `worktree ps` excluye archivados, cuenta agentes working/waiting/blocked y respeta truncated', async () => {
+  const worktrees = [
+    arbol('w1', { status: 'working' }),
+    arbol('w2', { status: 'inactive', agents: [{ state: 'working' }] }),
+    arbol('w3', { status: 'inactive', agents: [{ state: 'waiting' }] }),
+    arbol('w4', { status: 'inactive', agents: [{ state: 'blocked' }] }),
+    arbol('w5', { status: 'permission' }),
+    arbol('w6', { status: 'working', isArchived: true }),
+    arbol('w7', { status: 'done', hostId: 'runtime:vm-larga-aaaaaaaaaaaa-1' }),
+    arbol('w8', { status: 'done', hostId: 'runtime:vm-larga-aaaaaaaaaaaa-2' })
+  ]
+  const { deps, llamadas } = remotoCon({ 'automations list': { automations: [] }, 'worktree ps': { worktrees, truncated: true, hostScope: { hostIds: ['local', 'runtime:vm-larga-aaaaaaaaaaaa-1', 'runtime:vm-larga-aaaaaaaaaaaa-2'] } }, 'plugin list': { plugins: [] } })
+  const worker = await montarCli(deps)
+  const r = (await worker.request('kaizen.remoto', { environmentId: ID_REMOTO })) as EstadoRemoto
+  const f = r.flota!
+  assert.equal(f.filas.length, 7, 'el archivado no entra')
+  assert.ok(!f.filas.some((x) => x.id === 'w6'))
+  assert.equal(f.enEjecucion, 2)
+  assert.equal(f.piden, 3)
+  assert.equal(f.nodos, 3, 'por hostId completo, no por la etiqueta recortada')
+  assert.equal(f.truncated, true)
+  assert.deepEqual(f.filas.slice(0, 3).map((x) => x.estado), ['permission', 'permission', 'permission'])
+  assert.deepEqual(llamadas.find((l) => l.args[0] === 'worktree')!.args, ['worktree', 'ps', '--limit', '80', '--environment', ID_REMOTO, '--json'])
+  await worker.deactivate()
+})
+
+test('0.5.0 remoto: la lista de Flota se corta en 40 filas y sin hostScope los nodos salen de los hostId distintos', async () => {
+  const worktrees = Array.from({ length: 45 }, (_, i) => arbol(`w${i}`, { hostId: i % 2 === 0 ? 'local' : 'ssh:u@m' }))
+  const { deps } = remotoCon({ 'automations list': { automations: [] }, 'worktree ps': { worktrees }, 'plugin list': { plugins: [] } })
+  const worker = await montarCli(deps)
+  const f = ((await worker.request('kaizen.remoto', { environmentId: ID_REMOTO })) as EstadoRemoto).flota!
+  assert.equal(f.filas.length, 40)
+  assert.equal(f.ocultas, 5)
+  assert.equal(f.nodos, 2)
+  assert.equal(new Set(f.filas.map((x) => x.id)).size, 40)
+  await worker.deactivate()
+})
+
+test('0.5.0 remoto: `plugin list` dice si Kaizen esta instalado y running alli, con su version y sus hooks', async () => {
+  const plugin = { pluginKey: 'javalenciacai.kaizen-method', version: '0.4.1', status: 'running', hooks: ['terminal.send', 'agent.tool.before'] }
+  const base = { 'automations list': { automations: [] }, 'worktree ps': { worktrees: [] } }
+  const w1 = await montarCli(remotoCon({ ...base, 'plugin list': { plugins: [{ pluginKey: 'otro.plugin', version: '1', status: 'running', hooks: [] }, plugin] } }).deps)
+  const a = (await w1.request('kaizen.remoto', { environmentId: ID_REMOTO })) as EstadoRemoto
+  assert.deepEqual(a.plugin, { instalado: true, estado: 'running', version: '0.4.1', hooks: ['terminal.send', 'agent.tool.before'] })
+  await w1.deactivate()
+  const w2 = await montarCli(remotoCon({ ...base, 'plugin list': { plugins: [] } }).deps)
+  const b = (await w2.request('kaizen.remoto', { environmentId: ID_REMOTO })) as EstadoRemoto
+  assert.deepEqual(b.plugin, { instalado: false, estado: null, version: null, hooks: [] })
+  await w2.deactivate()
+})
+
+test('0.5.0 remoto: nodo desconectado (las tres consultas fallan) devuelve un motivo legible; un fallo parcial deja avisos y conserva el resto', async () => {
+  const w1 = await montarCli(remotoCon({ 'automations list': new Error('tiempo de espera agotado'), 'worktree ps': new Error('tiempo de espera agotado'), 'plugin list': new Error('tiempo de espera agotado') }).deps)
+  const a = (await w1.request('kaizen.remoto', { environmentId: ID_REMOTO })) as EstadoRemoto
+  assert.match(a.error ?? '', /tiempo de espera agotado/)
+  assert.match(a.error ?? '', /desconectado/)
+  assert.equal(a.flota, null)
+  await w1.deactivate()
+  const w2 = await montarCli(remotoCon({ 'automations list': AUTOS, 'worktree ps': new Error('boom'), 'plugin list': { plugins: [] } }).deps)
+  const b = (await w2.request('kaizen.remoto', { environmentId: ID_REMOTO })) as EstadoRemoto
+  assert.equal(b.error, null)
+  assert.equal(b.flota, null)
+  assert.equal(b.ciclos.length, 2)
+  assert.match(b.avisos.join(' '), /worktree ps/)
+  await w2.deactivate()
+})
+
+test('0.5.0 CLI: el error de un proceso no filtra la linea de comandos y la salida que no es JSON se rechaza', async () => {
+  const noJson = { entorno: ENTORNO_LINUX, ejecutar: async () => 'no es json' } satisfies DepsCli
+  const w = await montarCli(noJson)
+  const r = (await w.request('kaizen.nodos', {})) as EstadoNodos
+  assert.equal(r.cli, false)
+  assert.match(r.aviso ?? '', /no es JSON/)
+  await w.deactivate()
+  const rechazo = { entorno: ENTORNO_LINUX, ejecutar: async () => JSON.stringify({ ok: false, error: { message: 'Environment not found' } }) } satisfies DepsCli
+  const w2 = await montarCli(rechazo)
+  const x = (await w2.request('kaizen.remoto', { environmentId: ID_REMOTO })) as EstadoRemoto
+  assert.match(x.error ?? '', /Environment not found/)
+  await w2.deactivate()
+})
+
+test('0.5.0: el manifiesto conserva capabilities, hooks, commands y panels de la 0.4.1', () => {
+  const m = JSON.parse(LEER('../orca-plugin.json')) as { version: string; capabilities: unknown; contributes: { hooks: unknown; commands: unknown; panels: unknown } }
+  assert.equal(m.version, '0.5.0')
+  assert.deepEqual((m.capabilities as { kind: string }[]).map((c) => c.kind), ['workspace:read', 'workspace:write', 'agent:read', 'automation:read', 'automation:write', 'settings:own', 'notifications:show', 'storage:own'])
+  assert.deepEqual(m.contributes.hooks, HOOKS.map((h) => ({ ...h })))
+  assert.equal(JSON.stringify(m.contributes.panels), '[{"id":"kaizen","title":"Kaizen","entry":"src/panel.tsx","ui":"components","icon":"bot"}]')
 })

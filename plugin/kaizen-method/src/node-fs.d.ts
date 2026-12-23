@@ -6,4 +6,15 @@ declare module 'node:fs' {
   }
   export function readFileSync(ruta: URL | string, codificacion: 'utf8'): string
   export function readdirSync(ruta: URL | string, opciones: { withFileTypes: true }): Dirent[]
+  export function existsSync(ruta: string): boolean
+}
+
+// Solo lo que usa `cli.ts`: `execFile` (sin shell), con tiempo maximo y buffer acotado.
+declare module 'node:child_process' {
+  export function execFile(
+    archivo: string,
+    args: string[],
+    opciones: { timeout: number; maxBuffer: number; env: Record<string, string>; windowsHide: boolean; encoding: 'utf8' },
+    llamada: (error: (Error & { killed?: boolean; code?: unknown; stderr?: unknown }) | null, stdout: string, stderr: string) => void
+  ): unknown
 }

@@ -435,11 +435,11 @@ export const LITERALES_NO_ORDEN: readonly { categoria: string; valores: readonly
   },
   {
     categoria: "modulo importado",
-    valores: ["./reglas", "./guard", "./ciclo", "./protocol", "orca", "orca/worker"]
+    valores: ["./reglas", "./guard", "./ciclo", "./protocol", "./cli", "./remoto", "orca", "orca/worker"]
   },
   {
     categoria: "hook, comando, ajuste y llamada del anfitrion",
-    valores: ["terminal.send", "agent.tool.before", "kaizen.activarCiclo", "kaizen.estadoCiclo", "patronesProhibidos", "proyecto", "automation.list", "automation.update", "automation.create", "project.list", "notifications.show", "kaizen.estado", "kaizen.activar", "kaizen.flota", "kaizen.abrir", "vetos", "workspace.list", "workspace.open", "contadores"]
+    valores: ["terminal.send", "agent.tool.before", "kaizen.activarCiclo", "kaizen.estadoCiclo", "patronesProhibidos", "proyecto", "automation.list", "automation.update", "automation.create", "project.list", "notifications.show", "kaizen.estado", "kaizen.activar", "kaizen.flota", "kaizen.abrir", "kaizen.nodos", "kaizen.remoto", "vetos", "workspace.list", "workspace.open", "contadores"]
   },
   {
     categoria: "identificador del ciclo semanal",

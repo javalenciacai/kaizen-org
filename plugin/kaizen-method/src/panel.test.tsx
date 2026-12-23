@@ -65,7 +65,7 @@ test('cabecera: Nodo activo con un ciclo Kaizen habilitado, hora en Bogota y cua
   const t = texto(panel)
   assert.match(t, /Nodo activo/)
   assert.ok(!/Nodo cliente|Ciclo pausado/.test(t))
-  assert.match(t, /0\.4\.1/)
+  assert.match(t, /0\.5\.0/)
   assert.match(t, /Leído 23\/12, 10:32 \(America\/Bogota\)/)
   for (const pestana of ['Resumen', 'Flota', 'Método', 'Guardia']) assert.match(t, new RegExp(pestana))
   assert.match(t, /Mejora Continua diaria/)
@@ -301,4 +301,158 @@ test('0.4.1: Flota distingue un rechazo de workspace.list de un éxito vacío', 
   const vacio = { ...FLOTA, filas: [], nodos: 1, enEjecucion: 0, piden: 0, lecturaOk: true, avisos: [] }
   panel = await montar(estadoDe([DIARIO]), vacio, {}, abrir)
   assert.match(texto(panel), new RegExp(VACIO), 'un éxito vacío sí lo declara')
+})
+
+// ---------------------------------------------------------------- 0.5.0: selector de maquina conectada
+
+const ID_VM = 'servidor-vm-2'
+const NODOS = {
+  cli: true,
+  aviso: null,
+  nodos: [
+    { id: 'local', etiqueta: 'Este Orca · equipo-uno', plataforma: 'win32' },
+    { id: ID_VM, etiqueta: 'VM Oracle 2', plataforma: 'linux' }
+  ]
+}
+const SOLO_ESTE = { cli: true, aviso: null, nodos: [{ id: 'local', etiqueta: 'Este Orca', plataforma: null }] }
+const REMOTO = {
+  environmentId: ID_VM,
+  leidoEn: '23/12, 11:00 (America/Bogota)',
+  ciclos: [DIARIO],
+  ciclosTruncated: false,
+  flota: {
+    ...FLOTA,
+    filas: [{ id: 'r1', host: 'local', proyecto: 'Reportia', workspace: 'reportia-main', rama: 'main', estado: 'working', lastActivityAt: 5000 }],
+    nodos: 1,
+    enEjecucion: 3,
+    piden: 2,
+    soloLocal: true
+  },
+  plugin: { instalado: true, estado: 'running', version: '0.4.1', hooks: ['terminal.send', 'agent.tool.before'] },
+  avisos: [] as string[],
+  error: null as string | null
+}
+const montarNodo = (opciones: { nodos?: unknown; remoto?: unknown; guardado?: string; estado?: unknown }) => {
+  const host = mockHost({
+    storage: opciones.guardado === undefined ? {} : { 'kaizen.nodo': opciones.guardado },
+    requests: {
+      'kaizen.estado': () => opciones.estado ?? estadoDe([DIARIO]),
+      'kaizen.flota': () => FLOTA,
+      'kaizen.nodos': () => opciones.nodos ?? NODOS,
+      'kaizen.remoto': () => {
+        const r = opciones.remoto ?? REMOTO
+        if (r instanceof Error) throw r
+        return r
+      },
+      'kaizen.activar': () => ({ mensaje: 'x' }),
+      'kaizen.abrir': () => ({ mensaje: 'Workspace abierto.' })
+    } as never
+  })
+  return mount(panelModule, { host })
+}
+
+test('0.5.0 selector: el Select va debajo de Actualizar y encima de las pestanas, con Este Orca por defecto', async () => {
+  panel = await montarNodo({})
+  const t = JSON.stringify(panel.tree())
+  assert.ok(t.indexOf('Actualizar') < t.indexOf('Máquina observada') && t.indexOf('Máquina observada') < t.indexOf('Secciones'))
+  const sel = panel.find({ type: 'Select' })!
+  assert.equal(panel.valueOf({ type: 'Select' }), 'local')
+  assert.equal(sel.disabled ?? false, false)
+  assert.match(t, /Este Orca · equipo-uno/)
+  assert.match(t, /VM Oracle 2/)
+  assert.ok(!/Nodo remoto/.test(t))
+  assert.deepEqual(panel.warnings, [])
+})
+
+test('0.5.0 selector: sin servidores emparejados queda deshabilitado con una nota de una linea', async () => {
+  panel = await montarNodo({ nodos: SOLO_ESTE })
+  assert.equal(panel.find({ type: 'Select' })!.disabled, true)
+  assert.match(texto(panel), /No hay otros servidores Orca emparejados desde este equipo/)
+  await panel.unmount()
+  panel = await montarNodo({ nodos: { cli: false, aviso: 'No se pudo listar las máquinas conectadas: el CLI de Orca no está disponible en este equipo', nodos: SOLO_ESTE.nodos } })
+  assert.equal(panel.find({ type: 'Select' })!.disabled, true)
+  assert.match(texto(panel), /el CLI de Orca no está disponible/)
+  assert.match(texto(panel), /Nodo activo/, 'la vista local sigue funcionando')
+})
+
+test('0.5.0 remoto: elegir un servidor muestra Nodo remoto, su rol, sus indicadores y la guardia sin Abrir workspace', async () => {
+  panel = await montarNodo({})
+  await panel.select({ type: 'Select' }, ID_VM)
+  let t = texto(panel)
+  assert.match(t, /Nodo remoto/)
+  assert.match(t, /Nodo activo/)
+  assert.match(t, /Leído 23\/12, 11:00/)
+  assert.match(t, /Mejora Continua diaria/)
+  assert.match(t, /"3"/)
+  assert.match(t, /Guardia running · v0\.4\.1 · 2 hooks/)
+  assert.equal(panel.persisted.storage['kaizen.nodo'], ID_VM)
+  await panel.select({ type: 'Tabs' }, 'flota')
+  t = texto(panel)
+  assert.match(t, /reportia-main/)
+  assert.equal(panel.find({ text: 'Abrir workspace' }), null)
+  assert.match(t, /Solo lectura/)
+  await panel.select({ type: 'Tabs' }, 'guardia')
+  t = texto(panel)
+  assert.match(t, /Guardia armada en ese servidor/)
+  assert.match(t, /0\.4\.1/)
+  assert.match(t, /almacenamiento privado de cada máquina/)
+  assert.deepEqual(panel.warnings, [])
+})
+
+test('0.5.0 remoto: Activar ciclo semanal queda deshabilitado y lo explica; Pausado y Nodo cliente salen del servidor observado', async () => {
+  panel = await montarNodo({ guardado: ID_VM, remoto: { ...REMOTO, ciclos: [{ ...SEMANAL }] } })
+  assert.match(texto(panel), /Ciclo pausado/)
+  await panel.toggle({ text: new RegExp(CONFIG) })
+  assert.equal(panel.find({ text: 'Activar ciclo semanal' })!.disabled, true)
+  assert.match(texto(panel), /Solo actúa sobre el Orca local/)
+  await panel.unmount()
+  panel = await montarNodo({ guardado: ID_VM, remoto: { ...REMOTO, ciclos: [] } })
+  assert.match(texto(panel), /Nodo cliente/)
+  assert.match(texto(panel), /Este servidor es nodo cliente/)
+})
+
+test('0.5.0 remoto: un servidor desconectado muestra el motivo y «Volver a este Orca» devuelve a la vista local', async () => {
+  panel = await montarNodo({ guardado: ID_VM, remoto: { ...REMOTO, ciclos: [], flota: null, plugin: null, error: 'No se pudo leer el servidor: tiempo de espera agotado. Puede estar desconectado.' } })
+  let t = texto(panel)
+  assert.match(t, /Servidor remoto no disponible/)
+  assert.match(t, /tiempo de espera agotado/)
+  assert.ok(!/Skeleton/.test(t), 'sin esqueleto fijo')
+  assert.equal(panel.find({ type: 'Tabs' }), null)
+  await panel.press({ text: 'Volver a este Orca' })
+  t = texto(panel)
+  assert.equal(panel.valueOf({ type: 'Select' }), 'local')
+  assert.equal(panel.persisted.storage['kaizen.nodo'], 'local')
+  assert.match(t, /Nodo activo/)
+  assert.ok(!/Nodo remoto|Servidor remoto no disponible/.test(t))
+  await panel.unmount()
+  // Si la propia peticion al worker se rechaza ocurre lo mismo.
+  panel = await montarNodo({ guardado: ID_VM, remoto: new Error('sin worker') })
+  assert.match(texto(panel), /sin worker/)
+  assert.ok(panel.find({ text: 'Volver a este Orca' }) !== null)
+})
+
+test('0.5.0 selector: si el servidor guardado ya no existe el panel vuelve solo a Este Orca', async () => {
+  panel = await montarNodo({ guardado: 'ya-no-existe', nodos: NODOS })
+  assert.equal(panel.valueOf({ type: 'Select' }), 'local')
+  assert.equal(panel.persisted.storage['kaizen.nodo'], 'local')
+  const t = texto(panel)
+  assert.match(t, /Nodo activo/)
+  assert.ok(!/Nodo remoto/.test(t))
+})
+
+test('0.5.0 remoto: la flota remota respeta el truncado y el tope de filas, con clave propia en cada fila', async () => {
+  const filas = Array.from({ length: 40 }, (_, i) => ({ id: `r${i}`, host: 'local', proyecto: 'P', workspace: `ws-${i}`, rama: 'main', estado: 'active', lastActivityAt: i }))
+  panel = await montarNodo({ guardado: ID_VM, remoto: { ...REMOTO, flota: { ...REMOTO.flota, filas, ocultas: 12, truncated: true } } })
+  await panel.select({ type: 'Tabs' }, 'flota')
+  const t = texto(panel)
+  assert.match(t, /hay 12 más/)
+  assert.match(t, /La lista viene truncada/)
+  assert.deepEqual(panel.warnings, [])
+})
+
+test('0.5.0 panel: los textos nuevos llevan sus tildes', async () => {
+  panel = await montarNodo({ guardado: ID_VM })
+  const t = texto(panel)
+  for (const palabra of ['Máquina observada', 'Leído']) assert.match(t, new RegExp(palabra))
+  assert.ok(!/Maquina observada/.test(t))
 })

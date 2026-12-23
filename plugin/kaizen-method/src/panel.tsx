@@ -9,7 +9,7 @@ export const URL_NOTAS = 'https://github.com/javalenciacai/kaizen-org/releases'
 // Instruccion que se pega en el chat de cualquier bot para que proponga la tarjeta "Crear bot".
 // Apunta al paquete de exportacion del repositorio y a su procedimiento documentado (LEEME.md).
 export const INSTRUCCION_IMPORTAR = [
-  'Importa el bot Kaizen en este Orca desde el paquete export-bot/kaizen del repositorio https://github.com/javalenciacai/kaizen-org (clonalo si no lo tienes y sigue su LEEME.md, apartado "Instalacion en otro Orca").',
+  'Importa el bot Kaizen en este Orca desde el paquete export-bot/kaizen del repositorio https://github.com/javalenciacai/kaizen-org (clónalo si no lo tienes y sigue su LEEME.md, apartado "Instalación en otro Orca").',
   'Lee el paquete con `orca bot import read`, presenta el plan con `orca bot import plan` y propone el bot con `orca bot create --offer` para que yo pulse "Crear bot".',
   'No escribas nada hasta que yo apruebe el plan. El Ciclo de Gobierno semanal debe quedar desactivado.'
 ].join('\n')
@@ -250,7 +250,7 @@ function Flota({ f }: { f: EstadoFlota | null }) {
       ) : null}
       {f.statusTruncated ? <Text tone="warning" size="xs">Los estados vienen truncados: algún workspace puede figurar como inactivo sin estarlo.</Text> : null}
       {f.truncated ? <Text tone="warning" size="xs">La lista viene truncada: puede haber workspaces que no se ven.</Text> : null}
-      {f.filas.length === 0 ? <Text size="sm" muted>Este Orca no lista ningún workspace.</Text> : null}
+      {f.lecturaOk && f.filas.length === 0 ? <Text size="sm" muted>Este Orca no lista ningún workspace.</Text> : null}
       {f.filas.map((w) => (
         <Box key={w.id} border radius="md" padding="sm" background="muted">
           <Stack gap="xs">
@@ -310,7 +310,7 @@ function Guardia({ datos }: { datos: EstadoPanel | null }) {
   return (
     <Stack gap="md">
       <Grid columns={3} gap="sm">
-        <Kpi valor={String(g.reglas.length + g.locales)} etiqueta="Reglas armadas" nota={`${g.reglas.length} del metodo + ${g.locales} locales`} />
+        <Kpi valor={String(g.reglas.length + g.locales)} etiqueta="Reglas armadas" nota={`${g.reglas.length} del método + ${g.locales} locales`} />
         <Kpi valor={String(g.inspeccionados)} etiqueta="Inspeccionados" />
         <Kpi valor={String(g.vetosTotal)} etiqueta="Vetos" />
       </Grid>
@@ -361,7 +361,7 @@ function Configuracion({ datos }: { datos: EstadoPanel | null }) {
           <Text size="sm" muted>
             {hayCiclo
               ? 'Este Orca ya tiene un ciclo Kaizen: no se crea otro. Gestiónalo en Automatizaciones.'
-              : 'Solo en el nodo que ejecuta el metodo. Crea el ciclo semanal (lunes 08:00, America/Bogota).'}
+              : 'Solo en el nodo que ejecuta el método. Crea el ciclo semanal (lunes 08:00, America/Bogota).'}
           </Text>
           <Row gap="sm">
             <Button icon="play" disabled={read(activando) || datos === null || hayCiclo} onPress={() => void activar()}>

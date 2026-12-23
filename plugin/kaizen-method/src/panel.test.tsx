@@ -272,3 +272,33 @@ test('0.4.1: si el estado falla, la guardia avisa en vez de dejar una caja muda'
   assert.equal(panel.find({ type: 'Skeleton' }), null)
   assert.match(texto(panel), /Guardia no disponible/)
 })
+
+test('0.4.1: los textos de la guardia y del ciclo semanal llevan tilde en «método»', async () => {
+  panel = await montar(estadoDe([DIARIO]), FLOTA, {}, { plugin: { 'kaizen.pestana': 'guardia' } })
+  let t = texto(panel)
+  assert.match(t, /del método \+/)
+  assert.doesNotMatch(t, /del metodo/)
+  await panel.toggle({ text: new RegExp(CONFIG) })
+  t = texto(panel)
+  assert.match(t, /Instalación en otro Orca/)
+  assert.match(t, /clónalo/)
+  await panel.unmount()
+  panel = await montar(estadoDe([]))
+  await panel.toggle({ text: new RegExp(CONFIG) })
+  t = texto(panel)
+  assert.match(t, /Solo en el nodo que ejecuta el método\./)
+  assert.doesNotMatch(t, /ejecuta el metodo/)
+})
+
+test('0.4.1: Flota distingue un rechazo de workspace.list de un éxito vacío', async () => {
+  const VACIO = 'Este Orca no lista ningún workspace'
+  const abrir = { plugin: { 'kaizen.pestana': 'flota' } }
+  const rechazo = { ...FLOTA, filas: [], nodos: 1, enEjecucion: 0, piden: 0, lecturaOk: false, avisos: ['No se pudo leer workspace.list: timeout'] }
+  panel = await montar(estadoDe([DIARIO]), rechazo, {}, abrir)
+  assert.doesNotMatch(texto(panel), new RegExp(VACIO), 'un rechazo no se presenta como lista vacía')
+  assert.match(texto(panel), /No se pudo leer workspace\.list: timeout/)
+  await panel.unmount()
+  const vacio = { ...FLOTA, filas: [], nodos: 1, enEjecucion: 0, piden: 0, lecturaOk: true, avisos: [] }
+  panel = await montar(estadoDe([DIARIO]), vacio, {}, abrir)
+  assert.match(texto(panel), new RegExp(VACIO), 'un éxito vacío sí lo declara')
+})

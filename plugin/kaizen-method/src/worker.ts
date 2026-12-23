@@ -280,7 +280,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     }))
     const rango = (e: string): number => RANGO_ESTADO[e] ?? 5
     filas.sort((a, b) => rango(a.estado) - rango(b.estado) || (b.lastActivityAt ?? 0) - (a.lastActivityAt ?? 0))
-    const hosts = new Set<string>([...lista.workspaces.map((w) => etiquetaDeHost(w.hostId)), ...proyectos.map((p) => etiquetaDeHost(p.hostId))])
+    // Nodos distintos por el hostId COMPLETO: la etiqueta se recorta a 24 caracteres y dos hosts largos con el mismo prefijo no deben colapsar en uno.
+    const hosts = new Set<string>([...lista.workspaces.map((w) => w.hostId ?? 'local'), ...proyectos.map((p) => p.hostId ?? 'local')])
     return {
       filas: filas.slice(0, MAX_FILAS_FLOTA),
       ocultas: Math.max(0, filas.length - MAX_FILAS_FLOTA),

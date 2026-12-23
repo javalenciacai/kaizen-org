@@ -1217,15 +1217,48 @@ test('contadores: el hook decide sin esperar al almacenamiento ni depender de el
 
 // ---- Pulso del metodo: sin deriva silenciosa respecto del repo
 
-test('pulso: las entregas empaquetadas son las ultimas del CHANGELOG y tienen su nota de release', () => {
-  const changelog = LEER('../../../CHANGELOG.md')
-  const encabezados = [...changelog.matchAll(/^## (v\d+\.\d+\.\d+ · \d{4}-\d{2}-\d{2} · .+)$/gm)].map((m) => m[1]!)
-  assert.ok(encabezados.length >= ENTREGAS.length, 'el CHANGELOG tiene menos versiones que el pulso')
-  assert.deepEqual([...ENTREGAS], encabezados.slice(0, ENTREGAS.length), 'src/pulso.ts no coincide con los ultimos encabezados de CHANGELOG.md: actualizalo')
+/**
+ * Invariante del pulso: `ENTREGAS` es un tramo CONTIGUO de los encabezados del CHANGELOG que empieza en su primera entrega.
+ * No exige que sea el tramo mas reciente: si kaizen-org publica versiones posteriores sin tocar el plugin, sigue valiendo.
+ */
+function fallosDelPulso(entregas: readonly string[], encabezados: readonly string[]): string[] {
+  const i = encabezados.indexOf(entregas[0] ?? '')
+  if (i < 0) return ['la primera entrega del pulso no esta entre los encabezados del CHANGELOG']
+  const tramo = encabezados.slice(i, i + entregas.length)
+  return JSON.stringify(tramo) === JSON.stringify(entregas) ? [] : ['las entregas del pulso no son un tramo contiguo y en orden del CHANGELOG']
+}
+
+const ENCABEZADOS_CHANGELOG = [...LEER('../../../CHANGELOG.md').matchAll(/^## (v\d+\.\d+\.\d+ · \d{4}-\d{2}-\d{2} · .+)$/gm)].map((m) => m[1]!)
+
+test('pulso: las entregas empaquetadas son un tramo contiguo del CHANGELOG y tienen su nota de release', () => {
+  assert.deepEqual(fallosDelPulso(ENTREGAS, ENCABEZADOS_CHANGELOG), [], 'src/pulso.ts no coincide con un tramo contiguo de los encabezados de CHANGELOG.md: actualizalo')
   assert.equal(VERSION_VIGENTE, ENTREGAS[0]!.split(' ')[0])
   const notas = readdirSync(new URL('../../../release-notes/', import.meta.url), { withFileTypes: true }).map((e) => e.name)
   for (const e of ENTREGAS) {
     const [version, fecha] = e.split(' · ') as [string, string]
     assert.ok(notas.includes(`${fecha}-kaizen-org-${version}.md`), `falta la nota de release de ${version}`)
   }
+})
+
+test('pulso: una version futura antepuesta en el CHANGELOG no rompe la prueba; una entrega alterada o desordenada si', () => {
+  const futuro = 'v9.9.9 · 2099-01-01 · Prueba'
+  assert.deepEqual(fallosDelPulso(ENTREGAS, [futuro, ...ENCABEZADOS_CHANGELOG]), [], 'un encabezado futuro encima no debe fallar')
+  assert.deepEqual(fallosDelPulso(ENTREGAS, [futuro, 'v9.9.8 · 2098-01-01 · Otra', ...ENCABEZADOS_CHANGELOG]), [])
+  const alterada = [ENTREGAS[0]!, `${ENTREGAS[1]!} (editada)`, ...ENTREGAS.slice(2)]
+  assert.equal(fallosDelPulso(alterada, ENCABEZADOS_CHANGELOG).length, 1, 'una entrada alterada debe fallar')
+  const desordenada = [ENTREGAS[0]!, ENTREGAS[2]!, ENTREGAS[1]!]
+  assert.equal(fallosDelPulso(desordenada, ENCABEZADOS_CHANGELOG).length, 1, 'una entrada desordenada debe fallar')
+  assert.equal(fallosDelPulso(['v0.0.1 · 2000-01-01 · Inexistente', ...ENTREGAS.slice(1)], ENCABEZADOS_CHANGELOG).length, 1, 'una primera entrega ajena debe fallar')
+  assert.equal(fallosDelPulso([ENTREGAS[1]!, ENTREGAS[0]!], ENCABEZADOS_CHANGELOG).length, 1, 'un salto hacia atras no es contiguo')
+  assert.equal(fallosDelPulso([...ENTREGAS, 'v0.0.1 · 2000-01-01 · Mas antigua que no existe'], ENCABEZADOS_CHANGELOG).length, 1, 'un tramo que se sale del CHANGELOG debe fallar')
+})
+
+test('flota: dos hosts con el mismo prefijo largo cuentan como dos nodos aunque la etiqueta se recorte', async () => {
+  const largo = 'ssh:usuario@maquina-de-nombre-muy-largo-compartido'
+  const host = hostFlota([wsFila('a', `${largo}-uno`, 'working', 1), wsFila('b', `${largo}-dos`, 'working', 2)], {}, { projects: [], truncated: false })
+  const worker = await mountWorker(main, { host })
+  const r = (await worker.request('kaizen.flota', {})) as Flota
+  assert.equal(r.filas[0]!.host, r.filas[1]!.host, 'la etiqueta recortada coincide')
+  assert.equal(r.nodos, 2)
+  await worker.deactivate()
 })

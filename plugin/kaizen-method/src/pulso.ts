@@ -1,6 +1,8 @@
 // Pulso del metodo: las ultimas entregas publicadas de kaizen-org, empaquetadas con el plugin.
-// Fuente verificable: la prueba `pulso` de worker.test.ts lo compara con los encabezados de CHANGELOG.md
-// y con release-notes/. Si el repo publica una version nueva y este modulo no se actualiza, esa prueba falla.
+// Instantanea CONTIGUA anclada a notas reales del repo: la prueba `pulso` de worker.test.ts exige que estas entregas sean un tramo
+// contiguo y en orden de los encabezados de CHANGELOG.md, que empieza en la primera de ellas, y que cada una tenga su nota en release-notes/.
+// No exige que sea el tramo mas reciente: si kaizen-org publica versiones posteriores sin tocar el plugin, la prueba sigue pasando
+// (el panel solo muestra el pulso de la version del plugin instalada). Una entrega alterada, desordenada o inventada si la hace fallar.
 
 // Cada entrega es el encabezado EXACTO de su version en CHANGELOG.md: `vX.Y.Z · AAAA-MM-DD · titulo`.
 export const ENTREGAS: readonly string[] = [

@@ -38,6 +38,8 @@ git rev-parse HEAD   # Debe coincidir con <sha40-completo>
 - [ ] Si el relevo corresponde a una automatización periódica, confirmé que usa una conversación dedicada y que su última corrida dejó el resultado publicado.
 - [ ] Si una automatización periódica semanal o de mayor intervalo falló por límite de uso o `dispatch_failed`, dejé una recuperación puntual (`--once`) o la escalé en el ciclo diario / `Needs you` sin esperar al siguiente ciclo largo.
 - [ ] Si la automatización usa chat compartido (`runsIn: chat`), comprobé que su harness coincide con el efectivo del chat destino (o la migré a `runsIn: new`).
+- [ ] Si la automatización es diaria y crítica, comprobé que sus corridas `dispatch_failed` se auditan desde fuera de ella (ciclo supervisor o diario), que los fallos consecutivos quedan registrados y que hay plan de relevo o escalonado si comparte harness con otras.
+- [ ] Si la automatización es global de mantenimiento, comprobé que corre en una carpeta neutra (no en el worktree de una rama ajena) y que cierra su propio terminal tras emitir su salida.
 
 ## 6. Regla de independencia en validación
 

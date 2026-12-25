@@ -599,6 +599,22 @@ def check_plugin_catalog(manifest_text: str, catalog_text: str) -> List[str]:
     return out
 
 
+def check_manual_version(changelog_text: str, readme_text: str, note_names: List[str]) -> List[str]:
+    """La version vigente del CHANGELOG debe coincidir con el README y tener su nota de version."""
+    match = re.search(r"^## (v\d+\.\d+\.\d+)(?:\s|$)", changelog_text, re.M)
+    if not match:
+        return ["[version:changelog] CHANGELOG.md no tiene ningun encabezado de version"]
+    version = match.group(1)
+    out: List[str] = []
+    if f"**Versi\u00f3n del manual:** `{version}`" not in readme_text:
+        out.append(f"[version:readme] README.md debe declarar `{version}` como version del manual")
+    if f"(`{version}` vigente)" not in readme_text:
+        out.append(f"[version:readme_link] README.md debe indicar `{version}` vigente junto al CHANGELOG")
+    if not any(n.endswith(f"-kaizen-org-{version}.md") for n in note_names):
+        out.append(f"[version:note] release-notes/ no tiene la nota de la version {version}")
+    return out
+
+
 def run_in_memory_tests() -> int:
     checks = 0
 
@@ -765,6 +781,24 @@ def run_in_memory_tests() -> int:
     check(
         len(misplaced) == 1 and "[changelog:misplaced_unreleased] CHANGELOG.md:5" in misplaced[0],
         "In-memory test failed: misplaced Sin publicar not detected",
+    )
+
+    # Version vigente: CHANGELOG, README y nota de version coinciden.
+    ok_readme = "**Versi\u00f3n del manual:** `v1.2.3` x\n- (`v1.2.3` vigente)\n"
+    ok_log = "# C\n\n## Sin publicar\n\n## v1.2.3 \u00b7 d\n\n## v1.2.2 \u00b7 d\n"
+    notes = ["2026-01-01-kaizen-org-v1.2.3.md"]
+    check(not check_manual_version(ok_log, ok_readme, notes), "In-memory test failed: consistent version rejected")
+    check(
+        any("[version:readme]" in v for v in check_manual_version(ok_log, ok_readme.replace("v1.2.3", "v1.2.2"), notes)),
+        "In-memory test failed: stale README version not detected",
+    )
+    check(
+        any("[version:note]" in v for v in check_manual_version(ok_log, ok_readme, ["2026-01-01-kaizen-org-v1.2.2.md"])),
+        "In-memory test failed: missing release note not detected",
+    )
+    check(
+        any("[version:changelog]" in v for v in check_manual_version("# C\n", ok_readme, notes)),
+        "In-memory test failed: changelog without versions not detected",
     )
 
     # Historia lineal fast-forward: detecta commits con >1 padre y acepta commits lineales.
@@ -1135,6 +1169,13 @@ def main() -> int:
 
     if "CHANGELOG.md" in decoded_files:
         violations.extend(check_changelog_order(decoded_files["CHANGELOG.md"]))
+        if "README.md" in decoded_files:
+            note_names = [
+                rel.split("/", 1)[1] for rel in decoded_files if rel.startswith("release-notes/")
+            ]
+            violations.extend(
+                check_manual_version(decoded_files["CHANGELOG.md"], decoded_files["README.md"], note_names)
+            )
 
     git_log_raw = run_git(repo_root, ["log", "--format=%H%n%an <%ae>%n%cn <%ce>%n%B"])
     try:
@@ -1213,7 +1254,7 @@ def main() -> int:
         f"CONSTITUCION.md ({const_lines}/{MAX_CONSTITUTION_LINES} lines), "
         f"{verdict_path} (canonical line 1 + blank line 2), "
         f"public boundary (files + git log + taggers: 0 violations), "
-        f"0 non-Latin letters, CHANGELOG.md order, "
+        f"0 non-Latin letters, CHANGELOG.md order, manual version (CHANGELOG/README/release note), "
         f"and {total_links} relative Markdown links across {md_files} .md files."
         + (" Evidencia de entrega verificada." if evidencia_validada else "")
     )

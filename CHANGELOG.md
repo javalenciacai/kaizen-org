@@ -11,6 +11,12 @@ Registro de versiones del Manual Corporativo de `kaizen-org`. El detalle de cada
 - Plugin `kaizen-method` v0.3.0: panel lateral «Kaizen» con el estado del Ciclo de Gobierno semanal, el botón «Activar ciclo semanal» (misma lógica que el comando de la paleta), los últimos 20 vetos del plugin (hora, forma y motivo, en almacenamiento acotado y sin guardar el comando intentado) y la guía para importar el bot Kaizen, que un plugin no puede crear. Pide además el permiso `storage:own`. La nota en preparación declara lo que todavía puede fallar y lo verificado en un Orca real. [Nota en preparación](release-notes/2026-12-18-kaizen-org.md).
 - Plugin `kaizen-method` v0.2.5: el comando «Kaizen: estado del ciclo» informaba de todas las automatizaciones del Orca, también de las ajenas al método; ahora informa solo del Ciclo de Gobierno semanal y, si no existe, dice que no hay ciclo activado y cómo activarlo. El aviso de «activar» sobre un proyecto inexistente señala dónde están los ajustes del plugin.
 
+## v0.5.20 · 2026-12-26 · Un PR a la vez por repositorio
+
+- No se abre otro PR en el repositorio mientras haya uno sin terminar: solo se abre otro si todos los abiertos están en revisión o CI sin correcciones pendientes y el total no pasa del tope `max(1, min(3, 2 × revisores con cuota))`. Un solo coordinador por repositorio lleva la cuenta y autoriza; la única excepción es un fallo grave de dinero, acceso o pérdida de datos, declarado en el Item.
+- Los hallazgos de revisión se corrigen en el mismo PR y un PR de seguimiento exige el origen cerrado. La integración en lote se hace sobre la punta de PR encadenados, con CI en verde en ese SHA, `GO` por tramo y confirmación de un revisor sobre la punta exacta.
+- Se mide el máximo y la media de PR abiertos y el tiempo de apertura a integración (extiende el *lead time*; siguen 7 métricas), y `scripts/check_kaizen.py --check-wip <abiertos> <revisores>` comprueba el tope. [Nota de versión](release-notes/2026-12-26-kaizen-org-v0.5.20.md).
+
 ## v0.5.19 · 2026-12-25 · Ventanas de cuota, cierre de PTYs de revisión y balance de coordinación
 
 - Ante un corte de cuota con marca de recuperación conocida, el coordinador registra una única ventana de enfriamiento por familia (`cooldown_until`) antes de despachar o apilar esperas, y con runners propios pequeños y cola saturada pausa los `rebase` y relanzamientos masivos, prioriza el PR desbloqueador y limita los cambios solo de documentación o metadatos a pruebas unitarias o a la ejecución completa del mismo árbol.

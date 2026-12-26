@@ -20,6 +20,9 @@ Optional flags keep default semantics unchanged when omitted:
   - `--check-workflow <ruta>`: preflight of a CI workflow file (UTF-8/LF/no BOM, root
     trigger `on:`, root `jobs:` with at least one job and `runs-on:` or `uses:` in each job)
     to catch silent truncations that leave a repository without a CI gate.
+  - `--check-wip <abiertos> <revisores> [--excepcion]`: tope de PR abiertos por repositorio
+    (FLUJO-Y-COMPUERTAS.md §6): exit 1 si <abiertos> alcanza el tope derivado de <revisores>
+    y no se declara `--excepcion` (fallo grave de dinero, acceso o perdida de datos); las cifras las aporta quien ejecuta.
 """
 
 from __future__ import annotations
@@ -615,6 +618,24 @@ def check_manual_version(changelog_text: str, readme_text: str, note_names: List
     return out
 
 
+def tope_pr_abiertos(revisores: int) -> int:
+    """Tope de PR abiertos a la vez en un repo: max(1, min(3, 2 * revisores con cuota))."""
+    return max(1, min(3, 2 * revisores))
+
+
+def check_pr_abiertos(abiertos: int, revisores: int, excepcion: bool = False) -> List[str]:
+    """Antes de abrir un PR nuevo: con el tope alcanzado solo cabe la excepcion declarada."""
+    if abiertos < 0 or revisores < 0:
+        return ["[wip:args] abiertos y revisores deben ser enteros >= 0"]
+    tope = tope_pr_abiertos(revisores)
+    if abiertos >= tope and not excepcion:
+        return [
+            f"[wip:tope] {abiertos} PR abiertos con {revisores} revisor(es) con cuota "
+            f"(tope {tope}): termina lo abierto antes de abrir otro PR"
+        ]
+    return []
+
+
 def run_in_memory_tests() -> int:
     checks = 0
 
@@ -818,6 +839,38 @@ def run_in_memory_tests() -> int:
     check(
         find_merge_commits(merge_parents) == ["cccccccccccccccccccccccccccccccccccccccc"],
         "In-memory test failed: multi-parent commit not detected in rev-list output",
+    )
+
+    # Tope de PR abiertos: max(1, min(3, 2 * revisores con cuota)) y excepcion declarada.
+    check(
+        [tope_pr_abiertos(r) for r in (0, 1, 2, 5)] == [1, 2, 3, 3],
+        "In-memory test failed: tope_pr_abiertos fuera de la formula",
+    )
+    check(
+        not check_pr_abiertos(2, 2) and not check_pr_abiertos(0, 0),
+        "In-memory test failed: PR nuevo por debajo del tope rechazado",
+    )
+    check(
+        any("[wip:tope]" in v for v in check_pr_abiertos(3, 2))
+        and any("[wip:tope]" in v for v in check_pr_abiertos(1, 0)),
+        "In-memory test failed: tope de PR abiertos alcanzado no detectado",
+    )
+    check(
+        not check_pr_abiertos(11, 0, excepcion=True)
+        and any("[wip:args]" in v for v in check_pr_abiertos(-1, 1)),
+        "In-memory test failed: excepcion o argumentos invalidos mal tratados",
+    )
+    check(
+        wip_desde_argv(["--check-wip", "3", "2", "--excepcion"]) == (3, 2, True)
+        and wip_desde_argv(["--check-wip", "1", "0"]) == (1, 0, False)
+        and wip_desde_argv(["--test"]) is None,
+        "In-memory test failed: --check-wip not parsed from argv",
+    )
+    check(
+        validar_modos(["--check-wip", "1", "1", "--test"]) is not None
+        and validar_modos(["--check-wip", "1", "1", "--repo", "."]) is not None
+        and validar_modos(["--check-wip", "1", "1"]) is None,
+        "In-memory test failed: --check-wip mode combinations",
     )
 
     # Destino explicito: `--repo <ruta>` apunta al repositorio a comprobar, no al del script.
@@ -1026,6 +1079,20 @@ def refs_ff_desde_argv(argv: List[str]) -> Optional[Tuple[str, str]]:
     return None
 
 
+def wip_desde_argv(argv: List[str]) -> Optional[Tuple[int, int, bool]]:
+    """Extrae `(abiertos, revisores, excepcion)` de `--check-wip <abiertos> <revisores> [--excepcion]`."""
+    for indice, arg in enumerate(argv):
+        if arg == "--check-wip":
+            if indice + 2 >= len(argv):
+                raise ValueError("--check-wip requiere <abiertos> <revisores>")
+            try:
+                abiertos, revisores = int(argv[indice + 1]), int(argv[indice + 2])
+            except ValueError:
+                raise ValueError("--check-wip requiere dos enteros: <abiertos> <revisores>") from None
+            return abiertos, revisores, "--excepcion" in argv
+    return None
+
+
 def repo_desde_argv(argv: List[str]) -> Optional[str]:
     """Extrae la ruta de `--repo <ruta>` si el flag esta presente."""
     for indice, arg in enumerate(argv):
@@ -1036,7 +1103,7 @@ def repo_desde_argv(argv: List[str]) -> Optional[str]:
     return None
 
 
-MODOS_EXCLUSIVOS = ("--test", "--check-refs", "--check-ff", "--check-text", "--check-workflow")
+MODOS_EXCLUSIVOS = ("--test", "--check-refs", "--check-ff", "--check-text", "--check-workflow", "--check-wip")
 
 
 def validar_modos(argv: List[str]) -> Optional[str]:
@@ -1059,6 +1126,7 @@ def main() -> int:
         ruta_texto = ruta_texto_desde_argv(sys.argv)
         ruta_workflow = ruta_workflow_desde_argv(sys.argv)
         refs_ff = refs_ff_desde_argv(sys.argv)
+        wip = wip_desde_argv(sys.argv)
     except ValueError as exc:
         print(f"FAIL: {exc}", file=sys.stderr)
         return 1
@@ -1071,6 +1139,19 @@ def main() -> int:
             print(
                 f"PASS: in-memory unit tests verified {checks}/{checks} checks "
                 "(boundary, taggers, refs, hygiene, non-Latin letters, changelog order, text, fast-forward, workflow)."
+            )
+            return 0
+        if wip is not None:
+            abiertos, revisores, excepcion = wip
+            wip_violations = check_pr_abiertos(abiertos, revisores, excepcion)
+            if wip_violations:
+                print(f"FAIL: check_kaizen --check-wip found {len(wip_violations)} violation(s):")
+                for item in wip_violations:
+                    print(f"  - {item}")
+                return 1
+            print(
+                f"PASS: check_kaizen --check-wip: {abiertos} PR abiertos, {revisores} revisor(es) con cuota, "
+                f"tope {tope_pr_abiertos(revisores)}{' (excepcion declarada)' if excepcion else ''}."
             )
             return 0
         if ruta_texto is not None:

@@ -34,6 +34,8 @@ export type EntornoCli = {
   env: Record<string, string | undefined>
   execPath: string
   resourcesPath: string | undefined
+  /** Carpeta de trabajo del proceso: en Windows el host de plugins corre con ella en la carpeta de la app. */
+  cwd?: string
   existe(ruta: string): boolean
 }
 
@@ -66,13 +68,12 @@ export class ErrorCli extends Error {
  */
 export function sanearMotivo(texto: unknown): string {
   const t = String(texto)
-    .replace(/\b[A-Za-z_][A-Za-z0-9_]*\s*=\s*(?:"[^"]*"|'[^']*'|\S+)/g, '[valor]')
-    .replace(/"(?:[a-z][a-z0-9+.-]*:\/\/)[^"]*"|'(?:[a-z][a-z0-9+.-]*:\/\/)[^']*'|[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[url]')
-    .replace(/"(?:[A-Za-z]:[\\/]|\\\\|\/)[^"]*"/g, '[ruta]')
-    .replace(/'(?:[A-Za-z]:[\\/]|\\\\|\/)[^']*'/g, '[ruta]')
-    .replace(/(?:[A-Za-z]:[\\/]|\\\\[^\s\\/]+[\\/])[^\r\n"';,)]*/g, '[ruta]')
-    .replace(/(?:^|(?<=[\s(:,]))\/[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._ -]*[A-Za-z0-9._-]+)*/g, '[ruta]')
-    .replace(/\S*\\\S*/g, '[ruta]')
+    .replace(/\b[\p{L}_][\p{L}\p{N}_]*\s*=\s*(?:"[^"]*"|'[^']*'|[^\s;,)]+)/gu, '[valor]')
+    .replace(/"[a-z][a-z0-9+.-]*:\/\/[^"]*"|'[a-z][a-z0-9+.-]*:\/\/[^']*'|[a-z][a-z0-9+.-]*:\/\/[^\s"';,)]+/giu, '[url]')
+    .replace(/"(?:[A-Za-z]:[\\/]|\\\\|~?\/)[^"]*"|'(?:[A-Za-z]:[\\/]|\\\\|~?\/)[^']*'/gu, '[ruta]')
+    .replace(/(?:[A-Za-z]:[\\/]|\\\\[^\s\\/]+[\\/])[^\r\n"';,)]*/gu, '[ruta]')
+    .replace(/(?:^|(?<=[\s(:,[~]))~?\/(?![/\s])[^\r\n"';,)]*/gu, '[ruta]')
+    .replace(/[^\s"';,)]*\\[^\r\n"';,)]*/gu, '[ruta]')
   let limpio = ''
   for (const ch of t) limpio += ch.charCodeAt(0) < 32 ? ' ' : ch
   return limpio.trim().slice(0, 160)
@@ -121,13 +122,20 @@ function nombreDe(ruta: string): string {
 
 /** El entorno real del proceso (se lee tarde y por `globalThis`: el modulo se importa tambien en pruebas). */
 export function entornoReal(): EntornoCli | null {
-  const p = (globalThis as { process?: { platform?: string; env?: Record<string, string | undefined>; execPath?: string; resourcesPath?: string } }).process
+  const p = (globalThis as { process?: { platform?: string; env?: Record<string, string | undefined>; execPath?: string; resourcesPath?: string; cwd?: () => string } }).process
   if (p === undefined || typeof p.platform !== 'string' || p.env === undefined) return null
+  let cwd: string | undefined
+  try {
+    cwd = typeof p.cwd === 'function' ? p.cwd() : undefined
+  } catch {
+    cwd = undefined
+  }
   return {
     plataforma: p.platform,
     env: p.env,
     execPath: p.execPath ?? '',
     resourcesPath: p.resourcesPath,
+    cwd,
     existe: () => false
   }
 }
@@ -140,27 +148,46 @@ function limpiarEntorno(origen: Record<string, string | undefined>, win: boolean
   return { ...salida, ...poner }
 }
 
+/** `execPath` es ya el `orca-runtime` (en Windows el host de plugins puede correr bajo el, aunque este reubicado fuera de la app). */
+function esRuntime(ruta: string): boolean {
+  return ruta !== '' && /^orca-runtime(\.exe)?$/i.test(nombreDe(ruta))
+}
+
 /**
- * Carpeta `resources` de la app: ORCA_APP_RESOURCES_PATH (absoluta y existente), `process.resourcesPath` (existente),
- * tres niveles sobre un `orca-runtime` dentro de `runtime/bun-aot` y, si no, `resources` junto al ejecutable.
+ * Carpeta `resources` de la app: ORCA_APP_RESOURCES_PATH (absoluta y existente), `process.resourcesPath` (existente) y, si no,
+ * la primera que de verdad parezca la carpeta de la app (contiene `app.asar.unpacked`, `app.asar`, `runtime` o `bin`) entre
+ * tres niveles sobre un `orca-runtime` dentro de `runtime/bun-aot`, `resources` junto al ejecutable y `<cwd>/resources`.
+ * Sin ninguna comprobada se devuelve la suposicion de antes (`resources` junto al ejecutable).
  */
 export function carpetaDeRecursos(entorno: EntornoCli): string {
   const sep = entorno.plataforma === 'win32' ? '\\' : '/'
   const indicada = entorno.env.ORCA_APP_RESOURCES_PATH
   if (typeof indicada === 'string' && esAbsoluta(indicada) && sinControl(indicada) && entorno.existe(indicada)) return indicada
   if (entorno.resourcesPath !== undefined && entorno.resourcesPath !== '' && entorno.existe(entorno.resourcesPath)) return entorno.resourcesPath
-  if (entorno.execPath === '') return ''
-  if (/^orca-runtime(\.exe)?$/i.test(nombreDe(entorno.execPath))) {
-    const bun = directorioDe(entorno.execPath)
-    if (nombreDe(bun) === 'bun-aot') return directorioDe(directorioDe(bun))
+  const derivadas: string[] = []
+  let suposicion = ''
+  if (entorno.execPath !== '') {
+    if (esRuntime(entorno.execPath)) {
+      const bun = directorioDe(entorno.execPath)
+      if (nombreDe(bun) === 'bun-aot') derivadas.push(directorioDe(directorioDe(bun)))
+    }
+    suposicion = entorno.plataforma === 'darwin' ? `${directorioDe(directorioDe(entorno.execPath))}/Resources` : `${directorioDe(entorno.execPath)}${sep}resources`
+    derivadas.push(suposicion)
   }
-  return entorno.plataforma === 'darwin' ? `${directorioDe(directorioDe(entorno.execPath))}/Resources` : `${directorioDe(entorno.execPath)}${sep}resources`
+  if (entorno.cwd !== undefined && esAbsoluta(entorno.cwd) && sinControl(entorno.cwd)) derivadas.push(`${entorno.cwd}${sep}resources`)
+  const parece = (c: string): boolean => ['app.asar.unpacked', 'app.asar', 'runtime', 'bin'].some((m) => entorno.existe(`${c}${sep}${m}`))
+  const buena = derivadas.find(parece)
+  if (buena !== undefined) return buena
+  // Compatibilidad: un runtime en `bun-aot` y los ficheros de la app indicados por ruta completa, sin carpetas intermedias.
+  const viejo = derivadas[0]
+  if (viejo !== undefined && esRuntime(entorno.execPath) && viejo !== suposicion) return viejo
+  return suposicion
 }
 
 /** Binario Electron de la app: el propio `execPath` si no es el runtime, o el hermano de `resources` si existe. */
 function ejecutableElectron(entorno: EntornoCli, recursos: string): string | null {
   const sep = entorno.plataforma === 'win32' ? '\\' : '/'
-  if (entorno.execPath !== '' && !/^orca-runtime(\.exe)?$/i.test(nombreDe(entorno.execPath))) return entorno.execPath
+  if (entorno.execPath !== '' && !esRuntime(entorno.execPath)) return entorno.execPath
   if (recursos === '') return null
   const app = directorioDe(recursos)
   const nombres = entorno.plataforma === 'win32' ? ['Orca.exe'] : entorno.plataforma === 'darwin' ? [`${directorioDe(recursos)}/MacOS/Orca`] : ['orca-ide', 'orca', 'Orca']
@@ -189,26 +216,20 @@ export function resolverCandidatos(entorno: EntornoCli): Lanzador[] {
   const porComSpec = (via: string, guion: string): Candidato => ({ via, comando: interprete, prefijo: ['/d', '/s', '/c'], env: base, script: guion, requiere: [guion] })
 
   const nativos = (res: string): Candidato[] => {
-    if (res === '') return []
     const exe = win ? '.exe' : ''
-    const runtime = `${res}${sep}runtime${sep}bun-aot${sep}orca-runtime${exe}`
-    const hallado = ejecutableElectron(entorno, res)
+    const propio = esRuntime(entorno.execPath) ? entorno.execPath : ''
+    if (res === '' && propio === '') return []
+    const hallado = res === '' ? null : ejecutableElectron(entorno, res)
     const electron = hallado !== null && prohibido(hallado) ? null : hallado
     const raiz = `${res}${sep}app.asar.unpacked`
     const cli = `${raiz}${sep}out${sep}cli${sep}index.js`
-    const lista: Candidato[] = [
-      {
-        via: 'runtime',
-        comando: runtime,
-        prefijo: ['--orca-internal-child', 'cli'],
-        env: limpiarEntorno(entorno.env, win, VARIABLES_LANZADOR, {
-          ORCA_APP_RESOURCES_PATH: res,
-          ORCA_CLI_APP_ROOT: raiz,
-          ...(electron === null ? {} : { ORCA_CLI_ELECTRON_EXECUTABLE: electron })
-        }),
-        requiere: [runtime]
-      }
-    ]
+    const variables: Record<string, string> = res === '' ? {} : { ORCA_APP_RESOURCES_PATH: res, ORCA_CLI_APP_ROOT: raiz, ...(electron === null ? {} : { ORCA_CLI_ELECTRON_EXECUTABLE: electron }) }
+    const lista: Candidato[] = []
+    // El `orca-runtime` que ya ejecuta este host (puede estar reubicado fuera de la app) va antes que el de `<resources>`.
+    for (const runtime of [propio, res === '' ? '' : `${res}${sep}runtime${sep}bun-aot${sep}orca-runtime${exe}`]) {
+      if (runtime === '') continue
+      lista.push({ via: 'runtime', comando: runtime, prefijo: ['--orca-internal-child', 'cli'], env: limpiarEntorno(entorno.env, win, VARIABLES_LANZADOR, variables), requiere: [runtime] })
+    }
     if (electron !== null) {
       lista.push({ via: 'electron-node', comando: electron, prefijo: [cli], env: limpiarEntorno(entorno.env, win, VARIABLES_LANZADOR, { ELECTRON_RUN_AS_NODE: '1' }), requiere: [electron, cli] })
     }
@@ -227,8 +248,15 @@ export function resolverCandidatos(entorno: EntornoCli): Lanzador[] {
       if (ruta !== '') candidatos.push({ via: 'orca-ide', comando: ruta, prefijo: [], env: base, requiere: [ruta] })
     }
     candidatos.push(...nativos(recursos))
-  } else if (recursos !== '') {
+  } else if (recursos !== '' || esRuntime(entorno.execPath)) {
     candidatos.push(...nativos(recursos))
+  }
+  if (entorno.plataforma !== 'linux' && recursos !== '') {
+    // El ejecutable nativo de `bin` (sin ComSpec) va antes que el guion.
+    if (win) {
+      const nativo = `${recursos}${sep}bin${sep}orca.exe`
+      candidatos.push({ via: 'bin', comando: nativo, prefijo: [], env: base, requiere: [nativo] })
+    }
     const guion = `${recursos}${sep}bin${sep}${win ? 'orca.cmd' : 'orca'}`
     candidatos.push(win ? porComSpec('cmd', guion) : { via: 'cmd', comando: guion, prefijo: [], env: base, requiere: [guion] })
   }

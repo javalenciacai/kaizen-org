@@ -22,7 +22,7 @@ import {
 } from './reglas'
 import { ENTREGAS, VERSION_VIGENTE } from './pulso'
 import * as main from './worker'
-import { ErrorCli, crearCli, lineaDeGuion, resolverCandidatos, resolverCli, sanearMotivo, type DepsCli, type EntornoCli } from './cli'
+import { ErrorCli, carpetaDeRecursos, crearCli, lineaDeGuion, resolverCandidatos, resolverCli, sanearMotivo, type DepsCli, type EntornoCli } from './cli'
 import type { EstadoNodos, EstadoRemoto } from './protocol'
 
 // LA TABLA ES LA UNICA FUENTE DE VERDAD (`reglas.ts`). Aqui no hay una sola lista de comandos escrita
@@ -2049,4 +2049,71 @@ test('0.5.1 win32: la limpieza del lanzador no distingue mayusculas y conserva O
     for (const k of Object.keys(c.env)) assert.ok(!/^(orca_app_executable|electron_run_as_node)$/i.test(k) || (c.via === 'electron-node' && k === 'ELECTRON_RUN_AS_NODE'), `${c.via} ${k}`)
     assert.equal(c.env.ORCA_USER_DATA_PATH, 'E:\\datos')
   }
+})
+
+// ---------------------------------------------------------------- 0.5.1 (ronda 4): rutas Unix con espacio inicial y letras acentuadas
+
+test('0.5.1 sanearMotivo: ruta Unix con espacio en el primer segmento y con letras acentuadas, sin comillas', () => {
+  const primero = ['My', 'Projects'].join(' ')
+  const archivo = ['priv', 'ate.txt'].join('')
+  assert.equal(sanearMotivo(`EACCES ${['', primero, archivo].join('/')}`), 'EACCES [ruta]')
+  const area = ['Área', 'privada'].join(' ')
+  assert.equal(sanearMotivo(`EACCES ${['', 'srv', area, 'informe.pdf'].join('/')}`), 'EACCES [ruta]')
+  assert.equal(sanearMotivo(`EACCES ${['~', 'Mis documentos', 'cuenta.pdf'].join('/')}`), 'EACCES [ruta]')
+  assert.equal(sanearMotivo(`fallo (${['', 'srv', area, 'x'].join('/')})`), 'fallo ([ruta])')
+  // Asignaciones con alfabeto no ASCII y URLs entre comillas.
+  const clave = ['CLA', 'VÉÑ'].join('')
+  assert.ok(!sanearMotivo(`${clave}=zzvalor9`).includes('zzvalor9'))
+  assert.equal(sanearMotivo(`error en "https://${['host', 'x'].join('.')}/a b"`), 'error en [url]')
+  assert.equal(sanearMotivo('nodo no alcanzable'), 'nodo no alcanzable')
+})
+
+test('0.5.1 privacidad: rutas con espacios y acentos no llegan a los avisos de kaizen.flota, ni a kaizen.nodos y kaizen.remoto, ni a orca.log', async () => {
+  const dato = ['zq', 'kvw', 'ana'].join('')
+  const rutas = [`EACCES ${['', `${dato} Projects`, `${dato}.txt`].join('/')}`, `EACCES ${['', 'srv', `Área ${dato}`, `${dato}.pdf`].join('/')}`]
+  const sin = (t: string): boolean => !t.includes(dato) && !t.includes('Área') && !t.includes('Projects')
+  for (const msg of rutas) {
+    const host = mockHost({ capabilities: CAPS, results: { 'workspace.list': (): never => { throw hostError('unavailable', msg) }, 'project.list': (): never => { throw hostError('unavailable', msg) } } })
+    const w = await mountWorker(main, { host })
+    const f = (await w.request('kaizen.flota', {})) as Flota & { avisos: string[] }
+    assert.ok(f.avisos.length >= 2, JSON.stringify(f.avisos))
+    assert.ok(f.avisos.every((a) => a.includes('[ruta]')), JSON.stringify(f.avisos))
+    assert.ok(sin(JSON.stringify(f)), JSON.stringify(f))
+    for (const l of w.logs) assert.ok(sin(l), l)
+    await w.deactivate()
+    const n = await montarCli({ entorno: ENTORNO_LINUX, hostname: () => 'equipo-uno', ejecutar: async () => { throw new ErrorCli(msg, 'spawn-error') } })
+    assert.ok(sin(JSON.stringify(await n.request('kaizen.nodos', {}))))
+    const parcial = cliFalso((args) => {
+      if (args[0] === 'automations') throw new Error(msg)
+      return args[0] === 'worktree' ? { worktrees: [] } : { plugins: [] }
+    })
+    const r = await montarCli(parcial.deps)
+    assert.ok(sin(JSON.stringify(await r.request('kaizen.remoto', { environmentId: ID_REMOTO }))))
+    for (const l of [...n.logs, ...r.logs]) assert.ok(sin(l), l)
+    await n.deactivate()
+    await r.deactivate()
+  }
+})
+
+// ---------------------------------------------------------------- 0.5.1 (ronda 4): Windows con el runtime reubicado y orca.exe directo
+
+test('0.5.1 win32: orca-runtime.exe reubicado fuera de la app con cwd en la app usa <resources> real y orca.exe va antes que orca.cmd', () => {
+  const APP = 'E:\\Apps\\Orca'
+  const RES = `${APP}\\resources`
+  const RUNTIME_REUBICADO = 'E:\\Datos\\orca\\runtime\\bun-aot\\1.4.323\\orca-runtime.exe'
+  const existen = [RES, `${RES}\\app.asar.unpacked`, `${RES}\\app.asar.unpacked\\out\\cli\\index.js`, `${RES}\\bin\\orca.exe`, `${RES}\\bin\\orca.cmd`, `${RES}\\bin`, `${APP}\\Orca.exe`, RUNTIME_REUBICADO]
+  const e: EntornoCli = { plataforma: 'win32', env: { ComSpec: 'E:\\Win\\cmd.exe' }, execPath: RUNTIME_REUBICADO, resourcesPath: undefined, cwd: APP, existe: (r) => existen.includes(r) }
+  assert.equal(carpetaDeRecursos(e), RES)
+  const c = resolverCandidatos(e)
+  assert.equal(c[0]!.via, 'runtime')
+  assert.equal(c[0]!.comando, RUNTIME_REUBICADO)
+  assert.equal(c[0]!.env.ORCA_APP_RESOURCES_PATH, RES)
+  const vias = c.map((x) => `${x.via}:${x.comando}`)
+  const iExe = vias.indexOf(`bin:${RES}\\bin\\orca.exe`)
+  const iCmd = c.findIndex((x) => x.via === 'cmd')
+  assert.ok(iExe > 0 && iCmd > iExe, vias.join(' | '))
+  assert.equal(c[iExe]!.prefijo.length, 0)
+  // Sin cwd valido y sin carpetas conocidas, el runtime propio sigue siendo candidato.
+  const solo: EntornoCli = { plataforma: 'win32', env: {}, execPath: RUNTIME_REUBICADO, resourcesPath: undefined, existe: (r) => r === RUNTIME_REUBICADO }
+  assert.equal(resolverCandidatos(solo)[0]?.comando, RUNTIME_REUBICADO)
 })

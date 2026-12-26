@@ -43,6 +43,7 @@
   - Un smoke de integración real; no se cierra con solo pruebas unitarias con mocks, que ocultan APIs eliminadas o cambiadas en la nueva versión mayor.
   - Una matriz de alineación de runtime en todos los destinos de despliegue: CI, contenedor o buildpack, descriptor del PaaS, `engines`, archivo de versión y tipos.
 - **Si el encargo toca un entorno E2E contenerizado o una suite de pruebas compartida:** sin `container_name` estático (nombres dinámicos por proyecto o corrida), pruebas en el archivo de su área en lugar de anexar a un monolito, y verificación sintáctica o `lint` rápido tras cualquier conflicto de `merge` o `rebase`, antes de relanzar el CI completo ([FLUJO-Y-COMPUERTAS.md](../FLUJO-Y-COMPUERTAS.md) §8).
+- **Si el encargo es de revisión o de juez:** cierra tu propio shell o PTY en el mismo acto de emitir el veredicto final, y si creaste worktrees o clones temporales ejecuta `git worktree prune` y comprueba con `git worktree list` que no queda ningún registro huérfano hacia un directorio temporal ([FLUJO-Y-COMPUERTAS.md](../FLUJO-Y-COMPUERTAS.md) §6).
 - Ordena las comprobaciones en tres capas según la [plantilla de veredicto](veredicto.md). Comprueba primero el texto acordado, después la veracidad de lo afirmado y por último el alcance previsto.
 - [ ] `<comando>` → exit `0`
 - [ ] `<comando>` → exit `0`

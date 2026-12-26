@@ -40,6 +40,7 @@ git rev-parse HEAD   # Debe coincidir con <sha40-completo>
 - [ ] Si la automatización usa chat compartido (`runsIn: chat`), comprobé que su harness coincide con el efectivo del chat destino (o la migré a `runsIn: new`).
 - [ ] Si la automatización es diaria y crítica, comprobé que sus corridas `dispatch_failed` se auditan desde fuera de ella (ciclo supervisor o diario), que los fallos consecutivos quedan registrados y que hay plan de relevo o escalonado si comparte harness con otras.
 - [ ] Si la automatización es global de mantenimiento, comprobé que corre en una carpeta neutra (no en el worktree de una rama ajena) y que cierra su propio terminal tras emitir su salida.
+- [ ] Si el relevo se debe a un corte de cuota con marca de recuperación conocida, registré la ventana compartida de la familia saliente (`cooldown_until`: `<marca-temporal>` | `sin marca conocida`) y agrupé los encargos no bloqueantes para reanudarlos al abrirse (§7 punto 17 de [FLUJO-Y-COMPUERTAS.md](../FLUJO-Y-COMPUERTAS.md)).
 
 ## 6. Regla de independencia en validación
 

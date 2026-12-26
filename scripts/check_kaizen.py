@@ -20,6 +20,9 @@ Optional flags keep default semantics unchanged when omitted:
   - `--check-workflow <ruta>`: preflight of a CI workflow file (UTF-8/LF/no BOM, root
     trigger `on:`, root `jobs:` with at least one job and `runs-on:` or `uses:` in each job)
     to catch silent truncations that leave a repository without a CI gate.
+  - `--check-wip <abiertos> [--excepcion]`: un solo PR abierto por repositorio
+    (FLUJO-Y-COMPUERTAS.md §6): exit 0 solo con 0 abiertos o con `--excepcion` declarada;
+    las cifras las aporta quien ejecuta y repetir el argumento falla.
 """
 
 from __future__ import annotations
@@ -615,6 +618,15 @@ def check_manual_version(changelog_text: str, readme_text: str, note_names: List
     return out
 
 
+def check_pr_abiertos(abiertos: int, excepcion: bool = False) -> List[str]:
+    """Antes de abrir un PR nuevo: solo con 0 abiertos o con la excepcion declarada."""
+    if abiertos < 0:
+        return ["[wip:args] abiertos debe ser un entero >= 0"]
+    if abiertos > 0 and not excepcion:
+        return [f"[wip:abiertos] {abiertos} PR abiertos: integra o descarta lo abierto antes de abrir otro PR"]
+    return []
+
+
 def run_in_memory_tests() -> int:
     checks = 0
 
@@ -818,6 +830,35 @@ def run_in_memory_tests() -> int:
     check(
         find_merge_commits(merge_parents) == ["cccccccccccccccccccccccccccccccccccccccc"],
         "In-memory test failed: multi-parent commit not detected in rev-list output",
+    )
+
+    # Un solo PR abierto por repositorio: solo con 0 abiertos o con excepcion declarada.
+    check(
+        not check_pr_abiertos(0) and not check_pr_abiertos(7, excepcion=True),
+        "In-memory test failed: PR nuevo con 0 abiertos o con excepcion rechazado",
+    )
+    check(
+        any("[wip:abiertos]" in v for v in check_pr_abiertos(1))
+        and any("[wip:args]" in v for v in check_pr_abiertos(-1)),
+        "In-memory test failed: PR abierto previo o argumento invalido no detectado",
+    )
+    check(
+        wip_desde_argv(["--check-wip", "3", "--excepcion"]) == (3, True)
+        and wip_desde_argv(["--check-wip", "0"]) == (0, False)
+        and wip_desde_argv(["--test"]) is None,
+        "In-memory test failed: --check-wip not parsed from argv",
+    )
+    try:
+        wip_desde_argv(["--check-wip", "0", "--check-wip", "11"])
+        repetido_rechazado = False
+    except ValueError:
+        repetido_rechazado = True
+    check(repetido_rechazado, "In-memory test failed: repeated --check-wip accepted")
+    check(
+        validar_modos(["--check-wip", "1", "--test"]) is not None
+        and validar_modos(["--check-wip", "1", "--repo", "."]) is not None
+        and validar_modos(["--check-wip", "1"]) is None,
+        "In-memory test failed: --check-wip mode combinations",
     )
 
     # Destino explicito: `--repo <ruta>` apunta al repositorio a comprobar, no al del script.
@@ -1026,6 +1067,22 @@ def refs_ff_desde_argv(argv: List[str]) -> Optional[Tuple[str, str]]:
     return None
 
 
+def wip_desde_argv(argv: List[str]) -> Optional[Tuple[int, bool]]:
+    """Extrae `(abiertos, excepcion)` de `--check-wip <abiertos> [--excepcion]`; repetirlo falla."""
+    if argv.count("--check-wip") > 1:
+        raise ValueError("--check-wip no puede repetirse")
+    for indice, arg in enumerate(argv):
+        if arg == "--check-wip":
+            if indice + 1 >= len(argv):
+                raise ValueError("--check-wip requiere <abiertos>")
+            try:
+                abiertos = int(argv[indice + 1])
+            except ValueError:
+                raise ValueError("--check-wip requiere un entero: <abiertos>") from None
+            return abiertos, "--excepcion" in argv
+    return None
+
+
 def repo_desde_argv(argv: List[str]) -> Optional[str]:
     """Extrae la ruta de `--repo <ruta>` si el flag esta presente."""
     for indice, arg in enumerate(argv):
@@ -1036,7 +1093,7 @@ def repo_desde_argv(argv: List[str]) -> Optional[str]:
     return None
 
 
-MODOS_EXCLUSIVOS = ("--test", "--check-refs", "--check-ff", "--check-text", "--check-workflow")
+MODOS_EXCLUSIVOS = ("--test", "--check-refs", "--check-ff", "--check-text", "--check-workflow", "--check-wip")
 
 
 def validar_modos(argv: List[str]) -> Optional[str]:
@@ -1059,6 +1116,7 @@ def main() -> int:
         ruta_texto = ruta_texto_desde_argv(sys.argv)
         ruta_workflow = ruta_workflow_desde_argv(sys.argv)
         refs_ff = refs_ff_desde_argv(sys.argv)
+        wip = wip_desde_argv(sys.argv)
     except ValueError as exc:
         print(f"FAIL: {exc}", file=sys.stderr)
         return 1
@@ -1071,6 +1129,18 @@ def main() -> int:
             print(
                 f"PASS: in-memory unit tests verified {checks}/{checks} checks "
                 "(boundary, taggers, refs, hygiene, non-Latin letters, changelog order, text, fast-forward, workflow)."
+            )
+            return 0
+        if wip is not None:
+            abiertos, excepcion = wip
+            wip_violations = check_pr_abiertos(abiertos, excepcion)
+            if wip_violations:
+                print(f"FAIL: check_kaizen --check-wip found {len(wip_violations)} violation(s):")
+                for item in wip_violations:
+                    print(f"  - {item}")
+                return 1
+            print(
+                f"PASS: check_kaizen --check-wip: {abiertos} PR abiertos{' (excepcion declarada)' if excepcion else ''}."
             )
             return 0
         if ruta_texto is not None:

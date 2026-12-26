@@ -65,7 +65,7 @@ test('cabecera: Nodo activo con un ciclo Kaizen habilitado, hora en Bogota y cua
   const t = texto(panel)
   assert.match(t, /Nodo activo/)
   assert.ok(!/Nodo cliente|Ciclo pausado/.test(t))
-  assert.match(t, /0\.5\.0/)
+  assert.match(t, /0\.5\.1/)
   assert.match(t, /Leído 23\/12, 10:32 \(America\/Bogota\)/)
   for (const pestana of ['Resumen', 'Flota', 'Método', 'Guardia']) assert.match(t, new RegExp(pestana))
   assert.match(t, /Mejora Continua diaria/)

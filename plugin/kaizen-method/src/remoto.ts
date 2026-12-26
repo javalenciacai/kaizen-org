@@ -1,5 +1,5 @@
 import type { OrcaWorkerApi } from 'orca/worker'
-import { ID_ENTORNO, type ClienteCli } from './cli'
+import { ErrorCli, ID_ENTORNO, sanearMotivo, type ClienteCli } from './cli'
 import type { CicloVista, EstadoFlota, EstadoNodos, EstadoRemoto, FilaFlota, NodoVista, PluginRemoto } from './protocol'
 
 // Observacion de OTRAS maquinas Orca por el CLI (solo lectura). No decide vetos ni toca la guardia.
@@ -46,15 +46,40 @@ export type Ayudas = {
 
 export function registrarRemoto(orca: OrcaWorkerApi, cli: ClienteCli, ayudas: Ayudas): void {
   const { esKaizen, vistaDeCiclo, corta, etiquetaDeHost, rango, maxFilas } = ayudas
-  // Selector de maquina: este Orca y los servidores emparejados. Si el CLI no esta, queda solo `Este Orca` y se sigue por orca.host.call.
-  orca.panels.handle('kaizen.nodos', async (): Promise<EstadoNodos> => {
+  // Selector de maquina: este Orca y los servidores emparejados. Primero `environment list` (lee el almacen en disco, sin IPC al
+  // proceso principal); un CLI antiguo lo rechaza y se cae a `host list`. Las llamadas simultaneas comparten la lectura en vuelo y
+  // nada se cachea: un error no se recuerda.
+  let enVuelo: Promise<EstadoNodos> | null = null
+  const listarMaquinas = async (): Promise<EstadoNodos> => {
     try {
-      const r = objeto(await cli.leer(['host', 'list']))
-      return { nodos: nodosDeHosts(r.hosts), cli: true, aviso: null }
+      const nombre = limpio(await cli.nombreLocal(), 40)
+      const etiqueta = nombre === null ? LOCAL.etiqueta : `${LOCAL.etiqueta} · ${nombre}`
+      let nodos: NodoVista[]
+      try {
+        const r = objeto(await cli.leer(['environment', 'list']))
+        nodos = [{ ...LOCAL, etiqueta }]
+        for (const e of lista(r.environments)) {
+          const id = cadena(e.id)
+          if (id === null || id === 'local' || !ID_ENTORNO.test(id) || nodos.some((n) => n.id === id)) continue
+          nodos.push({ id, etiqueta: limpio(e.name, 40) ?? id, plataforma: limpio(e.hostPlatform, 16) })
+        }
+      } catch (error) {
+        if (!(error instanceof ErrorCli) || (error.fin !== 'ok-false' && error.fin !== 'no-json')) throw error
+        // CLI antiguo sin `environment list`.
+        nodos = nodosDeHosts(objeto(await cli.leer(['host', 'list'])).hosts)
+        if (nombre !== null && nodos[0] !== undefined) nodos[0] = { ...nodos[0], etiqueta }
+      }
+      return { nodos, cli: true, aviso: null }
     } catch (error) {
-      orca.log(`host list no respondio: ${String(error)}`)
-      return { nodos: [LOCAL], cli: false, aviso: `No se pudo listar las máquinas conectadas: ${String((error as Error).message ?? error).slice(0, 120)}` }
+      orca.log(`no se pudo listar las maquinas: ${sanearMotivo((error as Error).message ?? error)}`)
+      return { nodos: [LOCAL], cli: false, aviso: `No se pudo listar las máquinas conectadas: ${sanearMotivo((error as Error).message ?? error)}` }
     }
+  }
+  orca.panels.handle('kaizen.nodos', (): Promise<EstadoNodos> => {
+    enVuelo ??= listarMaquinas().finally(() => {
+      enVuelo = null
+    })
+    return enVuelo
   })
 
   // Lectura de un servidor emparejado: tres consultas del CLI en paralelo, cada una aislada. Solo lectura.
@@ -68,7 +93,7 @@ export function registrarRemoto(orca: OrcaWorkerApi, cli: ClienteCli, ayudas: Ay
       cli.leer(['worktree', 'ps', '--limit', String(MAX_PS_REMOTO)], environmentId),
       cli.leer(['plugin', 'list'], environmentId)
     ])
-    const motivo = (e: unknown): string => String((e as Error)?.message ?? e).slice(0, 140)
+    const motivo = (e: unknown): string => sanearMotivo((e as Error)?.message ?? e)
     if (autos.status === 'rejected' && ps.status === 'rejected' && plugins.status === 'rejected') {
       orca.log(`servidor remoto sin respuesta: ${motivo(autos.reason)}`)
       return { ...vacio, error: `No se pudo leer el servidor: ${motivo(autos.reason)}. Puede estar desconectado.` }

@@ -221,9 +221,10 @@ export default function activate(orca: OrcaWorkerApi, deps: DepsCli & { mcps?: D
         const p = (Array.isArray(projects) ? projects : []).find((x) => x?.id === w.projectId)
         if (typeof p?.name === 'string' && p.name.trim() !== '') return nombreCorto(p.name)
       } catch {
-        // sin proyecto: se cae al nombre del workspace
+        // sin nombre de proyecto: queda el literal
       }
-      return nombreCorto(w.name)
+      // Sin nombre de proyecto no se usa el titulo del workspace (texto libre): queda el literal.
+      return nombreCorto(undefined)
     } catch {
       return nombreCorto(undefined)
     }
@@ -268,7 +269,6 @@ export default function activate(orca: OrcaWorkerApi, deps: DepsCli & { mcps?: D
         estado: estadoDeUso(uso, t, configMcps.diasAviso),
         at: uso?.at ?? null,
         proyecto: uso?.proyecto ?? null,
-        usos: uso?.usos ?? 0,
         disponible: uso !== undefined ? true : configurado
       }
     })

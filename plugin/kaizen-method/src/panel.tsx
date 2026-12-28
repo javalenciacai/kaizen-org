@@ -433,8 +433,7 @@ function FilaDeMcp({ f, dias }: { f: FilaMcp; dias: number }) {
             label={f.nombre}
             items={[
               { label: 'Último uso', value: fechaMcp(f.at) },
-              { label: 'Último proyecto', value: f.proyecto ?? '-' },
-              { label: 'Usos registrados', value: String(f.usos) }
+              { label: 'Último proyecto', value: f.proyecto ?? '-' }
             ]}
           />
         )}

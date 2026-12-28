@@ -475,8 +475,8 @@ const MCPS = {
   maquina: 'equipo-uno',
   diasAviso: 7,
   filas: [
-    { id: 'codebase', nombre: 'codebase-memory-mcp', importante: true, estado: 'reciente', at: Date.UTC(2026, 11, 28, 15, 0), proyecto: 'kaizen-org', usos: 3, disponible: true },
-    { id: 'engram-cloud', nombre: 'engram (cloud)', importante: true, estado: 'sin-uso', at: null, proyecto: null, usos: 0, disponible: false }
+    { id: 'codebase', nombre: 'codebase-memory-mcp', importante: true, estado: 'reciente', at: Date.UTC(2026, 11, 28, 15, 0), proyecto: 'kaizen-org', disponible: true },
+    { id: 'engram-cloud', nombre: 'engram (cloud)', importante: true, estado: 'sin-uso', at: null, proyecto: null, disponible: false }
   ],
   registro: '{"esquema":"kaizen.uso-mcp/1"}',
   error: null

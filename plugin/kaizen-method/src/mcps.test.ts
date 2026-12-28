@@ -69,25 +69,24 @@ test('nombreCorto nunca deja una ruta ni caracteres de control', () => {
   assert.equal(nombreCorto('a'.repeat(100)).length, 40)
 })
 
-test('anotarUso y consolidar: gana el uso mas reciente, se suman usos y no se muta la entrada', () => {
+test('anotarUso y consolidar: gana el uso mas reciente, solo hay cuatro datos y no se muta la entrada', () => {
   const a = anotarUso(registroVacio('pc-a'), 'codebase', 100, 'kaizen-org')
   const a2 = anotarUso(a, 'codebase', 50, 'viejo')
-  assert.equal(a2.mcps.codebase!.at, 100, 'un uso anterior no pisa al mas reciente')
-  assert.equal(a2.mcps.codebase!.usos, 2)
-  assert.equal(a.mcps.codebase!.usos, 1)
+  assert.deepEqual(a2.mcps.codebase, { at: 100, proyecto: 'kaizen-org' }, 'un uso anterior no pisa al mas reciente')
+  assert.deepEqual(a.mcps.codebase, { at: 100, proyecto: 'kaizen-org' })
   const b = anotarUso(registroVacio('pc-b'), 'codebase', 200, 'reportia')
   const c = consolidar([a2, b, anotarUso(registroVacio('pc-b'), 'engram-local', 10, 'x')])
-  assert.deepEqual(c.codebase, { at: 200, proyecto: 'reportia', usos: 3, maquina: 'pc-b', maquinas: 2 })
+  assert.deepEqual(c.codebase, { at: 200, proyecto: 'reportia', maquina: 'pc-b' })
   assert.equal(c['engram-local']!.maquina, 'pc-b')
   assert.equal(c['engram-cloud'], undefined)
 })
 
 test('registroValido descarta lo ajeno al esquema y limpia los nombres', () => {
   assert.equal(registroValido({ esquema: 'otro', mcps: {} }), null)
-  const r = registroValido({ esquema: 'kaizen.uso-mcp/1', maquina: ['', 'home', 'x', 'pc'].join('/'), mcps: { codebase: { at: 5, proyecto: '/a/b/proy', usos: 3 }, 'MAL ID': { at: 1 }, roto: { at: 'x' } } })!
+  const r = registroValido({ esquema: 'kaizen.uso-mcp/1', maquina: ['', 'home', 'x', 'pc'].join('/'), mcps: { codebase: { at: 5, proyecto: '/a/b/proy', usos: 3, extra: 'x' }, 'MAL ID': { at: 1 }, roto: { at: 'x' } } })!
   assert.equal(r.maquina, 'pc')
   assert.deepEqual(Object.keys(r.mcps), ['codebase'])
-  assert.equal(r.mcps.codebase!.proyecto, 'proy')
+  assert.deepEqual(r.mcps.codebase, { at: 5, proyecto: 'proy' }, 'solo at y proyecto: lo demas se descarta')
 })
 
 test('estadoDeUso: sin dato es sin-uso; pasado el plazo es antiguo', () => {
@@ -122,9 +121,14 @@ test('agent.tool.after registra el uso del MCP con hora, proyecto corto y maquin
   await worker.hooks.fire('agent.tool.after', despues('Bash'))
   const e = await leer(worker)
   const cb = e.filas.find((f) => f.id === 'codebase')!
-  assert.deepEqual([cb.estado, cb.at, cb.proyecto, cb.usos, cb.disponible], ['reciente', T0, 'kaizen-org', 1, true])
+  assert.deepEqual([cb.estado, cb.at, cb.proyecto, cb.disponible], ['reciente', T0, 'kaizen-org', true])
+  assert.deepEqual(Object.keys(cb).sort(), ['at', 'disponible', 'estado', 'id', 'importante', 'nombre', 'proyecto'])
   assert.equal(e.filas.find((f) => f.id === 'engram-local')!.estado, 'reciente')
   assert.equal(e.filas.find((f) => f.id === 'engram-cloud')!.estado, 'sin-uso')
+  const ultimo = ((await host.callsOf('storage.set')) as { key: string; value: { esquema: string; maquina: string; mcps: Record<string, object> } }[]).filter((c) => c.key === 'usoMcp').at(-1)!.value
+  assert.deepEqual(Object.keys(ultimo).sort(), ['esquema', 'maquina', 'mcps'])
+  for (const u of Object.values(ultimo.mcps)) assert.deepEqual(Object.keys(u).sort(), ['at', 'proyecto'], 'solo hora y proyecto por MCP')
+  assert.equal(ultimo.maquina, 'equipo-uno')
   const guardado = JSON.stringify(((await host.callsOf('storage.set')) as { value: unknown }[]).map((c) => c.value))
   for (const prohibido of ['SECRETO-PROMPT', 'SECRETO-SALIDA', RAIZ, 'privado']) {
     assert.equal(guardado.includes(prohibido), false, `no debe guardarse ${prohibido}`)
@@ -161,12 +165,12 @@ test('el registro sobrevive a un reinicio del worker y el ultimo uso sustituye a
   const dos = await montar({ ahora: () => t, storage: { usoMcp: guardado.value } })
   await dos.worker.hooks.fire('agent.tool.after', despues('mcp__engram__mem_search'))
   const f = (await leer(dos.worker)).filas.find((x) => x.id === 'engram-local')!
-  assert.deepEqual([f.at, f.usos], [T0 + 3_600_000, 2])
+  assert.deepEqual([f.at, f.proyecto], [T0 + 3_600_000, 'kaizen-org'])
   await dos.worker.deactivate()
 })
 
 test('un uso viejo marca antiguo', async () => {
-  const viejo = { esquema: 'kaizen.uso-mcp/1', maquina: 'pc', mcps: { codebase: { at: T0 - 10 * 86_400_000, proyecto: 'kaizen-org', usos: 4 } } }
+  const viejo = { esquema: 'kaizen.uso-mcp/1', maquina: 'pc', mcps: { codebase: { at: T0 - 10 * 86_400_000, proyecto: 'kaizen-org' } } }
   const { worker } = await montar({ storage: { usoMcp: viejo } })
   assert.equal((await leer(worker)).filas.find((f) => f.id === 'codebase')!.estado, 'antiguo')
   await worker.deactivate()
@@ -176,6 +180,17 @@ test('el hook responde continuar y el uso queda en memoria', async () => {
   const { worker } = await montar()
   await worker.hooks.fire('agent.tool.after', despues('mcp__engram__mem_save'))
   assert.equal((await leer(worker)).filas.find((f) => f.id === 'engram-local')!.estado, 'reciente')
+  await worker.deactivate()
+})
+
+test('un workspace sin nombre de proyecto no guarda su titulo libre: queda "sin proyecto"', async () => {
+  const host = mockHost({ capabilities: CAPS, results: { 'workspace.list': { workspaces: [{ id: 'w9', kind: 'worktree', name: 'TITULO-LIBRE-AJENO', project: null, projectId: 'pz', path: 'x', branch: 'b', hostId: 'local' }], truncated: false }, 'project.list': { projects: [], truncated: false } } as never })
+  const worker = await mountWorker(conMcps({ leerConfig: () => CONFIG, servidores: () => new Set(), equipo: () => 'pc', ahora: () => T0 }), { host, hooks: HOOK_USO })
+  await worker.hooks.fire('agent.tool.after', despues('mcp__engram__mem_save', { workspaceId: 'w9' }))
+  const e = await leer(worker)
+  assert.equal(e.filas.find((f) => f.id === 'engram-local')!.proyecto, 'sin proyecto')
+  assert.equal(JSON.stringify(await host.callsOf('storage.set')).includes('TITULO-LIBRE-AJENO'), false)
+  assert.equal(e.registro.includes('TITULO-LIBRE-AJENO'), false)
   await worker.deactivate()
 })
 

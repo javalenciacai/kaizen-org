@@ -78,7 +78,7 @@ export function nombreCorto(valor: unknown, vacio = SIN_PROYECTO): string {
   return ultimo === '' ? vacio : ultimo.slice(0, MAX_NOMBRE)
 }
 
-export type UsoMcp = { at: number; proyecto: string; usos: number }
+export type UsoMcp = { at: number; proyecto: string }
 export type RegistroUso = { esquema: typeof ESQUEMA_REGISTRO; maquina: string; mcps: Record<string, UsoMcp> }
 
 export function registroVacio(maquina: string): RegistroUso {
@@ -92,30 +92,29 @@ export function registroValido(v: unknown): RegistroUso | null {
   if (o.esquema !== ESQUEMA_REGISTRO || o.mcps === null || typeof o.mcps !== 'object') return null
   const mcps: Record<string, UsoMcp> = {}
   for (const [id, u] of Object.entries(o.mcps as Record<string, unknown>)) {
-    const x = u as { at?: unknown; proyecto?: unknown; usos?: unknown } | null
+    const x = u as { at?: unknown; proyecto?: unknown } | null
     if (!ID_RE.test(id) || x === null || typeof x !== 'object' || typeof x.at !== 'number' || !Number.isFinite(x.at)) continue
-    mcps[id] = { at: x.at, proyecto: nombreCorto(x.proyecto), usos: typeof x.usos === 'number' && x.usos >= 1 ? Math.floor(x.usos) : 1 }
+    mcps[id] = { at: x.at, proyecto: nombreCorto(x.proyecto) }
   }
   return { esquema: ESQUEMA_REGISTRO, maquina: nombreCorto(o.maquina, 'maquina'), mcps }
 }
 
-/** Anota un uso: sustituye fecha y proyecto solo si es mas reciente (o igual) y suma el contador. No muta la entrada. */
+/** Anota un uso: sustituye fecha y proyecto solo si es mas reciente (o igual). No muta la entrada. */
 export function anotarUso(reg: RegistroUso, id: string, at: number, proyecto: string): RegistroUso {
   const previo = reg.mcps[id]
-  const nuevo: UsoMcp = previo !== undefined && previo.at > at ? { ...previo, usos: previo.usos + 1 } : { at, proyecto: nombreCorto(proyecto), usos: (previo?.usos ?? 0) + 1 }
-  return { ...reg, mcps: { ...reg.mcps, [id]: nuevo } }
+  if (previo !== undefined && previo.at > at) return reg
+  return { ...reg, mcps: { ...reg.mcps, [id]: { at, proyecto: nombreCorto(proyecto) } } }
 }
 
-export type UsoConsolidado = UsoMcp & { maquina: string; maquinas: number }
+export type UsoConsolidado = UsoMcp & { maquina: string }
 
-/** Consolida registros de varias maquinas: por MCP, el uso mas reciente (con su maquina y proyecto) y el total de usos. */
+/** Consolida registros de varias maquinas: por MCP, el uso mas reciente con su maquina y proyecto. */
 export function consolidar(registros: readonly RegistroUso[]): Record<string, UsoConsolidado> {
   const salida: Record<string, UsoConsolidado> = {}
   for (const r of registros) {
     for (const [id, u] of Object.entries(r.mcps)) {
       const p = salida[id]
-      if (p === undefined) salida[id] = { ...u, maquina: r.maquina, maquinas: 1 }
-      else salida[id] = u.at > p.at ? { ...u, maquina: r.maquina, usos: p.usos + u.usos, maquinas: p.maquinas + 1 } : { ...p, usos: p.usos + u.usos, maquinas: p.maquinas + 1 }
+      if (p === undefined || u.at > p.at) salida[id] = { at: u.at, proyecto: u.proyecto, maquina: r.maquina }
     }
   }
   return salida

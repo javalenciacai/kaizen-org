@@ -106,7 +106,6 @@ export type FilaMcp = {
   at: number | null
   /** Nombre corto del ultimo proyecto, o `null`. */
   proyecto: string | null
-  usos: number
   /** El servidor esta configurado en esta maquina (`null`: no se pudo comprobar). Un MCP con uso registrado cuenta como disponible. */
   disponible: boolean | null
 }

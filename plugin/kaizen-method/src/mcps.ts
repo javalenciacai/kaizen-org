@@ -108,11 +108,23 @@ export function anotarUso(reg: RegistroUso, id: string, at: number, proyecto: st
 
 export type UsoConsolidado = UsoMcp & { maquina: string }
 
-/** Consolida registros de varias maquinas: por MCP, el uso mas reciente con su maquina y proyecto. */
-export function consolidar(registros: readonly RegistroUso[]): Record<string, UsoConsolidado> {
+/** Copia del registro con solo los MCP vigentes de la lista curada: un MCP retirado no se exporta. */
+export function soloVigentes(reg: RegistroUso, ids: ReadonlySet<string>): RegistroUso {
+  return { ...reg, mcps: Object.fromEntries(Object.entries(reg.mcps).filter(([id]) => ids.has(id))) }
+}
+
+/**
+ * Consolida registros de varias maquinas: por MCP, el uso mas reciente con su maquina y proyecto.
+ * Los registros externos (JSON pegado, otra version) se normalizan con `registroValido` antes de usarse:
+ * lo que no cumple el esquema se descarta y solo pasan los cuatro datos permitidos. Con `ids` solo se consolidan los MCP vigentes.
+ */
+export function consolidar(externos: readonly unknown[], ids?: ReadonlySet<string>): Record<string, UsoConsolidado> {
   const salida: Record<string, UsoConsolidado> = {}
-  for (const r of registros) {
+  for (const crudo of externos) {
+    const r = registroValido(crudo)
+    if (r === null) continue
     for (const [id, u] of Object.entries(r.mcps)) {
+      if (ids !== undefined && !ids.has(id)) continue
       const p = salida[id]
       if (p === undefined || u.at > p.at) salida[id] = { at: u.at, proyecto: u.proyecto, maquina: r.maquina }
     }

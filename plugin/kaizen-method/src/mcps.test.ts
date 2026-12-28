@@ -2,7 +2,7 @@ import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { readFileSync } from 'node:fs'
 import activar from './worker'
 import type { DepsMcps } from './mcpsio'
-import { anotarUso, consolidar, estadoDeUso, idDeHerramienta, nombreCorto, parsearConfig, registroValido, registroVacio } from './mcps'
+import { anotarUso, consolidar, estadoDeUso, idDeHerramienta, nombreCorto, parsearConfig, registroValido, registroVacio, soloVigentes } from './mcps'
 import type { EstadoMcps } from './protocol'
 
 // Las rutas privadas de prueba se arman por partes: el repo no puede contener ninguna literal.
@@ -201,4 +201,46 @@ test('una lista ilegible no inventa filas: da un error visible', async () => {
   assert.equal(e.filas.length, 0)
   assert.match(e.error ?? '', /MCP obligatorios/)
   await worker.deactivate()
+})
+
+test('el registro exportado no lleva MCP retirados de la lista aunque sigan en el almacenamiento', async () => {
+  const guardado = { esquema: 'kaizen.uso-mcp/1', maquina: 'pc', mcps: { codebase: { at: T0, proyecto: 'kaizen-org' }, 'mcp-retirado': { at: T0, proyecto: 'viejo' } } }
+  const { worker } = await montar({ storage: { usoMcp: guardado } })
+  const e = await leer(worker)
+  const exportado = JSON.parse(e.registro) as { mcps: Record<string, unknown> }
+  assert.deepEqual(Object.keys(exportado.mcps), ['codebase'])
+  assert.equal(e.registro.includes('mcp-retirado'), false)
+  assert.equal(e.registro.includes('viejo'), false)
+  await worker.deactivate()
+})
+
+test('con la lista ilegible no se exporta ningun MCP', async () => {
+  const guardado = { esquema: 'kaizen.uso-mcp/1', maquina: 'pc', mcps: { codebase: { at: T0, proyecto: 'kaizen-org' } } }
+  const host = mockHost({ capabilities: CAPS, storage: { usoMcp: guardado } as never })
+  const worker = await mountWorker(conMcps({ leerConfig: () => '{roto', servidores: () => null }), { host, hooks: HOOK_USO })
+  const e = (await worker.request('kaizen.mcps', {})) as EstadoMcps
+  assert.deepEqual(Object.keys((JSON.parse(e.registro) as { mcps: object }).mcps), [])
+  await worker.deactivate()
+})
+
+test('soloVigentes filtra sin mutar la entrada', () => {
+  const r = anotarUso(anotarUso(registroVacio('pc'), 'a', 1, 'p'), 'b', 2, 'q')
+  assert.deepEqual(Object.keys(soloVigentes(r, new Set(['a'])).mcps), ['a'])
+  assert.deepEqual(Object.keys(r.mcps).sort(), ['a', 'b'])
+})
+
+test('consolidar normaliza los registros externos: descarta basura, campos extra y rutas, y filtra no vigentes', () => {
+  const ruta = ['', 'home', 'x', 'proy'].join('/')
+  const c = consolidar(
+    [
+      { esquema: 'kaizen.uso-mcp/1', maquina: 'pc-a', mcps: { codebase: { at: 10, proyecto: ruta, prompt: 'SECRETO', usos: 99 }, 'mcp-retirado': { at: 5, proyecto: 'x' } } },
+      { esquema: 'otro', maquina: 'pc-b', mcps: { codebase: { at: 999, proyecto: 'ajeno' } } },
+      null,
+      'texto',
+      { esquema: 'kaizen.uso-mcp/1', maquina: 'pc-c', mcps: { codebase: { at: 'ayer' } } }
+    ],
+    new Set(['codebase'])
+  )
+  assert.deepEqual(c, { codebase: { at: 10, proyecto: 'proy', maquina: 'pc-a' } })
+  assert.equal(JSON.stringify(c).includes('SECRETO'), false)
 })

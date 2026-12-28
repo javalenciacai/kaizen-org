@@ -89,7 +89,7 @@ export function registroVacio(maquina: string): RegistroUso {
 export function registroValido(v: unknown): RegistroUso | null {
   if (v === null || typeof v !== 'object') return null
   const o = v as { esquema?: unknown; maquina?: unknown; mcps?: unknown }
-  if (o.esquema !== ESQUEMA_REGISTRO || o.mcps === null || typeof o.mcps !== 'object') return null
+  if (o.esquema !== ESQUEMA_REGISTRO || o.mcps === null || typeof o.mcps !== 'object' || Array.isArray(o.mcps)) return null
   const mcps: Record<string, UsoMcp> = {}
   for (const [id, u] of Object.entries(o.mcps as Record<string, unknown>)) {
     const x = u as { at?: unknown; proyecto?: unknown } | null

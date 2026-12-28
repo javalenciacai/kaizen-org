@@ -244,3 +244,10 @@ test('consolidar normaliza los registros externos: descarta basura, campos extra
   assert.deepEqual(c, { codebase: { at: 10, proyecto: 'proy', maquina: 'pc-a' } })
   assert.equal(JSON.stringify(c).includes('SECRETO'), false)
 })
+
+test('registroValido rechaza `mcps` como arreglo y consolidar no inventa ids numericos', () => {
+  const conArreglo = { esquema: 'kaizen.uso-mcp/1', maquina: 'pc', mcps: [{ at: 1, proyecto: 'p' }] }
+  assert.equal(registroValido(conArreglo), null)
+  assert.deepEqual(consolidar([conArreglo]), {})
+  assert.deepEqual(consolidar([conArreglo, { esquema: 'kaizen.uso-mcp/1', maquina: 'pc', mcps: { codebase: { at: 2, proyecto: 'p' } } }]), { codebase: { at: 2, proyecto: 'p', maquina: 'pc' } })
+})

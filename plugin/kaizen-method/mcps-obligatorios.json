@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "descripcion": "MCP obligatorios del metodo Kaizen. Anadir uno es anadir un objeto a `mcps`: `herramientas` son los prefijos de nombre de herramienta que cuentan como uso (`mcp__<servidor>__`, con los dos guiones bajos finales) y `servidores` son los nombres con los que ese MCP suele estar configurado en esta maquina.",
+  "diasAviso": 7,
+  "mcps": [
+    {
+      "id": "codebase",
+      "nombre": "codebase-memory-mcp",
+      "importante": true,
+      "herramientas": ["mcp__codebase-memory-mcp__"],
+      "servidores": ["codebase-memory-mcp"]
+    },
+    {
+      "id": "engram-local",
+      "nombre": "engram (local)",
+      "importante": true,
+      "herramientas": ["mcp__engram__", "mcp__plugin_engram_engram__"],
+      "servidores": ["engram", "plugin_engram_engram"]
+    },
+    {
+      "id": "engram-cloud",
+      "nombre": "engram (cloud)",
+      "importante": true,
+      "herramientas": ["mcp__engram-cloud__"],
+      "servidores": ["engram-cloud"]
+    }
+  ]
+}

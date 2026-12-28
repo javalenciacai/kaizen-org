@@ -1,4 +1,4 @@
-# Plugin de Orca · `kaizen-method` v0.5.1
+# Plugin de Orca · `kaizen-method` v0.6.0
 
 Convierte en máquina una parte de las reglas del método que hoy son prosa. [`plantillas/brief.md`](../../plantillas/brief.md) prohíbe `rm -rf`, `git reset --hard`, `git checkout --`, `Remove-Item -Recurse` y `push --force`, y la sección 4 de [`FLUJO-Y-COMPUERTAS.md`](../../FLUJO-Y-COMPUERTAS.md) prohíbe forzar el push sobre la rama base. Un documento no impide nada; un hook sí.
 
@@ -14,6 +14,7 @@ Requiere Orca `>=1.4.276`. El plugin es `trusted-worker`: ejecuta código en la 
 | --- | --- | --- |
 | `terminal.send` (`onError: deny`) | Texto que Orca, el CLI u otro plugin envían a un terminal. **Una persona tecleando nunca pasa por aquí.** | El texto completo del envío. |
 | `agent.tool.before` (`onError: deny`) | La llamada a herramienta que hace un agente de un terminal de Orca (por ejemplo, el Bash de Claude Code). | Solo los campos que ejecutan: `command`, `cmd`, `script` y `commands` de la entrada (o la entrada, si es un texto). El contenido de `Write` o `Edit` no se examina. |
+| `agent.tool.after` | Solo observa: anota que se usó un MCP de la lista curada (ver «MCP obligatorios»). Nunca deniega ni guarda el contenido de la llamada. |
 
 `onError: deny` significa que si el hook lanza una excepción, agota los 2 s o el worker no arranca, Orca **deniega** la acción en lugar de dejarla pasar. El hook decide de forma síncrona y no espera nada antes de devolver: los patrones del ajuste se cargan al activar el plugin y se guardan en memoria.
 
@@ -173,12 +174,25 @@ Un panel de componentes (`src/panel.tsx`) respaldado por el worker. Está pensad
 
 **Configuración e importación del bot** (desplegable cerrado por defecto): el botón «Activar ciclo semanal» vive **solo aquí** y queda **deshabilitado cuando este Orca ya tiene cualquier ciclo `Kaizen ·`** (activo o pausado), con la misma lógica que el comando de la paleta; y la guía para importar el bot Kaizen, que un plugin no puede crear (crear un bot siempre pasa por el botón *Crear bot* del Owner). La guía lleva la instrucción en un visor con ajuste de línea (sin desplazamiento horizontal) y un interruptor «Mostrar la guía de importación del bot» cuyo estado se recuerda en el almacenamiento del plugin. La API de paneles no permite saber si el bot existe y tampoco ofrece portapapeles: el texto se selecciona y se copia a mano.
 
+### MCP obligatorios (pestaña «MCP», v0.6.0)
+
+Muestra, solo para una lista curada, si cada MCP que el método obliga a usar **consta como usado** en esta máquina: estado de disponibilidad, fecha-hora del último uso real y último proyecto. Un MCP sin uso registrado sale en rojo («Sin uso registrado») y uno cuyo último uso pasa de 7 días, en ámbar.
+
+- **Lista configurable:** [`mcps-obligatorios.json`](mcps-obligatorios.json), versionada en el repo. Hoy: `codebase` (codebase-memory-mcp, muy importante), `engram` local y `engram` cloud. Añadir uno es añadir un objeto con su `id`, `nombre`, los prefijos `mcp__<servidor>__` de sus herramientas y los nombres de servidor con los que suele estar configurado; el plugin valida el archivo y, si está mal formado, el panel lo dice en vez de mostrar una lista vacía.
+- **Fuente del dato:** el hook `agent.tool.after` (llamada a herramienta ya hecha). Para cada herramienta `mcp__<servidor>__*` de la lista se anota el uso. Es el uso real, no una inferencia de la configuración, y es más simple y robusto que leer los transcripts de sesión, que obligaría a leer archivos con prompts y rutas privadas.
+- **Privacidad:** del uso solo se guarda el id del MCP, el instante, un nombre corto del proyecto (sin rutas) y el alias de la máquina (ajuste `maquina`; por defecto, el nombre del equipo). Nunca el input ni el output de la herramienta, ni prompts, ni rutas.
+- **Consolidación por máquina:** el registro vive en el `storage` del plugin de cada máquina con el esquema `kaizen.uso-mcp/1` y se puede copiar desde el desplegable «Registro de esta máquina». `consolidar()` (en `src/mcps.ts`) une varios registros y deja, por MCP, el uso más reciente con su máquina y proyecto.
+- **Disponibilidad:** «Conectado en esta máquina» significa que el servidor figura en la configuración de MCP de Claude Code de esta máquina (solo se leen los nombres) o que ya consta un uso; no es una prueba de conexión en vivo.
+
+**Límites declarados.** (1) El hook solo ve los agentes que lanza Orca; un agente fuera de Orca no deja registro. (2) No hay histórico: el registro empieza al instalar la 0.6.0, así que al principio todo sale en rojo. (3) `engram` cloud usa las mismas herramientas que el local salvo que se configure como un servidor aparte con prefijo `mcp__engram-cloud__`; con la configuración actual de esta máquina no existe ese servidor y saldrá en rojo hasta que se configure. (4) Un servidor emparejado no se puede leer: la pestaña muestra siempre esta máquina. (5) Probado con el host simulado de `orca/testing`, no con un Claude Code vivo.
+
 ### Ajustes
 
 | Clave | Para qué sirve | Por defecto |
 | --- | --- | --- |
 | `patronesProhibidos` | Patrones adicionales de esta máquina, una línea cada uno. Son texto literal, sin distinguir mayúsculas, y se buscan en cualquier parte del comando. Las líneas vacías y las que empiezan por `#` se ignoran. | Los diez patrones de arriba (una por línea). |
 | `proyecto` | Nombre del proyecto de Orca del repo. | `kaizen-org` |
+| `maquina` | Alias de esta máquina en el registro de uso de los MCP obligatorios (sin rutas). Vacío: el nombre del equipo. | vacío |
 
 La lista del método **siempre manda y no se puede quitar**: las líneas del ajuste que repiten un patrón del método se ignoran (por eso el valor por defecto no cambia el comportamiento) y con el ajuste vacío rige la lista del método. Si el ajuste no se puede leer, el guardia sigue funcionando con la lista del método.
 

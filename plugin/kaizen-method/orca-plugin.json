@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "kaizen-method",
   "name": "Kaizen Method",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "Deniega las formas enumeradas en la tabla de su README (rm -rf, rm -fr, git reset --hard, git checkout --, git clean -fdx, git push --force, git push -f, mkfs, dd if=, Remove-Item -Recurse) y activa el Ciclo de Gobierno semanal. Lo que no esta en esa tabla no se bloquea: es un veto contra accidentes, no un limite de seguridad.",
   "engines": {
     "orca": ">=1.4.276"
@@ -45,6 +45,9 @@
       {
         "event": "agent.tool.before",
         "onError": "deny"
+      },
+      {
+        "event": "agent.tool.after"
       }
     ],
     "commands": [
@@ -72,6 +75,13 @@
         "description": "Nombre del proyecto de Orca sobre el que corre el Ciclo de Gobierno semanal.",
         "type": "string",
         "default": "kaizen-org"
+      },
+      {
+        "key": "maquina",
+        "title": "Alias de la maquina",
+        "description": "Nombre corto con el que esta maquina aparece en el registro de uso de los MCP obligatorios. Vacio: el nombre del equipo. No se guarda ninguna ruta.",
+        "type": "string",
+        "default": ""
       }
     ],
     "panels": [

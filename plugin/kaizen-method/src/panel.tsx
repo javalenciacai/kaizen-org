@@ -1,9 +1,9 @@
 import { Badge, Box, Button, Callout, Card, CodeView, Collapsible, Grid, Heading, KeyValue, RelativeTime, Row, Select, Separator, Skeleton, Stack, Switch, Tab, Table, Tabs, Text, atom, on, plugin, read, set, shell, storage } from 'orca'
-import type { CicloVista, EstadoFlota, EstadoNodos, EstadoPanel, EstadoRemoto, PluginRemoto } from './protocol'
+import type { CicloVista, EstadoFlota, EstadoMcps, FilaMcp, EstadoNodos, EstadoPanel, EstadoRemoto, PluginRemoto } from './protocol'
 import { ENTREGAS, VERSION_VIGENTE } from './pulso'
 import './protocol'
 
-export const VERSION_PLUGIN = '0.5.1'
+export const VERSION_PLUGIN = '0.6.0'
 export const URL_NOTAS = 'https://github.com/javalenciacai/kaizen-org/releases'
 
 // Instruccion que se pega en el chat de cualquier bot para que proponga la tarjeta "Crear bot".
@@ -28,6 +28,8 @@ const pestana = atom('kaizen.pestana', 'resumen', { persist: 'plugin' })
 const guiaOculta = atom('kaizen.guiaOculta', false, { persist: 'storage' })
 // Maquina observada: `local` es este Orca; cualquier otro valor es el id de un servidor emparejado. Si ese id deja de existir, se vuelve a `local`.
 const nodo = atom('kaizen.nodo', 'local', { persist: 'storage' })
+const mcps = atom<EstadoMcps | null>(null)
+const falloMcps = atom<string | null>(null)
 const nodos = atom<EstadoNodos | null>(null)
 const remoto = atom<EstadoRemoto | null>(null)
 const leyendoRemoto = atom(false)
@@ -64,6 +66,15 @@ const leerEstado = sinSolapar(async () => {
     set(fallo, `No se pudo leer el estado: ${String((error as Error).message ?? error)}`)
   } finally {
     set(cargando, false)
+  }
+})
+
+const leerMcps = sinSolapar(async () => {
+  try {
+    set(mcps, await plugin.request('kaizen.mcps', {}))
+    set(falloMcps, null)
+  } catch (error) {
+    set(falloMcps, `No se pudo leer el uso de los MCP: ${String((error as Error).message ?? error)}`)
   }
 })
 
@@ -119,10 +130,10 @@ async function leerNodoActual(): Promise<void> {
 
 async function refrescar(): Promise<void> {
   if (read(nodo) === LOCAL) {
-    await Promise.all([leerNodos(), leerEstado(), leerFlota()])
+    await Promise.all([leerNodos(), leerEstado(), leerFlota(), leerMcps()])
     return
   }
-  await leerNodos()
+  await Promise.all([leerNodos(), leerMcps()])
   await leerNodoActual()
 }
 
@@ -161,6 +172,7 @@ export function setup(ctx: { subscriptions: { dispose(): void }[] }): void {
   // Vetos y contadores los escribe el worker; los workspaces y los agentes cambian solos: la flota se relee sin pulsar el boton.
   // Esos eventos y esos contadores son de ESTE Orca: viendo un servidor remoto no se releen.
   ctx.subscriptions.push(storage.onDidChange(({ key }) => (read(nodo) === LOCAL && (key === 'vetos' || key === 'contadores') ? void leerEstado() : undefined)))
+  ctx.subscriptions.push(storage.onDidChange(({ key }) => (key === 'usoMcp' ? void leerMcps() : undefined)))
   for (const evento of ['workspace.created', 'workspace.removed', 'workspace.changed', 'agent.status.changed'] as const) {
     ctx.subscriptions.push(on(evento, () => (read(nodo) === LOCAL ? void leerFlota() : undefined)))
   }
@@ -397,6 +409,84 @@ function Flota({ f, esRemoto, leyendo, fallo }: { f: EstadoFlota | null; esRemot
   )
 }
 
+function fechaMcp(ms: number): string {
+  return new Date(ms).toLocaleString('es-CO', { timeZone: 'America/Bogota', hour12: false, day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' (America/Bogota)'
+}
+
+function FilaDeMcp({ f, dias }: { f: FilaMcp; dias: number }) {
+  const tono = f.estado === 'sin-uso' ? 'danger' : f.estado === 'antiguo' ? 'warning' : 'success'
+  const etiqueta = f.estado === 'sin-uso' ? 'Sin uso registrado' : f.estado === 'antiguo' ? `Sin uso en más de ${dias} días` : 'En uso'
+  const conexion = f.disponible === null ? 'No se pudo comprobar' : f.disponible ? 'Conectado en esta máquina' : 'No configurado en esta máquina'
+  return (
+    <Card title={f.importante ? `${f.nombre} · muy importante` : f.nombre}>
+      <Stack gap="xs">
+        <Row gap="sm">
+          <Badge tone={tono}>{etiqueta}</Badge>
+          <Badge tone={f.disponible === false ? 'danger' : f.disponible === null ? 'warning' : 'neutral'}>{conexion}</Badge>
+        </Row>
+        {f.at === null ? (
+          <Callout tone="danger" icon="warning" title="Sin uso registrado">
+            Este MCP es obligatorio y todavía no consta ningún uso en esta máquina. Úsalo en la próxima sesión.
+          </Callout>
+        ) : (
+          <KeyValue
+            label={f.nombre}
+            items={[
+              { label: 'Último uso', value: fechaMcp(f.at) },
+              { label: 'Último proyecto', value: f.proyecto ?? '-' },
+              { label: 'Usos registrados', value: String(f.usos) }
+            ]}
+          />
+        )}
+        {f.at !== null ? <RelativeTime at={f.at} format="short" muted /> : null}
+      </Stack>
+    </Card>
+  )
+}
+
+function McpObligatorios({ datos, esRemoto }: { datos: EstadoMcps | null; esRemoto: boolean }) {
+  if (datos === null) {
+    return read(falloMcps) !== null ? (
+      <Callout tone="warning" icon="warning" title="MCP obligatorios no disponibles">
+        {read(falloMcps)}
+      </Callout>
+    ) : (
+      <Skeleton shape="block" lines={3} label="Leyendo el uso de los MCP" />
+    )
+  }
+  if (datos.error !== null) {
+    return (
+      <Callout tone="danger" icon="warning" title="Lista de MCP obligatorios ilegible">
+        {datos.error}
+      </Callout>
+    )
+  }
+  const sinUso = datos.filas.filter((f) => f.estado === 'sin-uso').length
+  return (
+    <Stack gap="md">
+      {esRemoto ? (
+        <Callout tone="neutral" icon="info" title="Solo esta máquina">
+          El uso de los MCP se registra por máquina y no se puede leer de otro servidor: lo que ves es el de esta máquina.
+        </Callout>
+      ) : null}
+      <Text size="sm" muted>{`Máquina: ${datos.maquina}. Solo se guarda el nombre del MCP, la fecha-hora, un nombre corto de proyecto y esta máquina; nunca prompts ni rutas.`}</Text>
+      {sinUso > 0 ? (
+        <Callout tone="danger" icon="warning" title={`${sinUso} sin uso registrado`}>
+          Todo MCP obligatorio debe usarse. Los marcados en rojo no constan como usados en esta máquina.
+        </Callout>
+      ) : (
+        <Callout tone="success" icon="check" title="Todos los MCP obligatorios constan como usados" />
+      )}
+      {datos.filas.map((f) => (
+        <FilaDeMcp key={f.id} f={f} dias={datos.diasAviso} />
+      ))}
+      <Collapsible title="Registro de esta máquina (para consolidar)" defaultOpen={false}>
+        <CodeView label="Registro de uso de MCP" language="json" code={datos.registro} wrap maxHeight="md" />
+      </Collapsible>
+    </Stack>
+  )
+}
+
 function Metodo() {
   return (
     <Stack gap="md">
@@ -589,6 +679,9 @@ export default function Panel() {
             </Tab>
             <Tab value="metodo" label="Método">
               <Metodo />
+            </Tab>
+            <Tab value="mcps" label="MCP">
+              <McpObligatorios datos={read(mcps)} esRemoto={esRemoto} />
             </Tab>
             <Tab value="guardia" label="Guardia">
               {esRemoto && r !== null ? <GuardiaRemota r={r} /> : <Guardia datos={datos} />}

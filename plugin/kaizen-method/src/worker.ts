@@ -4,7 +4,10 @@ import { comandosDeHerramienta, evaluar, extrasDelAjuste } from './guard'
 import { resumenDeReglas } from './reglas'
 import { crearCli, sanearMotivo, type DepsCli } from './cli'
 import { registrarRemoto } from './remoto'
-import type { CicloVista, EstadoFlota, EstadoPanel, FilaFlota, VetoVista } from './protocol'
+import { hostname } from 'node:os'
+import type { CicloVista, EstadoFlota, EstadoMcps, EstadoPanel, FilaFlota, FilaMcp, VetoVista } from './protocol'
+import { ESQUEMA_REGISTRO, anotarUso, estadoDeUso, idDeHerramienta, nombreCorto, parsearConfig, registroValido, registroVacio, type ConfigMcps, type RegistroUso } from './mcps'
+import { leerConfigPorDefecto, servidoresPorDefecto, type DepsMcps } from './mcpsio'
 
 const PROYECTO_POR_DEFECTO = 'kaizen-org'
 
@@ -16,6 +19,7 @@ const MAX_MOTIVO_VETO = 240
 
 // Contadores del guardia: se vuelcan al almacenamiento por lotes para no gastar el presupuesto de 2 s de los hooks.
 // Un veto se vuelca al instante; una inspeccion permitida, cada LOTE_INSPECCIONES o si pasaron ESPERA_VOLCADO_MS desde el ultimo volcado.
+const CLAVE_USO_MCP = 'usoMcp'
 const CLAVE_CONTADORES = 'contadores'
 const LOTE_INSPECCIONES = 25
 const ESPERA_VOLCADO_MS = 5000
@@ -68,7 +72,7 @@ function vetoValido(v: unknown): v is VetoVista {
   return typeof o.at === 'number' && typeof o.via === 'string' && typeof o.forma === 'string' && typeof o.motivo === 'string'
 }
 
-export default function activate(orca: OrcaWorkerApi, deps: DepsCli = {}): void {
+export default function activate(orca: OrcaWorkerApi, deps: DepsCli & { mcps?: DepsMcps } = {}): void {
   // Todo lo que va a orca.log pasa por `sanearMotivo`, salvo las lineas del diagnostico del CLI (ya compactas y sin datos privados).
   const escribir = (m: string): void => orca.log(sanearMotivo(m))
   const cli = crearCli({ ...deps, log: deps.log ?? ((linea) => orca.log(linea)) })
@@ -162,6 +166,113 @@ export default function activate(orca: OrcaWorkerApi, deps: DepsCli = {}): void 
       }
     }
     return undefined
+  })
+
+  // MCP obligatorios: la lista curada vive en mcps-obligatorios.json. El hook `agent.tool.after` solo ve el NOMBRE de la herramienta
+  // y el workspace; del uso se guarda el id del MCP, la hora y el nombre corto del proyecto. Nunca el input ni el output.
+  const dm = deps.mcps ?? {}
+  const ahora = dm.ahora ?? Date.now
+  let configMcps: ConfigMcps | null = null
+  let errorMcps: string | null = null
+  try {
+    configMcps = parsearConfig((dm.leerConfig ?? leerConfigPorDefecto)())
+  } catch (error) {
+    errorMcps = `No se pudo leer la lista de MCP obligatorios: ${sanearMotivo(String((error as Error)?.message ?? error)).slice(0, 160)}`
+    escribir(errorMcps)
+  }
+  let aliasMaquina = ''
+  const cargarAlias = async (): Promise<void> => {
+    let alias = ''
+    try {
+      alias = nombreCorto(await orca.settings.get('maquina'), '')
+    } catch {
+      alias = ''
+    }
+    if (alias === '') {
+      try {
+        alias = nombreCorto((dm.equipo ?? hostname)().split('.')[0], 'maquina')
+      } catch {
+        alias = 'maquina'
+      }
+    }
+    aliasMaquina = alias
+  }
+  const aliasListo = cargarAlias()
+  orca.settings.onDidChange(() => void cargarAlias())
+  let usoMcp: RegistroUso = registroVacio('maquina')
+  const usoCargado = (async (): Promise<void> => {
+    try {
+      const guardado = registroValido(await orca.storage.get(CLAVE_USO_MCP))
+      if (guardado !== null) usoMcp = { ...usoMcp, mcps: { ...guardado.mcps, ...usoMcp.mcps } }
+    } catch (error) {
+      escribir(`no se pudo leer el registro de uso de MCP: ${String(error)}`)
+    }
+  })()
+  let cola: Promise<void> = Promise.resolve()
+  const proyectoDe = async (workspaceId: string | null): Promise<string> => {
+    if (workspaceId === null) return nombreCorto(undefined)
+    try {
+      const { workspaces } = await orca.host.call('workspace.list', {})
+      const w = (Array.isArray(workspaces) ? workspaces : []).find((x) => x?.id === workspaceId)
+      if (w === undefined) return nombreCorto(undefined)
+      if (typeof w.project === 'string' && w.project.trim() !== '') return nombreCorto(w.project)
+      try {
+        const { projects } = await orca.host.call('project.list', {})
+        const p = (Array.isArray(projects) ? projects : []).find((x) => x?.id === w.projectId)
+        if (typeof p?.name === 'string' && p.name.trim() !== '') return nombreCorto(p.name)
+      } catch {
+        // sin proyecto: se cae al nombre del workspace
+      }
+      return nombreCorto(w.name)
+    } catch {
+      return nombreCorto(undefined)
+    }
+  }
+  const registrarUsoMcp = (id: string, workspaceId: string | null): void => {
+    const cuando = ahora()
+    cola = cola.then(async () => {
+      try {
+        await Promise.all([usoCargado, aliasListo])
+        const proyecto = await proyectoDe(workspaceId)
+        usoMcp = anotarUso({ ...usoMcp, maquina: aliasMaquina }, id, cuando, proyecto)
+        await orca.storage.set(CLAVE_USO_MCP, usoMcp as never)
+      } catch (error) {
+        escribir(`no se pudo registrar el uso de un MCP: ${String(error)}`)
+      }
+    })
+  }
+  orca.hooks.on('agent.tool.after', (event) => {
+    const id = configMcps === null ? null : idDeHerramienta(event.tool, configMcps.mcps)
+    if (id !== null) registrarUsoMcp(id, typeof event.workspaceId === 'string' ? event.workspaceId : null)
+    return undefined
+  })
+
+  orca.panels.handle('kaizen.mcps', async (): Promise<EstadoMcps> => {
+    await Promise.all([usoCargado, aliasListo, cola])
+    const registro: RegistroUso = { ...usoMcp, maquina: aliasMaquina, esquema: ESQUEMA_REGISTRO }
+    if (configMcps === null) return { maquina: aliasMaquina, diasAviso: 7, filas: [], registro: JSON.stringify(registro, null, 2), error: errorMcps }
+    let servidores: ReadonlySet<string> | null = null
+    try {
+      servidores = (dm.servidores ?? servidoresPorDefecto)()
+    } catch {
+      servidores = null
+    }
+    const t = ahora()
+    const filas: FilaMcp[] = configMcps.mcps.map((m) => {
+      const uso = registro.mcps[m.id]
+      const configurado = servidores === null ? null : m.servidores.some((n) => servidores.has(n))
+      return {
+        id: m.id,
+        nombre: m.nombre,
+        importante: m.importante,
+        estado: estadoDeUso(uso, t, configMcps.diasAviso),
+        at: uso?.at ?? null,
+        proyecto: uso?.proyecto ?? null,
+        usos: uso?.usos ?? 0,
+        disponible: uso !== undefined ? true : configurado
+      }
+    })
+    return { maquina: aliasMaquina, diasAviso: configMcps.diasAviso, filas, registro: JSON.stringify(registro, null, 2), error: null }
   })
 
   // Activacion explicita y posterior a la importacion del bot: esta via SI deja el ciclo activo.

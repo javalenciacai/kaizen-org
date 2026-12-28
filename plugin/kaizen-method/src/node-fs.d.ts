@@ -22,4 +22,10 @@ declare module 'node:child_process' {
 // Solo el nombre del equipo, para rotular `Este Orca`.
 declare module 'node:os' {
   export function hostname(): string
+  export function homedir(): string
+}
+
+// Solo el separador de rutas, para localizar la configuracion de Claude Code.
+declare module 'node:path' {
+  export const sep: string
 }

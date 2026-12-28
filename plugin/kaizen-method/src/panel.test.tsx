@@ -67,7 +67,7 @@ test('cabecera: Nodo activo con un ciclo Kaizen habilitado, hora en Bogota y cua
   assert.ok(!/Nodo cliente|Ciclo pausado/.test(t))
   assert.match(t, /0\.5\.1/)
   assert.match(t, /Leído 23\/12, 10:32 \(America\/Bogota\)/)
-  for (const pestana of ['Resumen', 'Flota', 'Método', 'Guardia']) assert.match(t, new RegExp(pestana))
+  for (const pestana of ['Resumen', 'Flota', 'Método', 'MCP', 'Guardia']) assert.match(t, new RegExp(pestana))
   assert.match(t, /Mejora Continua diaria/)
   assert.match(t, /23\/12, 21:00 \(America\/Bogota\)/)
   assert.deepEqual(panel.warnings, [])
@@ -225,7 +225,7 @@ test('el boton Actualizar vuelve a leer ciclos y flota', async () => {
 test('0.4.1: las cuatro pestañas no llevan icono (caben en 360 px) y llevan sus rótulos con tilde', async () => {
   panel = await montar(estadoDe([DIARIO]))
   const pestanas = panel.findAll({ type: 'Tab' })
-  assert.deepEqual(pestanas.map((p) => p.props.label), ['Resumen', 'Flota', 'Método', 'Guardia'])
+  assert.deepEqual(pestanas.map((p) => p.props.label), ['Resumen', 'Flota', 'Método', 'MCP', 'Guardia'])
   for (const p of pestanas) assert.equal(p.props.icon, undefined, `la pestaña ${String(p.props.label)} lleva icono`)
 })
 
@@ -469,4 +469,32 @@ test('0.5.0 remoto: si falla la lectura de ciclos no se dice «Nodo cliente», s
   assert.ok(!/Nodo cliente|Este servidor es nodo cliente|Nodo activo|Ciclo pausado/.test(t))
   assert.match(t, /"3"/, 'los indicadores de la flota se conservan')
   assert.deepEqual(panel.warnings, [])
+})
+
+const MCPS = {
+  maquina: 'equipo-uno',
+  diasAviso: 7,
+  filas: [
+    { id: 'codebase', nombre: 'codebase-memory-mcp', importante: true, estado: 'reciente', at: Date.UTC(2026, 11, 28, 15, 0), proyecto: 'kaizen-org', usos: 3, disponible: true },
+    { id: 'engram-cloud', nombre: 'engram (cloud)', importante: true, estado: 'sin-uso', at: null, proyecto: null, usos: 0, disponible: false }
+  ],
+  registro: '{"esquema":"kaizen.uso-mcp/1"}',
+  error: null
+}
+
+test('MCP obligatorios: muestra ultimo uso y proyecto, y marca en rojo el que no tiene uso registrado', async () => {
+  panel = await montar(estadoDe(), FLOTA, { 'kaizen.mcps': () => MCPS }, { plugin: { 'kaizen.pestana': 'mcps' } })
+  const t = texto(panel)
+  assert.match(t, /codebase-memory-mcp/)
+  assert.match(t, /kaizen-org/)
+  assert.match(t, /Último uso/)
+  assert.match(t, /Sin uso registrado/)
+  assert.match(t, /1 sin uso registrado/)
+  const rojos = panel.findAll({ type: 'Badge' }).filter((b) => b.props.tone === 'danger')
+  assert.ok(rojos.length >= 1, 'el MCP sin uso lleva una insignia roja')
+})
+
+test('MCP obligatorios: una lista ilegible se muestra como error, no como lista vacia', async () => {
+  panel = await montar(estadoDe(), FLOTA, { 'kaizen.mcps': () => ({ ...MCPS, filas: [], error: 'No se pudo leer la lista de MCP obligatorios: x' }) }, { plugin: { 'kaizen.pestana': 'mcps' } })
+  assert.match(texto(panel), /Lista de MCP obligatorios ilegible/)
 })

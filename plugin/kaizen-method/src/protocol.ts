@@ -96,6 +96,31 @@ export type EstadoRemoto = {
   error: string | null
 }
 
+export type FilaMcp = {
+  id: string
+  nombre: string
+  importante: boolean
+  /** `sin-uso`: nunca se registro; `antiguo`: ultimo uso hace mas de `diasAviso`; `reciente`: dentro del plazo. */
+  estado: 'sin-uso' | 'antiguo' | 'reciente'
+  /** Epoch ms del ultimo uso real, o `null`. */
+  at: number | null
+  /** Nombre corto del ultimo proyecto, o `null`. */
+  proyecto: string | null
+  usos: number
+  /** El servidor esta configurado en esta maquina (`null`: no se pudo comprobar). Un MCP con uso registrado cuenta como disponible. */
+  disponible: boolean | null
+}
+
+export type EstadoMcps = {
+  maquina: string
+  diasAviso: number
+  filas: FilaMcp[]
+  /** Registro de esta maquina en el formato consolidable (sin contenido, sin rutas). */
+  registro: string
+  /** No se pudo leer o validar mcps-obligatorios.json: no hay lista y el motivo va aqui. */
+  error: string | null
+}
+
 declare module 'orca' {
   interface PluginRequests {
     'kaizen.estado': { input: Record<string, never>; output: EstadoPanel }
@@ -103,6 +128,7 @@ declare module 'orca' {
     'kaizen.flota': { input: Record<string, never>; output: EstadoFlota }
     'kaizen.nodos': { input: Record<string, never>; output: EstadoNodos }
     'kaizen.remoto': { input: { environmentId: string }; output: EstadoRemoto }
+    'kaizen.mcps': { input: Record<string, never>; output: EstadoMcps }
     'kaizen.abrir': { input: { workspaceId: string }; output: { mensaje: string } }
   }
 }

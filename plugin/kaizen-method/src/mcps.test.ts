@@ -1,0 +1,189 @@
+import { assert, mockHost, mountWorker, test } from 'orca/testing'
+import { readFileSync } from 'node:fs'
+import activar from './worker'
+import type { DepsMcps } from './mcpsio'
+import { anotarUso, consolidar, estadoDeUso, idDeHerramienta, nombreCorto, parsearConfig, registroValido, registroVacio } from './mcps'
+import type { EstadoMcps } from './protocol'
+
+// Las rutas privadas de prueba se arman por partes: el repo no puede contener ninguna literal.
+const RAIZ = ['', 'home', 'alguien', 'privado'].join('/')
+const WIN = ['C:', 'Users', 'Ana Perez', 'Proyectos', 'reportia'].join('\\')
+const CONFIG = readFileSync(new URL('../mcps-obligatorios.json', import.meta.url), 'utf8')
+const CAPS = ['workspace:read', 'storage:own', 'settings:own'] as never
+const HOOK_USO = [{ event: 'agent.tool.after' }] as const
+const WS = { workspaces: [{ id: 'w1', kind: 'worktree', name: 'rama-x', project: 'kaizen-org', projectId: 'p1', path: `${RAIZ}/kaizen-org`, branch: 'x', hostId: 'local' }], truncated: false }
+const conMcps = (mcps: DepsMcps) => ({ default: (orca: Parameters<typeof activar>[0]) => activar(orca, { mcps }) })
+const T0 = Date.UTC(2026, 11, 28, 15, 0)
+
+const despues = (tool: string, extra: object = {}) => ({ agent: 'claude', workspaceId: 'w1', tool, input: { prompt: 'SECRETO-PROMPT', ruta: RAIZ } as never, output: 'SECRETO-SALIDA' as never, ...extra })
+
+async function montar(opciones: { servidores?: string[] | null; storage?: Record<string, unknown>; ahora?: () => number; settings?: Record<string, unknown> } = {}) {
+  const host = mockHost({ capabilities: CAPS, results: { 'workspace.list': WS, 'project.list': { projects: [], truncated: false } } as never, storage: (opciones.storage ?? {}) as never, settings: (opciones.settings ?? {}) as never })
+  const mcps = { leerConfig: () => CONFIG, servidores: () => (opciones.servidores === null ? null : new Set(opciones.servidores ?? [])), equipo: () => 'equipo-uno.local', ahora: opciones.ahora ?? (() => T0) }
+  const worker = await mountWorker(conMcps(mcps), { host, hooks: HOOK_USO })
+  return { host, worker }
+}
+const leer = async (w: Awaited<ReturnType<typeof montar>>['worker']) => (await w.request('kaizen.mcps', {})) as EstadoMcps
+
+test('la lista curada trae codebase, engram local y engram cloud, y es JSON valido y sin duplicados', () => {
+  const c = parsearConfig(CONFIG)
+  assert.deepEqual(c.mcps.map((m) => m.id), ['codebase', 'engram-local', 'engram-cloud'])
+  assert.ok(c.mcps.every((m) => m.importante))
+})
+
+test('parsearConfig rechaza lo mal formado con un mensaje claro', () => {
+  const base = JSON.parse(CONFIG) as { mcps: Record<string, unknown>[] }
+  const con = (f: (o: typeof base) => void): string => {
+    const o = structuredClone(base)
+    f(o)
+    try {
+      parsearConfig(JSON.stringify(o))
+    } catch (e) {
+      return String((e as Error).message)
+    }
+    return ''
+  }
+  assert.match(con((o) => { o.mcps[1]!.id = 'codebase' }), /id repetido/)
+  assert.match(con((o) => { o.mcps[0]!.herramientas = ['engram'] }), /mcp__<servidor>__/)
+  assert.match(con((o) => { o.mcps[0]!.servidores = [] }), /servidores/)
+  assert.match(con((o) => { o.mcps = [] }), /lista no vacia/)
+  assert.throws(() => parsearConfig('{no es json'), /JSON valido/)
+})
+
+test('idDeHerramienta: el prefijo exacto con guiones bajos finales, sin confundir engram con engram-cloud', () => {
+  const { mcps } = parsearConfig(CONFIG)
+  assert.equal(idDeHerramienta('mcp__engram__mem_save', mcps), 'engram-local')
+  assert.equal(idDeHerramienta('mcp__plugin_engram_engram__mem_search', mcps), 'engram-local')
+  assert.equal(idDeHerramienta('mcp__engram-cloud__mem_save', mcps), 'engram-cloud')
+  assert.equal(idDeHerramienta('mcp__codebase-memory-mcp__search_graph', mcps), 'codebase')
+  assert.equal(idDeHerramienta('mcp__railway__list-projects', mcps), null)
+  assert.equal(idDeHerramienta('Bash', mcps), null)
+  assert.equal(idDeHerramienta(undefined, mcps), null)
+})
+
+test('nombreCorto nunca deja una ruta ni caracteres de control', () => {
+  assert.equal(nombreCorto(`${RAIZ}/kaizen-org`), 'kaizen-org')
+  assert.equal(nombreCorto(WIN), 'reportia')
+  assert.equal(nombreCorto('  '), 'sin proyecto')
+  assert.equal(nombreCorto(42), 'sin proyecto')
+  assert.equal(nombreCorto('a'.repeat(100)).length, 40)
+})
+
+test('anotarUso y consolidar: gana el uso mas reciente, se suman usos y no se muta la entrada', () => {
+  const a = anotarUso(registroVacio('pc-a'), 'codebase', 100, 'kaizen-org')
+  const a2 = anotarUso(a, 'codebase', 50, 'viejo')
+  assert.equal(a2.mcps.codebase!.at, 100, 'un uso anterior no pisa al mas reciente')
+  assert.equal(a2.mcps.codebase!.usos, 2)
+  assert.equal(a.mcps.codebase!.usos, 1)
+  const b = anotarUso(registroVacio('pc-b'), 'codebase', 200, 'reportia')
+  const c = consolidar([a2, b, anotarUso(registroVacio('pc-b'), 'engram-local', 10, 'x')])
+  assert.deepEqual(c.codebase, { at: 200, proyecto: 'reportia', usos: 3, maquina: 'pc-b', maquinas: 2 })
+  assert.equal(c['engram-local']!.maquina, 'pc-b')
+  assert.equal(c['engram-cloud'], undefined)
+})
+
+test('registroValido descarta lo ajeno al esquema y limpia los nombres', () => {
+  assert.equal(registroValido({ esquema: 'otro', mcps: {} }), null)
+  const r = registroValido({ esquema: 'kaizen.uso-mcp/1', maquina: ['', 'home', 'x', 'pc'].join('/'), mcps: { codebase: { at: 5, proyecto: '/a/b/proy', usos: 3 }, 'MAL ID': { at: 1 }, roto: { at: 'x' } } })!
+  assert.equal(r.maquina, 'pc')
+  assert.deepEqual(Object.keys(r.mcps), ['codebase'])
+  assert.equal(r.mcps.codebase!.proyecto, 'proy')
+})
+
+test('estadoDeUso: sin dato es sin-uso; pasado el plazo es antiguo', () => {
+  assert.equal(estadoDeUso(undefined, T0, 7), 'sin-uso')
+  assert.equal(estadoDeUso({ at: T0 - 6 * 86_400_000 }, T0, 7), 'reciente')
+  assert.equal(estadoDeUso({ at: T0 - 8 * 86_400_000 }, T0, 7), 'antiguo')
+})
+
+test('sin ningun uso, las tres filas salen sin uso registrado y su disponibilidad sale de la configuracion', async () => {
+  const { worker } = await montar({ servidores: ['engram'] })
+  const e = await leer(worker)
+  assert.deepEqual(e.filas.map((f) => [f.id, f.estado, f.at, f.proyecto, f.disponible]), [
+    ['codebase', 'sin-uso', null, null, false],
+    ['engram-local', 'sin-uso', null, null, true],
+    ['engram-cloud', 'sin-uso', null, null, false]
+  ])
+  assert.equal(e.maquina, 'equipo-uno')
+  await worker.deactivate()
+})
+
+test('si no se puede leer la configuracion de la maquina, la disponibilidad es desconocida y no inventada', async () => {
+  const { worker } = await montar({ servidores: null })
+  assert.ok((await leer(worker)).filas.every((f) => f.disponible === null))
+  await worker.deactivate()
+})
+
+test('agent.tool.after registra el uso del MCP con hora, proyecto corto y maquina, y nada del contenido', async () => {
+  const { host, worker } = await montar({ servidores: [] })
+  assert.equal((await worker.hooks.fire('agent.tool.after', despues('mcp__codebase-memory-mcp__search_graph'))).kind, 'continue')
+  await worker.hooks.fire('agent.tool.after', despues('mcp__engram__mem_save'))
+  await worker.hooks.fire('agent.tool.after', despues('mcp__railway__list-projects'))
+  await worker.hooks.fire('agent.tool.after', despues('Bash'))
+  const e = await leer(worker)
+  const cb = e.filas.find((f) => f.id === 'codebase')!
+  assert.deepEqual([cb.estado, cb.at, cb.proyecto, cb.usos, cb.disponible], ['reciente', T0, 'kaizen-org', 1, true])
+  assert.equal(e.filas.find((f) => f.id === 'engram-local')!.estado, 'reciente')
+  assert.equal(e.filas.find((f) => f.id === 'engram-cloud')!.estado, 'sin-uso')
+  const guardado = JSON.stringify(((await host.callsOf('storage.set')) as { value: unknown }[]).map((c) => c.value))
+  for (const prohibido of ['SECRETO-PROMPT', 'SECRETO-SALIDA', RAIZ, 'privado']) {
+    assert.equal(guardado.includes(prohibido), false, `no debe guardarse ${prohibido}`)
+    assert.equal(JSON.stringify(e).includes(prohibido), false, `no debe mostrarse ${prohibido}`)
+  }
+  await worker.deactivate()
+})
+
+test('el alias de la maquina del ajuste manda sobre el nombre del equipo y se limpia de rutas', async () => {
+  const { worker } = await montar({ settings: { maquina: ['', 'home', 'ana', 'portatil-ana'].join('/') } })
+  assert.equal((await leer(worker)).maquina, 'portatil-ana')
+  await worker.deactivate()
+})
+
+test('un workspace desconocido o sin workspace da proyecto "sin proyecto" y el uso se registra igual', async () => {
+  const { worker } = await montar()
+  await worker.hooks.fire('agent.tool.after', despues('mcp__engram__mem_save', { workspaceId: null }))
+  await worker.hooks.fire('agent.tool.after', despues('mcp__codebase-memory-mcp__x', { workspaceId: 'no-existe' }))
+  const e = await leer(worker)
+  assert.equal(e.filas.find((f) => f.id === 'engram-local')!.proyecto, 'sin proyecto')
+  assert.equal(e.filas.find((f) => f.id === 'codebase')!.proyecto, 'sin proyecto')
+  await worker.deactivate()
+})
+
+test('el registro sobrevive a un reinicio del worker y el ultimo uso sustituye al anterior', async () => {
+  let t = T0
+  const uno = await montar({ ahora: () => t })
+  await uno.worker.hooks.fire('agent.tool.after', despues('mcp__engram__mem_save'))
+  await leer(uno.worker)
+  const guardado = ((await uno.host.callsOf('storage.set')) as { key: string; value: unknown }[]).at(-1)!
+  assert.equal(guardado.key, 'usoMcp')
+  await uno.worker.deactivate()
+  t = T0 + 3_600_000
+  const dos = await montar({ ahora: () => t, storage: { usoMcp: guardado.value } })
+  await dos.worker.hooks.fire('agent.tool.after', despues('mcp__engram__mem_search'))
+  const f = (await leer(dos.worker)).filas.find((x) => x.id === 'engram-local')!
+  assert.deepEqual([f.at, f.usos], [T0 + 3_600_000, 2])
+  await dos.worker.deactivate()
+})
+
+test('un uso viejo marca antiguo', async () => {
+  const viejo = { esquema: 'kaizen.uso-mcp/1', maquina: 'pc', mcps: { codebase: { at: T0 - 10 * 86_400_000, proyecto: 'kaizen-org', usos: 4 } } }
+  const { worker } = await montar({ storage: { usoMcp: viejo } })
+  assert.equal((await leer(worker)).filas.find((f) => f.id === 'codebase')!.estado, 'antiguo')
+  await worker.deactivate()
+})
+
+test('el hook responde continuar y el uso queda en memoria', async () => {
+  const { worker } = await montar()
+  await worker.hooks.fire('agent.tool.after', despues('mcp__engram__mem_save'))
+  assert.equal((await leer(worker)).filas.find((f) => f.id === 'engram-local')!.estado, 'reciente')
+  await worker.deactivate()
+})
+
+test('una lista ilegible no inventa filas: da un error visible', async () => {
+  const host = mockHost({ capabilities: CAPS })
+  const worker = await mountWorker(conMcps({ leerConfig: () => '{roto', servidores: () => null }), { host, hooks: HOOK_USO })
+  const e = (await worker.request('kaizen.mcps', {})) as EstadoMcps
+  assert.equal(e.filas.length, 0)
+  assert.match(e.error ?? '', /MCP obligatorios/)
+  await worker.deactivate()
+})

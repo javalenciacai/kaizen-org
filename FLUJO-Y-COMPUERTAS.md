@@ -206,6 +206,16 @@ Abrir PR más rápido de lo que la revisión independiente los cierra no acelera
 ### Higiene y política de artefactos efímeros (`.atl/`)
 Tras la integración y cierre del Item, la higiene del worktree (`Workspace cleanup`) se ejecuta bajo las 4 salvaguardas estrictas ([ROLES.md](ROLES.md)). Si existen carpetas efímeras no versionadas generadas por herramientas de sesión (`.atl/`), pueden descartarse **únicamente** cuando se verifiquen simultáneamente: rama integrada en base con PR cerrado/mergeado, `0` cambios locales fuera de `.atl/`, `0` commits pendientes de push, `0` agentes abiertos o `idle`, `0` Items activos y confirmación de que el worktree no corresponde a un checkout canónico de lectura de una automatización vigente.
 
+### Uso obligatorio de engram y codebase
+Todo agente de cualquier harness (Claude, Codex, pi, opencode, antigravity), en cualquier máquina y proyecto, usa **siempre** dos servidores MCP: **engram** (memoria persistente) y **codebase** (`codebase-memory-mcp`, grafo de código). Que un MCP esté configurado no basta: el criterio es el **uso real** en la sesión.
+- **Al empezar:** el worker **indexa su worktree** con `index_repository` (un worktree nuevo nace sin índice y el grafo no lo encuentra hasta indexarlo) y recupera contexto con `mem_context` y `mem_search` sobre el tema del encargo.
+- **Antes de explorar con `grep`, `find` o lecturas a ciegas,** consulta el grafo (`search_graph`, `trace_path`, `get_code_snippet`); `grep` queda para literales, configuración y archivos que no son código.
+- **Al cerrar,** guarda con `mem_save` lo duradero (decisiones con su porqué, causas raíz no obvias, restricciones reales) y nada de secretos ni rutina.
+- **Evidencia de uso:** el reporte de `worker_done` y el acta de entrega llevan **una línea de evidencia de uso** (`engram: <n> consultas y <n> guardados · codebase: <n> consultas, índice del worktree <sí|no>`). Un reporte sin esa línea no cierra el Item.
+- **No aplica:** si la tarea no tiene código, `codebase` se anota como **no aplica con motivo**; si no tiene contexto aplicable, `engram` se anota igual. Cada herramienta se anota **por separado** en la línea de evidencia (`engram: no aplica (<motivo>)` o `codebase: no aplica (<motivo>)`), en el reporte de `worker_done` y en el acta. Un no aplica sin motivo no cierra el Item.
+- **MCP no disponible:** si engram o codebase no responden o el harness no los tiene, el agente lo declara en esa línea con el motivo y lo reporta al coordinador como fricción; no lo omite en silencio. Activar un MCP en otro bot o máquina, o cambiar su configuración, es **Bloque C**.
+- La plantilla estándar es [plantillas/brief.md](plantillas/brief.md): todo brief de worker copia la obligación y sus criterios de cierre. `scripts/check_kaizen.py` comprueba que esta regla, la plantilla y el acta la conserven.
+
 ---
 
 ## 7. SLA de traspaso (handoff) y detección de cuota

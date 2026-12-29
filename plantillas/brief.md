@@ -32,6 +32,7 @@
 - Frontera de seguridad (archivos, commits y cuerpo del PR): 0 secretos, 0 tokens, 0 UUIDs internos, 0 identificadores privados, 0 rutas absolutas privadas y 0 correos personales (usar `<ORCA_HOME>` / `<PROJECTS_ROOT>`).
 - Higiene: `UTF-8` sin BOM, saltos `LF`; código compatible con Python 3.8 en Windows y Linux. Usar comandos directos en sandbox compatibles con auto-approve por prefijo y borrar los temporales propios (`trap`) también al salir por error, antes de `worker_done`. Las automatizaciones periódicas corren en modo no interactivo o terminan su propio proceso al concluir. Al cerrar la tarea, retira también los clones y temporales de QA y los instaladores locales que descargaste, una vez verificada la versión instalada.
 - Si el encargo edita un script operativo compartido, hay un único escritor: relee el archivo vivo justo antes de editar, aplica un diff mínimo y re-ejecuta las invariantes activas (alcance, solo lectura, idempotencia y poda) antes de cerrar.
+- **Uso obligatorio de engram y codebase** ([FLUJO-Y-COMPUERTAS.md](../FLUJO-Y-COMPUERTAS.md) §6): al empezar, `index_repository` sobre tu worktree y `mem_context`/`mem_search` sobre el tema; antes de explorar con `grep`, consulta el grafo (`search_graph`, `trace_path`, `get_code_snippet`); al cerrar, `mem_save` de lo duradero. Sin código o sin contexto aplicable, anota **no aplica con motivo** por herramienta (engram y codebase por separado); si un MCP no está disponible o no responde, decláralo con el motivo; no lo omitas en silencio.
 - Cero comandos destructivos o con prompt interactivo (`rm -rf`, `git reset --hard`, `git checkout --`, `Remove-Item -Recurse`, `push --force`); si la base avanza, reconciliar por unión (nunca `-X ours` ni `-X theirs`).
 
 ## 7. Evidencias deterministas exigidas
@@ -58,7 +59,8 @@ El tiempo de ciclo que se reporte se deriva de los timestamps reales del Item (c
 1. Entregables comprometidos en un commit limpio en la rama del worktree (nunca en `main`).
 2. Todas las evidencias en verde, con la salida real pegada.
 3. Cierre con [plantillas/acta-entrega.md](acta-entrega.md) (o [plantillas/veredicto.md](veredicto.md) si actúas como juez) y micro-retrospectiva Kaizen (`sin_hallazgos` o 1–2 fricciones).
-4. `worker_done` con `sha40`, rama, lista de archivos y salida de los checks.
+4. Línea de evidencia de uso de engram y codebase (`engram: <n> consultas y <n> guardados · codebase: <n> consultas, índice del worktree <sí|no>`) en el acta y en el `worker_done`; sin ella el cierre no es válido. Cada herramienta que no aplica se anota como **no aplica con motivo**, por separado, en ambas entregas.
+5. `worker_done` con `sha40`, rama, lista de archivos, salida de los checks y esa línea de evidencia.
 
 **`done-means` literal en los briefs de cierre y medición.** El brief del medidor o del validador final copia exactamente los criterios del `done-means` del Item. No convierte en exigencia literal una adaptación permitida ni añade requisitos de otras superficies; las observaciones ajenas se listan aparte como no bloqueantes.
 

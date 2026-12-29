@@ -665,6 +665,125 @@ def check_reglas_temporales(flujo_text: str) -> List[str]:
     return out
 
 
+# Uso obligatorio de engram y codebase. Cada elemento exige, en UNA misma linea del archivo (y, si se indica
+# seccion, dentro de esa seccion), su ancla y todas sus marcas: quitar un elemento, o dejar sus marcas dispersas
+# en otra parte, falla. Cada tupla: (archivo, seccion o "", clave, ancla de la linea, marcas en esa linea).
+SECCION_USO_MCP = "### Uso obligatorio de engram y codebase"
+SECCION_ROLES_USO = "## Capa 3 \u00b7 Fuerza Operativa Ef\u00edmera (Workers)"
+SECCION_BRIEF_RESTRICCIONES = "## 6. Restricciones inviolables"
+SECCION_BRIEF_CIERRE = "## 8. Criterio de cierre (`done-means`)"
+SECCION_ACTA_CHECKS = "## 4. Salida de checks deterministas y frontera de seguridad"
+ELEMENTOS_USO_MCP = (
+    ("FLUJO-Y-COMPUERTAS.md", SECCION_USO_MCP, "consulta_previa", "**Al empezar:**",
+     ("`index_repository`", "`mem_context`", "`mem_search`")),
+    ("FLUJO-Y-COMPUERTAS.md", SECCION_USO_MCP, "grafo_antes_de_grep", "**Antes de explorar",
+     ("`search_graph`", "`trace_path`", "`get_code_snippet`")),
+    ("FLUJO-Y-COMPUERTAS.md", SECCION_USO_MCP, "cierre", "**Al cerrar,**", ("`mem_save`",)),
+    ("FLUJO-Y-COMPUERTAS.md", SECCION_USO_MCP, "evidencia", "**Evidencia de uso:**",
+     ("`worker_done`", "acta de entrega", "**una l\u00ednea de evidencia de uso**")),
+    ("FLUJO-Y-COMPUERTAS.md", SECCION_USO_MCP, "no_aplica", "**No aplica:**",
+     ("**no aplica con motivo**", "`codebase`", "`engram`", "**por separado**", "`worker_done`", "acta")),
+    ("FLUJO-Y-COMPUERTAS.md", SECCION_USO_MCP, "indisponibilidad", "**MCP no disponible:**",
+     ("declara", "motivo", "fricci\u00f3n", "**Bloque C**")),
+    ("ROLES.md", SECCION_ROLES_USO, "roles", "Usan siempre engram y codebase",
+     ("`index_repository`", "`mem_context`", "`search_graph`", "`trace_path`", "antes de explorar con `grep`", "`mem_save`", "`worker_done`", "**no aplica con motivo**",
+      "no est\u00e1 disponible")),
+    ("plantillas/brief.md", SECCION_BRIEF_RESTRICCIONES, "brief_restriccion", "**Uso obligatorio de engram y codebase**",
+     ("`index_repository`", "`mem_context`", "`search_graph`", "antes de explorar con `grep`", "`mem_save`",
+      "**no aplica con motivo**",
+      "no est\u00e1 disponible")),
+    ("plantillas/brief.md", SECCION_BRIEF_CIERRE, "brief_cierre", "L\u00ednea de evidencia de uso de engram y codebase",
+     ("`worker_done`", "acta", "**no aplica con motivo**", "por separado")),
+    ("plantillas/acta-entrega.md", SECCION_ACTA_CHECKS, "acta", "**Evidencia de uso de engram y codebase:**",
+     ("`engram: no aplica (<motivo>)`", "`codebase: no aplica (<motivo>)`", "por separado", "no estuvo disponible")),
+)
+
+
+_RE_ENCABEZADO = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]+(.*?))?[ \t]*$")
+_RE_CIERRE_ATX = re.compile(r"[ \t]+#+[ \t]*$")
+_RE_VALLA = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+_RE_SEPARADOR = re.compile(r"^ {0,3}([-*_])([ \t]*\1){2,}[ \t]*$")
+
+
+def parsear_encabezado(linea: str) -> Optional[Tuple[int, str]]:
+    """Encabezado ATX: 0 a 3 espacios iniciales, 1 a 6 almohadillas y un espacio (o un tabulador, que se
+    trata como encabezado para no dejar un limite de seccion sin ver). Con 4 o mas espacios o un tabulador
+    inicial es codigo indentado. Devuelve (nivel, titulo) o None."""
+    m = _RE_ENCABEZADO.match(linea)
+    if not m:
+        return None
+    titulo = _RE_CIERRE_ATX.sub("", (m.group(2) or "")).strip()
+    return len(m.group(1)), titulo
+
+
+def clasificar_lineas(texto: str) -> List[Tuple[str, Optional[Tuple[int, str]]]]:
+    """Clasifica cada linea: 'codigo' (dentro de valla o indentada), 'encabezado', 'separador' o 'texto'."""
+    out: List[Tuple[str, Optional[Tuple[int, str]]]] = []
+    valla: Optional[str] = None
+    for linea in texto.split("\n"):
+        m = _RE_VALLA.match(linea)
+        if valla is not None:
+            if m and m.group(1)[0] == valla[0] and len(m.group(1)) >= len(valla) and not linea.strip().strip(valla[0]):
+                valla = None
+            out.append(("codigo", None))
+            continue
+        if m:
+            valla = m.group(1)
+            out.append(("codigo", None))
+            continue
+        enc = parsear_encabezado(linea)
+        if enc is not None:
+            out.append(("encabezado", enc))
+        elif _RE_SEPARADOR.match(linea):
+            out.append(("separador", None))
+        elif linea.startswith("\t") or linea.startswith("    "):
+            out.append(("codigo", None))
+        else:
+            out.append(("texto", None))
+    return out
+
+
+def _lineas_de_seccion(texto: str, encabezado: str) -> Optional[List[str]]:
+    """Cuerpo propio de la seccion `encabezado`: las lineas de texto desde su encabezado (el primero fuera de
+    codigo con el mismo nivel y titulo) hasta el siguiente encabezado de CUALQUIER nivel o separador, ambos
+    calculados con parsear_encabezado. Las lineas vacias se toleran y las de codigo no cuentan como regla."""
+    esperado = parsear_encabezado(encabezado)
+    lineas = texto.split("\n")
+    clases = clasificar_lineas(texto)
+    for i, (clase, enc) in enumerate(clases):
+        if clase == "encabezado" and enc == esperado:
+            cuerpo: List[str] = []
+            for j in range(i + 1, len(lineas)):
+                if clases[j][0] in ("encabezado", "separador"):
+                    break
+                if clases[j][0] == "texto":
+                    cuerpo.append(lineas[j])
+            return cuerpo
+    return None
+
+
+def check_uso_mcp(files: Dict[str, str]) -> List[str]:
+    """FLUJO, ROLES, brief y acta deben conservar cada elemento de la obligacion de usar engram y codebase."""
+    out: List[str] = []
+    for ruta, seccion, clave, ancla, marcas in ELEMENTOS_USO_MCP:
+        texto = files.get(ruta)
+        if texto is None:
+            out.append(f"[uso_mcp:{clave}] falta el archivo {ruta}")
+            continue
+        lineas = _lineas_de_seccion(texto, seccion)
+        if lineas is None:
+            out.append(f"[uso_mcp:{clave}] {ruta} no tiene la seccion {seccion!r}")
+            continue
+        candidatas = [l for l in lineas if ancla in l]
+        if not candidatas:
+            out.append(f"[uso_mcp:{clave}] {ruta} no tiene el elemento {ancla!r} en la seccion {seccion!r}")
+            continue
+        if not any(all(m in l for m in marcas) for l in candidatas):
+            faltan = [m for m in marcas if not any(m in l for l in candidatas)] or list(marcas)
+            out.append(f"[uso_mcp:{clave}] el elemento {ancla!r} de {ruta} pierde: {', '.join(faltan)}")
+    return out
+
+
 def run_in_memory_tests() -> int:
     checks = 0
 
@@ -872,6 +991,211 @@ def run_in_memory_tests() -> int:
         len(check_reglas_temporales("")) == len(cuerpos),
         "In-memory test failed: empty FLUJO text must fail every temporales rule",
     )
+
+    # Uso obligatorio de engram y codebase: cada elemento exigido en su seccion y su linea.
+    def _armar_uso() -> Dict[str, str]:
+        orden: Dict[str, Dict[str, List[str]]] = {}
+        for ruta_u, sec_u, _c, ancla_u, marcas_u in ELEMENTOS_USO_MCP:
+            orden.setdefault(ruta_u, {}).setdefault(sec_u, []).append(ancla_u + " " + " ".join(marcas_u))
+        return {
+            r: "\n".join(f"{sec}\n" + "\n".join(ls) + "\n" for sec, ls in secs.items()) + "\n---\n"
+            for r, secs in orden.items()
+        }
+
+    def _reubicar(texto: str, ancla: str) -> str:
+        """Mueve la linea del ancla al final del archivo, bajo un encabezado nuevo de nivel 2."""
+        lineas = texto.split("\n")
+        movida = [l for l in lineas if ancla in l]
+        resto = [l for l in lineas if ancla not in l]
+        return "\n".join(resto) + "\n## Apartado ajeno\n" + "\n".join(movida) + "\n"
+
+    uso_ok = _armar_uso()
+    check(not check_uso_mcp(uso_ok), "In-memory test failed: uso_mcp rules rejected")
+    for ruta_u, sec_u, clave_u, ancla_u, marcas_u in ELEMENTOS_USO_MCP:
+        for marca_u in marcas_u:
+            malo_u = dict(uso_ok)
+            malo_u[ruta_u] = malo_u[ruta_u].replace(marca_u, "")
+            check(
+                any(f"[uso_mcp:{clave_u}]" in v for v in check_uso_mcp(malo_u)),
+                f"In-memory test failed: {marca_u!r} removed from {clave_u} but not detected",
+            )
+        sin_linea = dict(uso_ok)
+        sin_linea[ruta_u] = "\n".join(l for l in sin_linea[ruta_u].split("\n") if ancla_u not in l)
+        check(
+            any(f"[uso_mcp:{clave_u}]" in v for v in check_uso_mcp(sin_linea)),
+            f"In-memory test failed: element {clave_u} removed but not detected",
+        )
+        sin_arch = dict(uso_ok)
+        del sin_arch[ruta_u]
+        check(
+            any(f"[uso_mcp:{clave_u}]" in v for v in check_uso_mcp(sin_arch)),
+            f"In-memory test failed: missing file for {clave_u} not detected",
+        )
+        reubicada = dict(uso_ok)
+        reubicada[ruta_u] = _reubicar(uso_ok[ruta_u], ancla_u)
+        check(
+            any(f"[uso_mcp:{clave_u}]" in v for v in check_uso_mcp(reubicada)),
+            f"In-memory test failed: element {clave_u} relocated under another heading accepted",
+        )
+    # Negativas independientes de la ronda 3: reubicar brief, reubicar ROLES, quitar la consulta del grafo en ROLES, y acta.
+    for ruta_r, clave_r in (("plantillas/brief.md", "brief_restriccion"), ("plantillas/brief.md", "brief_cierre"),
+                            ("ROLES.md", "roles"), ("plantillas/acta-entrega.md", "acta")):
+        ancla_r = [e[3] for e in ELEMENTOS_USO_MCP if e[2] == clave_r][0]
+        check(
+            any(f"[uso_mcp:{clave_r}]" in v for v in check_uso_mcp({**uso_ok, ruta_r: _reubicar(uso_ok[ruta_r], ancla_r)})),
+            f"In-memory test failed: {ruta_r} relocation accepted",
+        )
+    roles_sin_grafo = uso_ok["ROLES.md"].replace("`search_graph`", "").replace("`trace_path`", "").replace(
+        "antes de explorar con `grep`", ""
+    )
+    check(
+        any("[uso_mcp:roles]" in v for v in check_uso_mcp({**uso_ok, "ROLES.md": roles_sin_grafo})),
+        "In-memory test failed: ROLES without the graph query clause accepted",
+    )
+    # Negativas pedidas: quitar la consulta previa, la excepcion por indisponibilidad y el no aplica con motivo de FLUJO.
+    for clave_n in ("consulta_previa", "indisponibilidad", "no_aplica"):
+        ancla_n = [e[3] for e in ELEMENTOS_USO_MCP if e[2] == clave_n][0]
+        flujo_n = "\n".join(l for l in uso_ok["FLUJO-Y-COMPUERTAS.md"].split("\n") if ancla_n not in l)
+        check(
+            check_uso_mcp({**uso_ok, "FLUJO-Y-COMPUERTAS.md": flujo_n}),
+            f"In-memory test failed: FLUJO without {clave_n} accepted",
+        )
+    # Marcas dispersas en otra linea o fuera de la seccion no cuentan.
+    flujo_ok_u = uso_ok["FLUJO-Y-COMPUERTAS.md"]
+    dispersa = flujo_ok_u.replace("**no aplica con motivo**", "", 1)
+    dispersa += "\n**no aplica con motivo**\n"
+    check(
+        any("[uso_mcp:no_aplica]" in v for v in check_uso_mcp({**uso_ok, "FLUJO-Y-COMPUERTAS.md": dispersa})),
+        "In-memory test failed: scattered phrases accepted",
+    )
+    fuera = flujo_ok_u.replace(SECCION_USO_MCP, "### Otra seccion")
+    check(
+        any("[uso_mcp:cierre]" in v for v in check_uso_mcp({**uso_ok, "FLUJO-Y-COMPUERTAS.md": fuera})),
+        "In-memory test failed: elements outside their section accepted",
+    )
+    check(
+        len(check_uso_mcp({})) == len(ELEMENTOS_USO_MCP),
+        "In-memory test failed: empty files must fail every uso_mcp element",
+    )
+
+    # Arbitraje acotado: parseo exacto de encabezados; 19 mutaciones que deben rechazarse.
+    def _ancla_de(clave_a: str) -> str:
+        return [e[3] for e in ELEMENTOS_USO_MCP if e[2] == clave_a][0]
+
+    def _ruta_de(clave_a: str) -> str:
+        return [e[0] for e in ELEMENTOS_USO_MCP if e[2] == clave_a][0]
+
+    def _antes_de(clave_a: str, previo: str) -> Dict[str, str]:
+        """Inserta `previo` (una o varias lineas) justo antes de la regla de `clave_a`."""
+        ruta_a = _ruta_de(clave_a)
+        linea_a = [l for l in uso_ok[ruta_a].split("\n") if _ancla_de(clave_a) in l][0]
+        return {**uso_ok, ruta_a: uso_ok[ruta_a].replace(linea_a, previo + "\n" + linea_a, 1)}
+
+    def _sin_marca(clave_a: str, marca: str) -> Dict[str, str]:
+        ruta_a = _ruta_de(clave_a)
+        return {**uso_ok, ruta_a: uso_ok[ruta_a].replace(marca, "")}
+
+    def _sin_linea(clave_a: str) -> Dict[str, str]:
+        ruta_a = _ruta_de(clave_a)
+        return {**uso_ok, ruta_a: "\n".join(l for l in uso_ok[ruta_a].split("\n") if _ancla_de(clave_a) not in l)}
+
+    def _mover(clave_a: str) -> Dict[str, str]:
+        ruta_a = _ruta_de(clave_a)
+        return {**uso_ok, ruta_a: _reubicar(uso_ok[ruta_a], _ancla_de(clave_a))}
+
+    otra = "  ### Otra seccion\n"
+    mutaciones: Dict[str, Dict[str, str]] = {
+        "brief: mover la regla": _mover("brief_restriccion"),
+        "brief: mover el cierre": _mover("brief_cierre"),
+        "ROLES: mover la regla": _mover("roles"),
+        "acta: mover la evidencia": _mover("acta"),
+        "ROLES: quitar el grafo": _sin_marca("roles", "`search_graph`"),
+        "ROLES: quitar no aplica": _sin_marca("roles", "**no aplica con motivo**"),
+        "brief: quitar no aplica": _sin_marca("brief_restriccion", "**no aplica con motivo**"),
+        "acta: quitar no aplica": _sin_marca("acta", "`codebase: no aplica (<motivo>)`"),
+        "FLUJO: quitar no aplica": _sin_linea("no_aplica"),
+        "FLUJO: quitar consulta previa": _sin_linea("consulta_previa"),
+        "FLUJO: quitar indisponibilidad": _sin_linea("indisponibilidad"),
+        "FLUJO: mover Al cerrar": _mover("cierre"),
+        "FLUJO: quitar evidencia": _sin_linea("evidencia"),
+        "brief: ### con 2 espacios y linea vacia antes de la regla": _antes_de("brief_restriccion", otra),
+        "brief: ### con 2 espacios y linea vacia antes del cierre": _antes_de("brief_cierre", otra),
+        "ROLES: ### con 2 espacios y linea vacia antes de la regla": _antes_de("roles", otra),
+        "acta: ### con 2 espacios y linea vacia antes de la evidencia": _antes_de("acta", otra),
+        "ROLES: quitar worker_done": _sin_marca("roles", "`worker_done`"),
+        "brief: quitar antes de explorar con grep": _sin_marca("brief_restriccion", "antes de explorar con `grep`"),
+    }
+    check(len(mutaciones) == 19, "In-memory test failed: expected 19 mutations")
+    rechazadas = [n for n, f in mutaciones.items() if check_uso_mcp(f)]
+    check(
+        len(rechazadas) == 19,
+        "In-memory test failed: %d de 19 mutaciones rechazadas; pasan: %s"
+        % (len(rechazadas), sorted(set(mutaciones) - set(rechazadas))),
+    )
+
+    # Variantes cercanas del encabezado: deben rechazarse (parten la seccion) o aceptarse (no son encabezado).
+    claves_secc = ("brief_restriccion", "brief_cierre", "roles", "acta")
+    rechazar = {
+        "1 espacio": "\n ### Otra seccion",
+        "2 espacios": "\n  ### Otra seccion",
+        "3 espacios": "\n   ### Otra seccion",
+        "sin espacios": "### Otra seccion",
+        "tabulador tras las almohadillas": "###\tOtra seccion",
+        "nivel 4": "#### Otra seccion",
+        "nivel 2": "## Otra seccion",
+        "nivel 1": "# Otra seccion",
+        "encabezado vacio": "###",
+        "separador": "---",
+        "separador con espacios": "- - -",
+    }
+    aceptar = {
+        "4 espacios (codigo indentado)": "    ### Otra seccion",
+        "tabulador inicial (codigo indentado)": "\t### Otra seccion",
+        "sin espacio tras las almohadillas": "###Otra seccion",
+        "7 almohadillas": "####### Otra seccion",
+        "encabezado dentro de valla": "```\n### Otra seccion\n```",
+        "encabezado dentro de valla con tildes": "~~~\n## Otra seccion\n~~~",
+        "lineas vacias": "\n\n",
+    }
+    for clave_v in claves_secc:
+        for nombre_v, previo_v in rechazar.items():
+            check(
+                bool(check_uso_mcp(_antes_de(clave_v, previo_v))),
+                f"In-memory test failed: {nombre_v} before {clave_v} accepted",
+            )
+        for nombre_v, previo_v in aceptar.items():
+            check(
+                not check_uso_mcp(_antes_de(clave_v, previo_v)),
+                f"In-memory test failed: {nombre_v} before {clave_v} rejected: {check_uso_mcp(_antes_de(clave_v, previo_v))}",
+            )
+        ruta_v = _ruta_de(clave_v)
+        linea_v = [l for l in uso_ok[ruta_v].split("\n") if _ancla_de(clave_v) in l][0]
+        for nombre_v, nueva_v in (
+            ("regla dentro de valla", "```\n" + linea_v + "\n```"),
+            ("regla indentada 4 espacios", "    " + linea_v),
+            ("regla con tabulador inicial", "\t" + linea_v),
+        ):
+            check(
+                bool(check_uso_mcp({**uso_ok, ruta_v: uso_ok[ruta_v].replace(linea_v, nueva_v, 1)})),
+                f"In-memory test failed: {nombre_v} accepted for {clave_v}",
+            )
+    # El encabezado esperado solo dentro de una valla no existe; un cierre ATX final no cambia el titulo.
+    for clave_v in claves_secc:
+        ruta_v = _ruta_de(clave_v)
+        sec_v = [e[1] for e in ELEMENTOS_USO_MCP if e[2] == clave_v][0]
+        en_valla = uso_ok[ruta_v].replace(sec_v + "\n", "```\n" + sec_v + "\n```\n", 1)
+        check(
+            bool(check_uso_mcp({**uso_ok, ruta_v: en_valla})),
+            f"In-memory test failed: heading only inside a fence accepted for {clave_v}",
+        )
+        cierre_atx = uso_ok[ruta_v].replace(sec_v + "\n", sec_v + " ##\n", 1)
+        check(
+            not check_uso_mcp({**uso_ok, ruta_v: cierre_atx}),
+            f"In-memory test failed: ATX closing hashes broke the heading of {clave_v}",
+        )
+    check(parsear_encabezado("   ## T") == (2, "T"), "In-memory test failed: 3 leading spaces must be a heading")
+    check(parsear_encabezado("    ## T") is None, "In-memory test failed: 4 leading spaces must not be a heading")
+    check(parsear_encabezado("#######") is None, "In-memory test failed: 7 hashes must not be a heading")
 
     # Version vigente: CHANGELOG, README y nota de version coinciden.
     ok_readme = "**Versi\u00f3n del manual:** `v1.2.3` x\n- (`v1.2.3` vigente)\n"
@@ -1327,6 +1651,9 @@ def main() -> int:
 
     if "FLUJO-Y-COMPUERTAS.md" in decoded_files:
         violations.extend(check_reglas_temporales(decoded_files["FLUJO-Y-COMPUERTAS.md"]))
+
+    if "FLUJO-Y-COMPUERTAS.md" in decoded_files:
+        violations.extend(check_uso_mcp(decoded_files))
 
     git_log_raw = run_git(repo_root, ["log", "--format=%H%n%an <%ae>%n%cn <%ce>%n%B"])
     try:

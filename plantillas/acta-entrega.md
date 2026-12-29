@@ -30,6 +30,8 @@ estado: LISTO_PARA_VALIDACION | PARCIAL | BLOQUEADO · item: <referencia-del-ite
 | Enlaces / integridad | `<comando>` | `PASS` / `FAIL` | `<todos los enlaces válidos>` |
 | Revisión automática (otra familia) | `<harness/juez>` | `GO` / `NO-GO` | `<referencia a la Línea Canónica sobre el head>` |
 
+- **Evidencia de uso de engram y codebase:** `engram: <n> consultas y <n> guardados · codebase: <n> consultas, índice del worktree <sí|no>` (si una herramienta no aplica porque no hay código o contexto aplicable, `engram: no aplica (<motivo>)` o `codebase: no aplica (<motivo>)`, por separado; si un MCP no estuvo disponible, el motivo).
+
 ## 5. Riesgos, supuestos o pendientes
 
 - <Ninguno, o listar de forma honesta cualquier límite, riesgo residual o pendiente exacto.>

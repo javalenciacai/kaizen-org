@@ -2,7 +2,7 @@ import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { readFileSync } from 'node:fs'
 import activar from './worker'
 import type { DepsMcps } from './mcpsio'
-import { anotarUso, consolidar, estadoDeSync, estadoDeUso, idDeHerramienta, medidaDeLecturas, medidaValida, nombreCorto, parsearConfig, parsearSalidaStatus, registroValido, registroVacio, soloVigentes } from './mcps'
+import { anotarUso, consolidar, estadoDeSync, estadoDeUso, idDeHerramienta, medidaDeLecturas, medidaValida, nombreCorto, parsearConfig, parsearSalidaStatus, registroValido, registroVacio, servidorDeHerramienta, soloVigentes } from './mcps'
 import type { EstadoMcps } from './protocol'
 
 // Las rutas privadas de prueba se arman por partes: el repo no puede contener ninguna literal.
@@ -44,7 +44,10 @@ test('parsearConfig rechaza lo mal formado con un mensaje claro', () => {
     return ''
   }
   assert.match(con((o) => { o.mcps[1]!.id = 'codebase' }), /id repetido/)
-  assert.match(con((o) => { o.mcps[0]!.herramientas = ['engram'] }), /mcp__<servidor>__/)
+  assert.match(con((o) => { o.mcps[0]!.herramientas = ['mcp__codebase__'] }), /ya no existe/)
+  assert.match(con((o) => { o.mcps[0]!.servidores = ['mcp__codebase__'] }), /sin "__"/)
+  assert.match(con((o) => { o.mcps[0]!.servidores = ['codebase', ''] }), /lista no vacia/)
+  assert.match(con((o) => { o.mcps[0]!.servidores = ['engram'] }), /un solo MCP/)
   assert.match(con((o) => { o.mcps[0]!.servidores = [] }), /servidores/)
   assert.match(con((o) => { o.mcps = [] }), /lista no vacia/)
   assert.match(con((o) => { o.mcps[0]!.tipo = 'otro' }), /"tipo"/)
@@ -52,15 +55,42 @@ test('parsearConfig rechaza lo mal formado con un mensaje claro', () => {
   assert.throws(() => parsearConfig('{no es json'), /JSON valido/)
 })
 
-test('idDeHerramienta: el prefijo exacto con guiones bajos finales, sin confundir engram con engram-cloud', () => {
+test('la lista curada acepta los cuatro nombres de servidor: codebase = [codebase-memory-mcp, codebase] y engram = [engram, engram-bot]', () => {
   const { mcps } = parsearConfig(CONFIG)
-  assert.equal(idDeHerramienta('mcp__engram__mem_save', mcps), 'engram-local')
-  assert.equal(idDeHerramienta('mcp__plugin_engram_engram__mem_search', mcps), 'engram-local')
-  assert.equal(idDeHerramienta('mcp__engram-cloud__mem_save', mcps), null, 'engram cloud ya no es un MCP con prefijo')
+  assert.deepEqual(mcps.find((m) => m.id === 'codebase')!.servidores, ['codebase-memory-mcp', 'codebase'])
+  assert.deepEqual(mcps.find((m) => m.id === 'engram-local')!.servidores, ['engram', 'plugin_engram_engram', 'engram-bot'])
+})
+
+test('idDeHerramienta: coincidencia exacta del nombre de servidor con los cuatro nombres, y devuelve el id, nunca el alias', () => {
+  const { mcps } = parsearConfig(CONFIG)
   assert.equal(idDeHerramienta('mcp__codebase-memory-mcp__search_graph', mcps), 'codebase')
+  assert.equal(idDeHerramienta('mcp__codebase__search_graph', mcps), 'codebase')
+  assert.equal(idDeHerramienta('mcp__engram__mem_save', mcps), 'engram-local')
+  assert.equal(idDeHerramienta('mcp__engram-bot__mem_save', mcps), 'engram-local')
+  assert.equal(idDeHerramienta('mcp__plugin_engram_engram__mem_search', mcps), 'engram-local')
   assert.equal(idDeHerramienta('mcp__railway__list-projects', mcps), null)
   assert.equal(idDeHerramienta('Bash', mcps), null)
   assert.equal(idDeHerramienta(undefined, mcps), null)
+})
+
+test('idDeHerramienta: nombres parecidos NO cuentan (engram-cloud, engramx, codebase2, prefijos parciales y mayusculas)', () => {
+  const { mcps } = parsearConfig(CONFIG)
+  const noCuentan = [
+    'mcp__engram-cloud__mem_save', 'mcp__engramx__mem_save', 'mcp__engram-bot2__mem_save', 'mcp__engram_bot__mem_save', 'mcp__engram-__mem_save',
+    'mcp__codebase2__search_graph', 'mcp__codebase-memory__search_graph', 'mcp__codebase-memory-mcp-x__search_graph', 'mcp__Codebase__search_graph', 'mcp__ENGRAM__mem_save',
+    'mcp__xcodebase__search_graph', 'mcp__plugin_engram__mem_save', 'mcp__codebase_search_graph', 'mcp__codebase', 'mcp__codebase__', 'mcp____mem_save', 'mcp__', 'codebase__search_graph',
+    'xmcp__codebase__search_graph', 'mcp_codebase__search_graph'
+  ]
+  for (const t of noCuentan) assert.equal(idDeHerramienta(t, mcps), null, t)
+  assert.equal(idDeHerramienta('mcp__engram-cloud__mem_save', mcps), null, 'engram cloud no es un MCP: se mide como sincronizacion')
+})
+
+test('servidorDeHerramienta: el texto entre mcp__ y el siguiente __', () => {
+  assert.equal(servidorDeHerramienta('mcp__engram-bot__mem_save'), 'engram-bot')
+  assert.equal(servidorDeHerramienta('mcp__a__b__c'), 'a')
+  assert.equal(servidorDeHerramienta('mcp__sin-herramienta'), null)
+  assert.equal(servidorDeHerramienta('mcp__engram__'), null, 'sin nombre de herramienta')
+  assert.equal(servidorDeHerramienta(7), null)
 })
 
 test('nombreCorto nunca deja una ruta ni caracteres de control', () => {
@@ -136,6 +166,38 @@ test('agent.tool.after registra el uso del MCP con hora, proyecto corto y maquin
     assert.equal(JSON.stringify(e).includes(prohibido), false, `no debe mostrarse ${prohibido}`)
   }
   await worker.deactivate()
+})
+
+test('agent.tool.after con los alias nuevos registra el id canonico: ni el alias ni el contenido llegan al registro, al almacenamiento ni al panel', async () => {
+  const { host, worker } = await montar({ servidores: [] })
+  await worker.hooks.fire('agent.tool.after', despues('mcp__engram-bot__mem_save'))
+  await worker.hooks.fire('agent.tool.after', despues('mcp__codebase__search_graph'))
+  for (const t of ['mcp__engram-cloud__mem_save', 'mcp__codebase2__x', 'mcp__engramx__mem_save']) await worker.hooks.fire('agent.tool.after', despues(t))
+  const e = await leer(worker)
+  assert.deepEqual(e.filas.map((f) => [f.id, f.estado, f.at, f.proyecto]), [['codebase', 'reciente', T0, 'kaizen-org'], ['engram-local', 'reciente', T0, 'kaizen-org']])
+  const guardado = JSON.stringify(await host.callsOf('storage.set'))
+  const total = guardado + e.registro + JSON.stringify(e)
+  for (const prohibido of ['engram-bot', 'codebase2', 'engramx', 'SECRETO-PROMPT', 'SECRETO-SALIDA', RAIZ]) assert.equal(total.includes(prohibido), false, prohibido)
+  assert.deepEqual(Object.keys(JSON.parse(e.registro).mcps).sort(), ['codebase', 'engram-local'])
+  await worker.deactivate()
+})
+
+test('solo con nombres parecidos no se registra ningun uso y el MCP sigue en rojo', async () => {
+  const { host, worker } = await montar({ servidores: [] })
+  for (const t of ['mcp__engram-cloud__mem_save', 'mcp__codebase2__search_graph', 'mcp__engramx__mem_save']) await worker.hooks.fire('agent.tool.after', despues(t))
+  const e = await leer(worker)
+  assert.deepEqual(e.filas.map((f) => f.estado), ['sin-uso', 'sin-uso'])
+  assert.equal(JSON.stringify(await host.callsOf('storage.set')).includes('usoMcp'), false)
+  await worker.deactivate()
+})
+
+test('la disponibilidad reconoce el servidor configurado con un alias nuevo (engram-bot, codebase)', async () => {
+  const { worker } = await montar({ servidores: ['engram-bot', 'codebase'] })
+  assert.deepEqual((await leer(worker)).filas.map((f) => [f.id, f.disponible]), [['codebase', true], ['engram-local', true]])
+  await worker.deactivate()
+  const otro = await montar({ servidores: ['engram-cloud', 'codebase2', 'engramx'] })
+  assert.deepEqual((await leer(otro.worker)).filas.map((f) => [f.id, f.disponible]), [['codebase', false], ['engram-local', false]])
+  await otro.worker.deactivate()
 })
 
 test('el alias de la maquina del ajuste manda sobre el nombre del equipo y se limpia de rutas', async () => {
@@ -260,7 +322,7 @@ const SALIDA = (enrolamiento: string, auth = 'ready (token provided via ENGRAM_C
 
 test('la lista curada declara engram cloud como tipo sincronizacion, sin prefijo de herramienta MCP', () => {
   const c = parsearConfig(CONFIG).mcps.find((m) => m.id === 'engram-cloud')!
-  assert.deepEqual([c.sincronizacion, c.herramientas, c.servidores], [true, [], []])
+  assert.deepEqual([c.sincronizacion, c.servidores], [true, []])
   assert.equal(idDeHerramienta('mcp__engram-cloud__mem_save', parsearConfig(CONFIG).mcps), null)
 })
 

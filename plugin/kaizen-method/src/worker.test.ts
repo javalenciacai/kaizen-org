@@ -1581,7 +1581,7 @@ test('0.5.0 CLI: el error de un proceso no filtra la linea de comandos y la sali
 
 test('0.5.0: el manifiesto conserva capabilities, hooks, commands y panels de la 0.4.1', () => {
   const m = JSON.parse(LEER('../orca-plugin.json')) as { version: string; capabilities: unknown; contributes: { hooks: unknown; commands: unknown; panels: unknown } }
-  assert.equal(m.version, '0.6.1')
+  assert.equal(m.version, '0.6.2')
   assert.deepEqual((m.capabilities as { kind: string }[]).map((c) => c.kind), ['workspace:read', 'workspace:write', 'agent:read', 'automation:read', 'automation:write', 'settings:own', 'notifications:show', 'storage:own'])
   assert.deepEqual(m.contributes.hooks, [...HOOKS.map((h) => ({ ...h })), { event: 'agent.tool.after' }])
   assert.equal(JSON.stringify(m.contributes.panels), '[{"id":"kaizen","title":"Kaizen","entry":"src/panel.tsx","ui":"components","icon":"bot"}]')

@@ -1,21 +1,19 @@
 {
   "version": 1,
-  "descripcion": "MCP obligatorios del metodo Kaizen. Anadir uno es anadir un objeto a `mcps`: `herramientas` son los prefijos de nombre de herramienta que cuentan como uso (`mcp__<servidor>__`, con los dos guiones bajos finales) y `servidores` son los nombres con los que ese MCP suele estar configurado en esta maquina. Una entrada con `\"tipo\": \"sincronizacion\"` (engram cloud) no es un MCP: no lleva `herramientas` ni `servidores` y se mide como salud de sincronizacion.",
+  "descripcion": "MCP obligatorios del metodo Kaizen. Anadir uno es anadir un objeto a `mcps`. `servidores` son los nombres de servidor (alias) con los que ese MCP esta configurado: una herramienta `mcp__<servidor>__<herramienta>` cuenta como uso si `<servidor>` (el texto entre `mcp__` y el siguiente `__`) coincide EXACTAMENTE con uno de ellos, nunca por prefijo parcial; el uso se anota siempre con el `id` del MCP, no con el alias. Los mismos nombres sirven para el aviso de disponibilidad. Un nombre de servidor pertenece a un solo MCP. Una entrada con `\"tipo\": \"sincronizacion\"` (engram cloud) no es un MCP: no lleva `servidores` y se mide como salud de sincronizacion.",
   "diasAviso": 7,
   "mcps": [
     {
       "id": "codebase",
       "nombre": "codebase-memory-mcp",
       "importante": true,
-      "herramientas": ["mcp__codebase-memory-mcp__"],
-      "servidores": ["codebase-memory-mcp"]
+      "servidores": ["codebase-memory-mcp", "codebase"]
     },
     {
       "id": "engram-local",
       "nombre": "engram (local)",
       "importante": true,
-      "herramientas": ["mcp__engram__", "mcp__plugin_engram_engram__"],
-      "servidores": ["engram", "plugin_engram_engram"]
+      "servidores": ["engram", "plugin_engram_engram", "engram-bot"]
     },
     {
       "id": "engram-cloud",

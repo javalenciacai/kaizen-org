@@ -3,7 +3,7 @@ import type { CicloVista, EstadoFlota, EstadoMcps, FilaMcp, FilaSync, EstadoNodo
 import { ENTREGAS, VERSION_VIGENTE } from './pulso'
 import './protocol'
 
-export const VERSION_PLUGIN = '0.6.1'
+export const VERSION_PLUGIN = '0.6.2'
 export const URL_NOTAS = 'https://github.com/javalenciacai/kaizen-org/releases'
 
 // Instruccion que se pega en el chat de cualquier bot para que proponga la tarjeta "Crear bot".

@@ -11,9 +11,10 @@ export type McpDef = {
   importante: boolean
   /** Entrada de `tipo: "sincronizacion"`: no es un MCP y no se mide por prefijo de herramienta. */
   sincronizacion: boolean
-  /** Prefijos de nombre de herramienta que cuentan como uso: `mcp__<servidor>__`. Vacio en `sincronizacion`. */
-  herramientas: string[]
-  /** Nombres con los que el MCP suele estar configurado en la maquina (para el aviso de disponibilidad). Vacio en `sincronizacion`. */
+  /**
+   * Nombres de servidor (alias) con los que el MCP esta configurado: una herramienta `mcp__<servidor>__<herramienta>` cuenta como uso
+   * si `<servidor>` es EXACTAMENTE uno de estos nombres, y los mismos nombres sirven para el aviso de disponibilidad. Vacio en `sincronizacion`.
+   */
   servidores: string[]
 }
 
@@ -24,7 +25,8 @@ export const MAX_NOMBRE = 40
 export const SIN_PROYECTO = 'sin proyecto'
 
 const ID_RE = /^[a-z0-9][a-z0-9-]*$/
-const PREFIJO_RE = /^mcp__[A-Za-z0-9_-]+__$/
+/** Nombre de servidor: sin `__` (separa servidor y herramienta en `mcp__<servidor>__<herramienta>`), sin empezar ni acabar en `_`. */
+const SERVIDOR_RE = /^[A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?$/
 
 function lista(v: unknown, campo: string, id: string): string[] {
   if (!Array.isArray(v) || v.length === 0 || v.some((x) => typeof x !== 'string' || x.trim() === '')) {
@@ -47,6 +49,7 @@ export function parsearConfig(texto: string): ConfigMcps {
   const dias = o.diasAviso === undefined ? 7 : o.diasAviso
   if (typeof dias !== 'number' || !Number.isFinite(dias) || dias < 1 || dias > 365) throw new Error('mcps-obligatorios.json: "diasAviso" debe estar entre 1 y 365')
   const vistos = new Set<string>()
+  const servidorDe = new Map<string, string>()
   const mcps = o.mcps.map((m): McpDef => {
     const r = m as Record<string, unknown>
     const id = typeof r?.id === 'string' ? r.id : ''
@@ -59,25 +62,38 @@ export function parsearConfig(texto: string): ConfigMcps {
     if (esSync === null) throw new Error(`mcps-obligatorios.json: "tipo" de "${id}" debe ser "mcp" o "sincronizacion"`)
     if (esSync) {
       if (r.herramientas !== undefined || r.servidores !== undefined) throw new Error(`mcps-obligatorios.json: "${id}" es de tipo "sincronizacion" y no lleva "herramientas" ni "servidores"`)
-      return { id, nombre, importante: r.importante === true, sincronizacion: true, herramientas: [], servidores: [] }
+      return { id, nombre, importante: r.importante === true, sincronizacion: true, servidores: [] }
     }
-    const herramientas = lista(r.herramientas, 'herramientas', id)
-    for (const p of herramientas) if (!PREFIJO_RE.test(p)) throw new Error(`mcps-obligatorios.json: el prefijo ${JSON.stringify(p)} de "${id}" debe ser mcp__<servidor>__`)
-    return { id, nombre, importante: r.importante === true, sincronizacion: false, herramientas, servidores: lista(r.servidores, 'servidores', id) }
+    if (r.herramientas !== undefined) throw new Error(`mcps-obligatorios.json: "herramientas" de "${id}" ya no existe: los nombres de servidor (alias) van en "servidores"`)
+    const servidores = lista(r.servidores, 'servidores', id)
+    for (const n of servidores) {
+      if (!SERVIDOR_RE.test(n) || n.includes('__')) throw new Error(`mcps-obligatorios.json: el servidor ${JSON.stringify(n)} de "${id}" debe ser un nombre sin "__" (el texto entre "mcp__" y el siguiente "__")`)
+      const otro = servidorDe.get(n)
+      if (otro !== undefined) throw new Error(`mcps-obligatorios.json: el servidor "${n}" esta en "${otro}" y en "${id}": un nombre de servidor pertenece a un solo MCP`)
+      servidorDe.set(n, id)
+    }
+    return { id, nombre, importante: r.importante === true, sincronizacion: false, servidores }
   })
   return { diasAviso: dias, mcps }
 }
 
-/** Id del MCP al que pertenece una herramienta (`mcp__servidor__herramienta`), o `null`. Gana el prefijo mas largo. */
+/** Nombre del servidor de una herramienta `mcp__<servidor>__<herramienta>`: el texto entre `mcp__` y el siguiente `__`, o `null`. */
+export function servidorDeHerramienta(tool: unknown): string | null {
+  if (typeof tool !== 'string' || !tool.startsWith('mcp__')) return null
+  const resto = tool.slice('mcp__'.length)
+  const fin = resto.indexOf('__')
+  return fin > 0 && resto.length > fin + 2 ? resto.slice(0, fin) : null
+}
+
+/**
+ * Id canonico del MCP al que pertenece una herramienta (`mcp__servidor__herramienta`), o `null`.
+ * Coincidencia EXACTA del nombre de servidor con alguno de los `servidores` de un MCP, nunca por prefijo parcial
+ * (`engram-cloud`, `engramx` o `codebase2` no cuentan como `engram` ni `codebase`). Lo que sale es el id, jamas el alias.
+ */
 export function idDeHerramienta(tool: unknown, mcps: readonly McpDef[]): string | null {
-  if (typeof tool !== 'string') return null
-  let mejor: { id: string; largo: number } | null = null
-  for (const m of mcps) {
-    for (const p of m.herramientas) {
-      if (tool.startsWith(p) && (mejor === null || p.length > mejor.largo)) mejor = { id: m.id, largo: p.length }
-    }
-  }
-  return mejor === null ? null : mejor.id
+  const servidor = servidorDeHerramienta(tool)
+  if (servidor === null) return null
+  return mcps.find((m) => !m.sincronizacion && m.servidores.includes(servidor))?.id ?? null
 }
 
 /** Nombre corto y sin rutas: el ultimo segmento si parece una ruta, sin caracteres de control y acotado. */

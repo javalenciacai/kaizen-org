@@ -627,19 +627,41 @@ def check_pr_abiertos(abiertos: int, excepcion: bool = False) -> List[str]:
     return []
 
 
+# Cada regla exige varias frases distintivas de su CUERPO, no solo su titulo: borrar el cuerpo y dejar el titulo falla.
 REGLAS_TEMPORALES = (
-    ("ttl_clase", "TTL por clase de temporal", "TTL por clase de temporal"),
-    ("registro_estado", "registro de estado con `aborted`", "`aborted: true|false`"),
-    ("umbral_zombis", "umbral de zombis y escalado a Bloque C", "Umbral de zombis"),
+    (
+        "ttl_clase",
+        "TTL por clase de temporal",
+        ("TTL por clase de temporal", "vencen a los **2 d\u00edas**", "vencen a los **7 d\u00edas**", "como **techo**"),
+    ),
+    (
+        "registro_estado",
+        "registro de estado de la limpieza periodica",
+        ("`exit_code`", "`aborted: true|false`", "`freed_mb`", "**FALLIDA**", "m\u00e1s antiguo que **2 periodos**"),
+    ),
+    (
+        "trap_exit",
+        "trap de salida verificable en las suites de proyecto",
+        ("`trap ... EXIT`", "**m\u00e1s viejos de 1 d\u00eda**", "**incumplimiento**"),
+    ),
+    (
+        "umbral_zombis",
+        "umbral de zombis y escalado a Bloque C",
+        ("Umbral de zombis", "**20 o m\u00e1s**", "**escala a Bloque C**", "reinicio controlado y programado"),
+    ),
 )
 
 
 def check_reglas_temporales(flujo_text: str) -> List[str]:
-    """FLUJO-Y-COMPUERTAS.md debe conservar las reglas clave de higiene de temporales y zombis."""
+    """FLUJO-Y-COMPUERTAS.md debe conservar el cuerpo de las reglas de higiene de temporales y zombis."""
     out: List[str] = []
-    for clave, descripcion, marca in REGLAS_TEMPORALES:
-        if marca not in flujo_text:
-            out.append(f"[temporales:{clave}] FLUJO-Y-COMPUERTAS.md debe conservar la regla: {descripcion}")
+    for clave, descripcion, marcas in REGLAS_TEMPORALES:
+        faltan = [m for m in marcas if m not in flujo_text]
+        if faltan:
+            out.append(
+                f"[temporales:{clave}] FLUJO-Y-COMPUERTAS.md debe conservar la regla ({descripcion}); "
+                f"faltan {len(faltan)} de {len(marcas)} frases"
+            )
     return out
 
 
@@ -811,15 +833,44 @@ def run_in_memory_tests() -> int:
         "In-memory test failed: misplaced Sin publicar not detected",
     )
 
-    # Reglas clave de temporales y zombis en FLUJO-Y-COMPUERTAS.md.
-    flujo_ok = "\n".join(marca for _, _, marca in REGLAS_TEMPORALES)
+    # Reglas clave de temporales y zombis: fixture literal e independiente de REGLAS_TEMPORALES.
+    cuerpos = {
+        "ttl_clase": [
+            "**TTL por clase de temporal:** vencen a los **2 d\u00edas**",
+            "vencen a los **7 d\u00edas**; el general queda como **techo**",
+        ],
+        "registro_estado": [
+            "registro con `exit_code`, `aborted: true|false`, `freed_mb`",
+            "la marca **FALLIDA** si es m\u00e1s antiguo que **2 periodos**",
+        ],
+        "trap_exit": [
+            "declara el `trap ... EXIT`",
+            "directorios **m\u00e1s viejos de 1 d\u00eda** son **incumplimiento**",
+        ],
+        "umbral_zombis": [
+            "**Umbral de zombis:** **20 o m\u00e1s** son alerta",
+            "se **escala a Bloque C** para un reinicio controlado y programado",
+        ],
+    }
+    flujo_ok = "\n".join(l for ls in cuerpos.values() for l in ls)
     check(not check_reglas_temporales(flujo_ok), "In-memory test failed: temporales rules rejected")
+    for clave_t, lineas_t in cuerpos.items():
+        for linea_t in lineas_t:
+            quitada = check_reglas_temporales(flujo_ok.replace(linea_t, ""))
+            check(
+                any(f"[temporales:{clave_t}]" in v for v in quitada),
+                f"In-memory test failed: body of {clave_t} removed but not detected",
+            )
+        solo_titulo = flujo_ok
+        for linea_t in lineas_t[1:]:
+            solo_titulo = solo_titulo.replace(linea_t, "")
+        check(
+            any(f"[temporales:{clave_t}]" in v for v in check_reglas_temporales(solo_titulo)),
+            f"In-memory test failed: {clave_t} accepted with only its first line",
+        )
     check(
-        all(
-            any(f"[temporales:{clave}]" in v for v in check_reglas_temporales(flujo_ok.replace(marca, "")))
-            for clave, _, marca in REGLAS_TEMPORALES
-        ),
-        "In-memory test failed: missing temporales rule not detected",
+        len(check_reglas_temporales("")) == len(cuerpos),
+        "In-memory test failed: empty FLUJO text must fail every temporales rule",
     )
 
     # Version vigente: CHANGELOG, README y nota de version coinciden.

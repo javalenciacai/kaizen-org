@@ -10,7 +10,7 @@ Los temporales ya no tienen un solo TTL. Los artefactos de verificación de una 
 
 Toda limpieza automática periódica escribe en cada corrida, incluso si aborta por tiempo de espera, un registro con `exit_code`, `aborted: true|false`, `freed_mb` y fecha. El diagnóstico diario la marca como FALLIDA si la última corrida abortó o el registro es más antiguo que 2 periodos, y una limpieza que aborta sin borrar no cuenta como limpieza.
 
-Con 20 o más procesos zombi el diagnóstico levanta una alerta y, si el supervisor persistente sigue sin recolectar a sus hijos tras avisar a su responsable, lo escala a Bloque C para un reinicio controlado y programado, con aviso previo y comprobación posterior.
+Con 20 o más procesos zombi el diagnóstico levanta una alerta y, si el padre es un supervisor persistente que sigue sin recolectar a sus hijos tras avisar a su responsable, lo escala a Bloque C para un reinicio controlado y programado, con aviso previo y comprobación posterior.
 
 `python3 scripts/check_kaizen.py` verifica ahora que estas reglas clave existan en `FLUJO-Y-COMPUERTAS.md`.
 

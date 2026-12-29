@@ -21,7 +21,7 @@ Registro de versiones del Manual Corporativo de `kaizen-org`. El detalle de cada
 
 - Los temporales vencen por clase: artefactos de verificación de una corrida a 2 días, marcadores y estado de sesión a 7, instaladores superados al actualizar, y el TTL de 30 días queda como techo. Los proyectos que generan temporales de pruebas declaran el `trap ... EXIT` de sus suites y el diagnóstico cuenta como incumplimiento los directorios de prueba de más de 1 día (señal para el Item del proyecto, no borrado ciego).
 - Toda limpieza automática periódica escribe en cada corrida, también si aborta por tiempo de espera, un registro con `exit_code`, `aborted`, `freed_mb` y fecha; el diagnóstico diario la marca FALLIDA si la última corrida abortó o el registro tiene más de 2 periodos, y una limpieza que aborta sin borrar no cuenta como limpieza.
-- 20 o más procesos zombi son alerta y se escalan a Bloque C para un reinicio controlado y programado del supervisor, con aviso. `scripts/check_kaizen.py` comprueba que esas reglas existan en `FLUJO-Y-COMPUERTAS.md`. [Nota de versión](release-notes/2026-12-29-kaizen-org-v0.5.21.md).
+- 20 o más procesos zombi son alerta y, si el padre es un supervisor persistente que sigue sin recolectar a sus hijos tras avisar a su responsable, se escala a Bloque C para su reinicio controlado y programado, con aviso. `scripts/check_kaizen.py` comprueba que esas reglas existan en `FLUJO-Y-COMPUERTAS.md`. [Nota de versión](release-notes/2026-12-29-kaizen-org-v0.5.21.md).
 
 ## v0.5.20 · 2026-12-26 · Un solo PR abierto por repositorio
 

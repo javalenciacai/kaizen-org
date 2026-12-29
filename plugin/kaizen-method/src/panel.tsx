@@ -1,5 +1,5 @@
 import { Badge, Box, Button, Callout, Card, CodeView, Collapsible, Grid, Heading, KeyValue, RelativeTime, Row, Select, Separator, Skeleton, Stack, Switch, Tab, Table, Tabs, Text, atom, on, plugin, read, set, shell, storage } from 'orca'
-import type { CicloVista, EstadoFlota, EstadoMcps, FilaMcp, EstadoNodos, EstadoPanel, EstadoRemoto, PluginRemoto } from './protocol'
+import type { CicloVista, EstadoFlota, EstadoMcps, FilaMcp, FilaSync, EstadoNodos, EstadoPanel, EstadoRemoto, PluginRemoto } from './protocol'
 import { ENTREGAS, VERSION_VIGENTE } from './pulso'
 import './protocol'
 
@@ -443,6 +443,43 @@ function FilaDeMcp({ f, dias }: { f: FilaMcp; dias: number }) {
   )
 }
 
+const si = (v: boolean | null): string => (v === null ? '-' : v ? 'sí' : 'no')
+
+function FilaDeSync({ f }: { f: FilaSync }) {
+  const tono = f.estado === 'ok' ? 'success' : f.estado === 'alerta' ? 'danger' : 'warning'
+  const etiqueta = f.estado === 'ok' ? 'Sincronización sana' : f.estado === 'alerta' ? 'Sincronización con problemas' : 'Sin medir'
+  return (
+    <Card title={f.importante ? `${f.nombre} · muy importante` : f.nombre}>
+      <Stack gap="xs">
+        <Row gap="sm">
+          <Badge tone={tono}>{etiqueta}</Badge>
+        </Row>
+        {f.estado === 'sin-medir' ? (
+          <Callout tone="warning" icon="warning" title="Sin medir en esta máquina">
+            engram cloud no es un MCP: es el destino de sincronización del engram local. Medirlo exige ejecutar el CLI de engram y el plugin no tiene ese permiso todavía (pendiente de aprobación del Owner).
+          </Callout>
+        ) : (
+          <KeyValue
+            label={f.nombre}
+            items={[
+              { label: 'Configurado', value: si(f.configurado) },
+              { label: 'Token listo', value: si(f.tokenListo) },
+              { label: 'Proyectos enrolados', value: f.enrolados === null ? '-' : String(f.enrolados) },
+              { label: 'Último sincronizado', value: f.ultimoSync === null ? 'no lo expone el CLI' : fechaMcp(f.ultimoSync) },
+              { label: 'Comprobado', value: f.comprobadoEn === null ? '-' : fechaMcp(f.comprobadoEn) }
+            ]}
+          />
+        )}
+        {f.estado === 'alerta' ? (
+          <Callout tone="danger" icon="warning" title="Revisar engram cloud">
+            Rojo si no está configurado, no tiene token o no hay proyectos enrolados. Nunca se muestra la URL del servidor ni el token.
+          </Callout>
+        ) : null}
+      </Stack>
+    </Card>
+  )
+}
+
 function McpObligatorios({ datos, esRemoto }: { datos: EstadoMcps | null; esRemoto: boolean }) {
   if (datos === null) {
     return read(falloMcps) !== null ? (
@@ -478,6 +515,9 @@ function McpObligatorios({ datos, esRemoto }: { datos: EstadoMcps | null; esRemo
       )}
       {datos.filas.map((f) => (
         <FilaDeMcp key={f.id} f={f} dias={datos.diasAviso} />
+      ))}
+      {datos.sincronizacion.map((f) => (
+        <FilaDeSync key={f.id} f={f} />
       ))}
       <Collapsible title="Registro de esta máquina (para consolidar)" defaultOpen={false}>
         <CodeView label="Registro de uso de MCP" language="json" code={datos.registro} wrap maxHeight="md" />

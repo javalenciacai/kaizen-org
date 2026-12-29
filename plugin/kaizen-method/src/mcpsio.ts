@@ -8,6 +8,11 @@ export type DepsMcps = {
   leerConfig?: () => string
   /** Nombres de los servidores MCP configurados en esta maquina, o `null` si no se pudo leer. Solo nombres. */
   servidores?: () => ReadonlySet<string> | null
+  /**
+   * Medida de la sincronizacion de engram cloud (solo booleanos y conteos), o `null` si no se pudo medir.
+   * No tiene valor por defecto: obtenerla exige ejecutar el CLI `engram` (Bloque C, pendiente del Owner). Ver el README.
+   */
+  sincronizacion?: () => Promise<unknown>
   /** Nombre del equipo, como respaldo del alias. */
   equipo?: () => string
   ahora?: () => number

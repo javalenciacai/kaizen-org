@@ -476,7 +476,10 @@ const MCPS = {
   diasAviso: 7,
   filas: [
     { id: 'codebase', nombre: 'codebase-memory-mcp', importante: true, estado: 'reciente', at: Date.UTC(2026, 11, 28, 15, 0), proyecto: 'kaizen-org', disponible: true },
-    { id: 'engram-cloud', nombre: 'engram (cloud)', importante: true, estado: 'sin-uso', at: null, proyecto: null, disponible: false }
+    { id: 'engram-local', nombre: 'engram (local)', importante: true, estado: 'sin-uso', at: null, proyecto: null, disponible: false }
+  ],
+  sincronizacion: [
+    { id: 'engram-cloud', nombre: 'engram cloud (sincronizacion)', importante: true, estado: 'alerta', configurado: true, tokenListo: true, enrolados: 0, ultimoSync: null, comprobadoEn: Date.UTC(2026, 11, 28, 15, 0) }
   ],
   registro: '{"esquema":"kaizen.uso-mcp/1"}',
   error: null
@@ -497,4 +500,21 @@ test('MCP obligatorios: muestra ultimo uso y proyecto, y marca en rojo el que no
 test('MCP obligatorios: una lista ilegible se muestra como error, no como lista vacia', async () => {
   panel = await montar(estadoDe(), FLOTA, { 'kaizen.mcps': () => ({ ...MCPS, filas: [], error: 'No se pudo leer la lista de MCP obligatorios: x' }) }, { plugin: { 'kaizen.pestana': 'mcps' } })
   assert.match(texto(panel), /Lista de MCP obligatorios ilegible/)
+})
+
+test('MCP obligatorios: engram cloud se muestra como salud de sincronizacion, en rojo sin proyectos enrolados, sin URL ni token', async () => {
+  panel = await montar(estadoDe(), FLOTA, { 'kaizen.mcps': () => MCPS }, { plugin: { 'kaizen.pestana': 'mcps' } })
+  const t = texto(panel)
+  assert.match(t, /engram cloud \(sincronizacion\)/)
+  assert.match(t, /Sincronización con problemas/)
+  assert.match(t, /Proyectos enrolados/)
+  assert.match(t, /Token listo/)
+  assert.match(t, /no lo expone el CLI/)
+  assert.equal(/ENGRAM_CLOUD/.test(t), false)
+})
+
+test('MCP obligatorios: engram cloud sin fuente de medida sale sin medir y explica el permiso pendiente', async () => {
+  const sync = { ...MCPS.sincronizacion[0]!, estado: 'sin-medir', configurado: null, tokenListo: null, enrolados: null, comprobadoEn: null }
+  panel = await montar(estadoDe(), FLOTA, { 'kaizen.mcps': () => ({ ...MCPS, sincronizacion: [sync] }) }, { plugin: { 'kaizen.pestana': 'mcps' } })
+  assert.match(texto(panel), /Sin medir en esta máquina/)
 })

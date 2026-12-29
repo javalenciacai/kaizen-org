@@ -486,6 +486,14 @@ export const LITERALES_NO_ORDEN: readonly { categoria: string; valores: readonly
     valores: ["${}${}bin${}orca.exe", "app.asar", "app.asar.unpacked", "function"]
   },
   {
+    categoria: "salud de la sincronizacion de engram cloud (mcps.ts, protocol.ts): estados y tipo `boolean`",
+    valores: ["alerta", "sin-medir", "boolean"]
+  },
+  {
+    categoria: "expresion",
+    valores: ["^\\s*Cloud status:\\s*configured\\b", "^\\s*Auth status:\\s*ready\\b", "^\\s*Project enrollment:\\s*(.*)$", "^not enrolled\\b", "^enrolled\\b"]
+  },
+  {
     categoria: "MCP obligatorios (mcps.ts, mcpsio.ts, worker.ts, protocol.ts): hook de uso, clave de almacenamiento, estados, esquema y lectura de la lista curada",
     valores: ["agent.tool.after", "kaizen.mcps", "usoMcp", "maquina", "herramientas", "servidores", "sin proyecto", "kaizen.uso-mcp/1", "sin-uso", "antiguo", "reciente", "./mcps", "./mcpsio", "node:path", "../mcps-obligatorios.json", "${}${}.claude.json"]
   },

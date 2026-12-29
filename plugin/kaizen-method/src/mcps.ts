@@ -2,13 +2,18 @@
 // Privacidad: del uso solo se conserva el id del MCP, la fecha-hora, un nombre corto de proyecto y el alias de la maquina.
 // Nunca el input ni el output de la herramienta, ni prompts, ni rutas.
 
+/** Valores de `tipo` en la lista curada: `false` es un MCP (se mide por el uso de sus herramientas); `true` es `sincronizacion` (no es un MCP, p. ej. engram cloud: se mide como salud de la sincronizacion). */
+const TIPOS: Record<string, boolean> = { mcp: false, sincronizacion: true }
+
 export type McpDef = {
   id: string
   nombre: string
   importante: boolean
-  /** Prefijos de nombre de herramienta que cuentan como uso: `mcp__<servidor>__`. */
+  /** Entrada de `tipo: "sincronizacion"`: no es un MCP y no se mide por prefijo de herramienta. */
+  sincronizacion: boolean
+  /** Prefijos de nombre de herramienta que cuentan como uso: `mcp__<servidor>__`. Vacio en `sincronizacion`. */
   herramientas: string[]
-  /** Nombres con los que el MCP suele estar configurado en la maquina (para el aviso de disponibilidad). */
+  /** Nombres con los que el MCP suele estar configurado en la maquina (para el aviso de disponibilidad). Vacio en `sincronizacion`. */
   servidores: string[]
 }
 
@@ -49,9 +54,16 @@ export function parsearConfig(texto: string): ConfigMcps {
     if (vistos.has(id)) throw new Error(`mcps-obligatorios.json: id repetido "${id}"`)
     vistos.add(id)
     if (typeof r.nombre !== 'string' || r.nombre.trim() === '') throw new Error(`mcps-obligatorios.json: falta "nombre" en "${id}"`)
+    const nombre = r.nombre.trim().slice(0, MAX_NOMBRE)
+    const esSync = r.tipo === undefined ? false : typeof r.tipo === 'string' && Object.hasOwn(TIPOS, r.tipo) ? TIPOS[r.tipo] : null
+    if (esSync === null) throw new Error(`mcps-obligatorios.json: "tipo" de "${id}" debe ser "mcp" o "sincronizacion"`)
+    if (esSync) {
+      if (r.herramientas !== undefined || r.servidores !== undefined) throw new Error(`mcps-obligatorios.json: "${id}" es de tipo "sincronizacion" y no lleva "herramientas" ni "servidores"`)
+      return { id, nombre, importante: r.importante === true, sincronizacion: true, herramientas: [], servidores: [] }
+    }
     const herramientas = lista(r.herramientas, 'herramientas', id)
     for (const p of herramientas) if (!PREFIJO_RE.test(p)) throw new Error(`mcps-obligatorios.json: el prefijo ${JSON.stringify(p)} de "${id}" debe ser mcp__<servidor>__`)
-    return { id, nombre: r.nombre.trim().slice(0, MAX_NOMBRE), importante: r.importante === true, herramientas, servidores: lista(r.servidores, 'servidores', id) }
+    return { id, nombre, importante: r.importante === true, sincronizacion: false, herramientas, servidores: lista(r.servidores, 'servidores', id) }
   })
   return { diasAviso: dias, mcps }
 }
@@ -137,4 +149,61 @@ export type EstadoUso = 'sin-uso' | 'antiguo' | 'reciente'
 export function estadoDeUso(uso: { at: number } | undefined, ahora: number, diasAviso: number): EstadoUso {
   if (uso === undefined) return 'sin-uso'
   return ahora - uso.at > diasAviso * 86_400_000 ? 'antiguo' : 'reciente'
+}
+
+// ---- Salud de la sincronizacion (engram cloud) -------------------------------------------------------------------------
+// engram cloud no es un MCP: es el destino de sincronizacion del engram local (`engram cloud status`). De esa salida solo se
+// conservan booleanos y conteos. Jamas se lee, guarda, muestra ni registra la URL del servidor ni el token: el parser solo busca
+// tres lineas por su rotulo y descarta el resto del texto.
+
+export type MedidaSync = {
+  /** El destino cloud esta configurado. */
+  configurado: boolean
+  /** El token esta listo (solo el booleano). */
+  tokenListo: boolean
+  /** Cantidad de proyectos enrolados. */
+  enrolados: number
+  /** Epoch ms de la ultima sincronizacion, si el CLI la expone; `null` si no. */
+  ultimoSync: number | null
+}
+
+export type EstadoSync = 'ok' | 'alerta' | 'sin-medir'
+
+/** Lo unico que se extrae de una salida de `engram cloud status [--project X]`. `enrolado`: `null` si esa salida no lo dice. */
+export type LecturaStatus = { configurado: boolean; tokenListo: boolean; enrolado: boolean | null }
+
+/** Parsea una salida de `engram cloud status` y la descarta: devuelve solo tres booleanos, sin copiar ninguna otra parte del texto. */
+export function parsearSalidaStatus(salida: unknown): LecturaStatus {
+  const t = typeof salida === 'string' ? salida : ''
+  const configurado = /^\s*Cloud status:\s*configured\b/im.test(t)
+  const tokenListo = /^\s*Auth status:\s*ready\b/im.test(t)
+  const linea = /^\s*Project enrollment:\s*(.*)$/im.exec(t)?.[1] ?? ''
+  const enrolado = /^not enrolled\b/i.test(linea) ? false : /^enrolled\b/i.test(linea) ? true : null
+  return { configurado, tokenListo, enrolado }
+}
+
+/** Une las lecturas (una por proyecto consultado) en la medida minima. `ultimoSync` es `null`: el CLI actual no lo expone. */
+export function medidaDeLecturas(lecturas: readonly LecturaStatus[]): MedidaSync {
+  return {
+    configurado: lecturas.length > 0 && lecturas.every((l) => l.configurado),
+    tokenListo: lecturas.length > 0 && lecturas.every((l) => l.tokenListo),
+    enrolados: lecturas.filter((l) => l.enrolado === true).length,
+    ultimoSync: null
+  }
+}
+
+/** Normaliza lo que entregue una fuente de medida: solo dos booleanos, un entero >= 0 y una fecha o `null`; cualquier otro campo se descarta. */
+export function medidaValida(v: unknown): MedidaSync | null {
+  if (v === null || typeof v !== 'object') return null
+  const o = v as { configurado?: unknown; tokenListo?: unknown; enrolados?: unknown; ultimoSync?: unknown }
+  if (typeof o.configurado !== 'boolean' || typeof o.tokenListo !== 'boolean') return null
+  const enrolados = typeof o.enrolados === 'number' && Number.isInteger(o.enrolados) && o.enrolados >= 0 ? o.enrolados : 0
+  const ultimoSync = typeof o.ultimoSync === 'number' && Number.isFinite(o.ultimoSync) ? o.ultimoSync : null
+  return { configurado: o.configurado, tokenListo: o.tokenListo, enrolados, ultimoSync }
+}
+
+/** Rojo (`alerta`) si no esta configurado, no hay token o no hay proyectos enrolados; `sin-medir` si no hay medida. */
+export function estadoDeSync(m: MedidaSync | null): EstadoSync {
+  if (m === null) return 'sin-medir'
+  return m.configurado && m.tokenListo && m.enrolados > 0 ? 'ok' : 'alerta'
 }

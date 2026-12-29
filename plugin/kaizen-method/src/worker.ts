@@ -5,8 +5,8 @@ import { resumenDeReglas } from './reglas'
 import { crearCli, sanearMotivo, type DepsCli } from './cli'
 import { registrarRemoto } from './remoto'
 import { hostname } from 'node:os'
-import type { CicloVista, EstadoFlota, EstadoMcps, EstadoPanel, FilaFlota, FilaMcp, VetoVista } from './protocol'
-import { ESQUEMA_REGISTRO, anotarUso, estadoDeUso, idDeHerramienta, nombreCorto, parsearConfig, registroValido, registroVacio, soloVigentes, type ConfigMcps, type RegistroUso } from './mcps'
+import type { CicloVista, EstadoFlota, EstadoMcps, EstadoPanel, FilaFlota, FilaMcp, FilaSync, VetoVista } from './protocol'
+import { ESQUEMA_REGISTRO, anotarUso, estadoDeSync, estadoDeUso, idDeHerramienta, medidaValida, nombreCorto, parsearConfig, registroValido, registroVacio, soloVigentes, type ConfigMcps, type RegistroUso } from './mcps'
 import { leerConfigPorDefecto, servidoresPorDefecto, type DepsMcps } from './mcpsio'
 
 const PROYECTO_POR_DEFECTO = 'kaizen-org'
@@ -252,8 +252,8 @@ export default function activate(orca: OrcaWorkerApi, deps: DepsCli & { mcps?: D
     await Promise.all([usoCargado, aliasListo, cola])
     const completo: RegistroUso = { ...usoMcp, maquina: aliasMaquina, esquema: ESQUEMA_REGISTRO }
     // Lo exportado solo lleva los MCP vigentes de la lista curada; sin lista legible no se exporta ninguno.
-    const registro = soloVigentes(completo, new Set(configMcps?.mcps.map((m) => m.id) ?? []))
-    if (configMcps === null) return { maquina: aliasMaquina, diasAviso: 7, filas: [], registro: JSON.stringify(registro, null, 2), error: errorMcps }
+    const registro = soloVigentes(completo, new Set(configMcps?.mcps.filter((m) => !m.sincronizacion).map((m) => m.id) ?? []))
+    if (configMcps === null) return { maquina: aliasMaquina, diasAviso: 7, filas: [], sincronizacion: [], registro: JSON.stringify(registro, null, 2), error: errorMcps }
     let servidores: ReadonlySet<string> | null = null
     try {
       servidores = (dm.servidores ?? servidoresPorDefecto)()
@@ -261,7 +261,7 @@ export default function activate(orca: OrcaWorkerApi, deps: DepsCli & { mcps?: D
       servidores = null
     }
     const t = ahora()
-    const filas: FilaMcp[] = configMcps.mcps.map((m) => {
+    const filas: FilaMcp[] = configMcps.mcps.filter((m) => !m.sincronizacion).map((m) => {
       const uso = registro.mcps[m.id]
       const configurado = servidores === null ? null : m.servidores.some((n) => servidores.has(n))
       return {
@@ -274,7 +274,31 @@ export default function activate(orca: OrcaWorkerApi, deps: DepsCli & { mcps?: D
         disponible: uso !== undefined ? true : configurado
       }
     })
-    return { maquina: aliasMaquina, diasAviso: configMcps.diasAviso, filas, registro: JSON.stringify(registro, null, 2), error: null }
+    // Sincronizacion (engram cloud): se mide al abrir el panel y no se guarda nada; solo booleanos, un conteo y la hora de la comprobacion.
+    // Si la fuente falla no se usa su mensaje (podria llevar una URL): queda `sin-medir`.
+    const sincronizacion: FilaSync[] = []
+    for (const m of configMcps.mcps.filter((x) => x.sincronizacion)) {
+      let medida = null
+      if (dm.sincronizacion !== undefined) {
+        try {
+          medida = medidaValida(await dm.sincronizacion())
+        } catch {
+          medida = null
+        }
+      }
+      sincronizacion.push({
+        id: m.id,
+        nombre: m.nombre,
+        importante: m.importante,
+        estado: estadoDeSync(medida),
+        configurado: medida?.configurado ?? null,
+        tokenListo: medida?.tokenListo ?? null,
+        enrolados: medida?.enrolados ?? null,
+        ultimoSync: medida?.ultimoSync ?? null,
+        comprobadoEn: medida === null ? null : t
+      })
+    }
+    return { maquina: aliasMaquina, diasAviso: configMcps.diasAviso, filas, sincronizacion, registro: JSON.stringify(registro, null, 2), error: null }
   })
 
   // Activacion explicita y posterior a la importacion del bot: esta via SI deja el ciclo activo.

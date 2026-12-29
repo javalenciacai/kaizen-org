@@ -110,10 +110,28 @@ export type FilaMcp = {
   disponible: boolean | null
 }
 
+/** Salud de la sincronizacion (engram cloud). Solo booleanos y conteos: nunca la URL del servidor ni el token. */
+export type FilaSync = {
+  id: string
+  nombre: string
+  importante: boolean
+  /** `alerta`: sin configurar, sin token o sin proyectos enrolados; `sin-medir`: esta maquina no tiene fuente de medida. */
+  estado: 'ok' | 'alerta' | 'sin-medir'
+  configurado: boolean | null
+  tokenListo: boolean | null
+  enrolados: number | null
+  /** Epoch ms de la ultima sincronizacion, solo si el CLI la expone. */
+  ultimoSync: number | null
+  /** Epoch ms de esta comprobacion (no se guarda), o `null` si no se midio. */
+  comprobadoEn: number | null
+}
+
 export type EstadoMcps = {
   maquina: string
   diasAviso: number
   filas: FilaMcp[]
+  /** Entradas de tipo `sincronizacion` de la lista curada (engram cloud). */
+  sincronizacion: FilaSync[]
   /** Registro de esta maquina en el formato consolidable (sin contenido, sin rutas). */
   registro: string
   /** No se pudo leer o validar mcps-obligatorios.json: no hay lista y el motivo va aqui. */

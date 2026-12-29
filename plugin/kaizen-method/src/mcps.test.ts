@@ -2,7 +2,7 @@ import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { readFileSync } from 'node:fs'
 import activar from './worker'
 import type { DepsMcps } from './mcpsio'
-import { anotarUso, consolidar, estadoDeUso, idDeHerramienta, nombreCorto, parsearConfig, registroValido, registroVacio, soloVigentes } from './mcps'
+import { anotarUso, consolidar, estadoDeSync, estadoDeUso, idDeHerramienta, medidaDeLecturas, medidaValida, nombreCorto, parsearConfig, parsearSalidaStatus, registroValido, registroVacio, soloVigentes } from './mcps'
 import type { EstadoMcps } from './protocol'
 
 // Las rutas privadas de prueba se arman por partes: el repo no puede contener ninguna literal.
@@ -47,6 +47,8 @@ test('parsearConfig rechaza lo mal formado con un mensaje claro', () => {
   assert.match(con((o) => { o.mcps[0]!.herramientas = ['engram'] }), /mcp__<servidor>__/)
   assert.match(con((o) => { o.mcps[0]!.servidores = [] }), /servidores/)
   assert.match(con((o) => { o.mcps = [] }), /lista no vacia/)
+  assert.match(con((o) => { o.mcps[0]!.tipo = 'otro' }), /"tipo"/)
+  assert.match(con((o) => { o.mcps[2]!.herramientas = ['mcp__engram-cloud__'] }), /sincronizacion/)
   assert.throws(() => parsearConfig('{no es json'), /JSON valido/)
 })
 
@@ -54,7 +56,7 @@ test('idDeHerramienta: el prefijo exacto con guiones bajos finales, sin confundi
   const { mcps } = parsearConfig(CONFIG)
   assert.equal(idDeHerramienta('mcp__engram__mem_save', mcps), 'engram-local')
   assert.equal(idDeHerramienta('mcp__plugin_engram_engram__mem_search', mcps), 'engram-local')
-  assert.equal(idDeHerramienta('mcp__engram-cloud__mem_save', mcps), 'engram-cloud')
+  assert.equal(idDeHerramienta('mcp__engram-cloud__mem_save', mcps), null, 'engram cloud ya no es un MCP con prefijo')
   assert.equal(idDeHerramienta('mcp__codebase-memory-mcp__search_graph', mcps), 'codebase')
   assert.equal(idDeHerramienta('mcp__railway__list-projects', mcps), null)
   assert.equal(idDeHerramienta('Bash', mcps), null)
@@ -95,13 +97,12 @@ test('estadoDeUso: sin dato es sin-uso; pasado el plazo es antiguo', () => {
   assert.equal(estadoDeUso({ at: T0 - 8 * 86_400_000 }, T0, 7), 'antiguo')
 })
 
-test('sin ningun uso, las tres filas salen sin uso registrado y su disponibilidad sale de la configuracion', async () => {
+test('sin ningun uso, las dos filas de MCP salen sin uso registrado y su disponibilidad sale de la configuracion', async () => {
   const { worker } = await montar({ servidores: ['engram'] })
   const e = await leer(worker)
   assert.deepEqual(e.filas.map((f) => [f.id, f.estado, f.at, f.proyecto, f.disponible]), [
     ['codebase', 'sin-uso', null, null, false],
-    ['engram-local', 'sin-uso', null, null, true],
-    ['engram-cloud', 'sin-uso', null, null, false]
+    ['engram-local', 'sin-uso', null, null, true]
   ])
   assert.equal(e.maquina, 'equipo-uno')
   await worker.deactivate()
@@ -124,7 +125,7 @@ test('agent.tool.after registra el uso del MCP con hora, proyecto corto y maquin
   assert.deepEqual([cb.estado, cb.at, cb.proyecto, cb.disponible], ['reciente', T0, 'kaizen-org', true])
   assert.deepEqual(Object.keys(cb).sort(), ['at', 'disponible', 'estado', 'id', 'importante', 'nombre', 'proyecto'])
   assert.equal(e.filas.find((f) => f.id === 'engram-local')!.estado, 'reciente')
-  assert.equal(e.filas.find((f) => f.id === 'engram-cloud')!.estado, 'sin-uso')
+  assert.equal(e.filas.find((f) => f.id === 'engram-cloud'), undefined, 'engram cloud no es un MCP: no tiene fila de uso')
   const ultimo = ((await host.callsOf('storage.set')) as { key: string; value: { esquema: string; maquina: string; mcps: Record<string, object> } }[]).filter((c) => c.key === 'usoMcp').at(-1)!.value
   assert.deepEqual(Object.keys(ultimo).sort(), ['esquema', 'maquina', 'mcps'])
   for (const u of Object.values(ultimo.mcps)) assert.deepEqual(Object.keys(u).sort(), ['at', 'proyecto'], 'solo hora y proyecto por MCP')
@@ -250,4 +251,91 @@ test('registroValido rechaza `mcps` como arreglo y consolidar no inventa ids num
   assert.equal(registroValido(conArreglo), null)
   assert.deepEqual(consolidar([conArreglo]), {})
   assert.deepEqual(consolidar([conArreglo, { esquema: 'kaizen.uso-mcp/1', maquina: 'pc', mcps: { codebase: { at: 2, proyecto: 'p' } } }]), { codebase: { at: 2, proyecto: 'p', maquina: 'pc' } })
+})
+
+// ---- engram cloud como salud de sincronizacion --------------------------------------------------------------------------
+const URL_SECRETA = ['https:', '', 'servidor-secreto', 'ejemplo', 'invalid'].join('/')
+const SALIDA = (enrolamiento: string, auth = 'ready (token provided via ENGRAM_CLOUD_TOKEN)') =>
+  `Cloud status: configured (target=cloud)\nServer: ${URL_SECRETA}\nServer source: ENGRAM_CLOUD_SERVER\nAuth status: ${auth}\nProject enrollment: ${enrolamiento}\nLocal daemon: running on port 7437\n`
+
+test('la lista curada declara engram cloud como tipo sincronizacion, sin prefijo de herramienta MCP', () => {
+  const c = parsearConfig(CONFIG).mcps.find((m) => m.id === 'engram-cloud')!
+  assert.deepEqual([c.sincronizacion, c.herramientas, c.servidores], [true, [], []])
+  assert.equal(idDeHerramienta('mcp__engram-cloud__mem_save', parsearConfig(CONFIG).mcps), null)
+})
+
+test('parsearSalidaStatus extrae solo tres booleanos y nunca copia la URL ni el token', () => {
+  const l = parsearSalidaStatus(SALIDA('enrolled (kaizen-org)'))
+  assert.deepEqual(l, { configurado: true, tokenListo: true, enrolado: true })
+  assert.equal(JSON.stringify(l).includes('servidor-secreto'), false)
+  assert.deepEqual(parsearSalidaStatus(SALIDA('not enrolled (kaizen-org)')).enrolado, false)
+  assert.deepEqual(parsearSalidaStatus(SALIDA('not checked (use --project <name>)')).enrolado, null)
+  assert.deepEqual(parsearSalidaStatus(SALIDA('x', 'missing (set ENGRAM_CLOUD_TOKEN)')).tokenListo, false)
+  assert.deepEqual(parsearSalidaStatus('Cloud status: not configured'), { configurado: false, tokenListo: false, enrolado: null })
+  assert.deepEqual(parsearSalidaStatus(undefined), { configurado: false, tokenListo: false, enrolado: null })
+})
+
+test('medidaDeLecturas cuenta proyectos enrolados y estadoDeSync pone rojo sin configurar, sin token o sin enrolados', () => {
+  const ok = { configurado: true, tokenListo: true }
+  const m = medidaDeLecturas([{ ...ok, enrolado: true }, { ...ok, enrolado: false }, { ...ok, enrolado: true }])
+  assert.deepEqual(m, { configurado: true, tokenListo: true, enrolados: 2, ultimoSync: null })
+  assert.equal(estadoDeSync(m), 'ok')
+  assert.equal(estadoDeSync({ ...m, enrolados: 0 }), 'alerta')
+  assert.equal(estadoDeSync({ ...m, tokenListo: false }), 'alerta')
+  assert.equal(estadoDeSync({ ...m, configurado: false }), 'alerta')
+  assert.equal(estadoDeSync(null), 'sin-medir')
+  assert.equal(medidaDeLecturas([]).configurado, false)
+})
+
+test('medidaValida descarta cualquier campo que no sea booleano, conteo o fecha', () => {
+  const m = medidaValida({ configurado: true, tokenListo: true, enrolados: 3, ultimoSync: 5, servidor: URL_SECRETA, token: 'SECRETO-TOKEN' })
+  assert.deepEqual(m, { configurado: true, tokenListo: true, enrolados: 3, ultimoSync: 5 })
+  assert.equal(JSON.stringify(m).includes('SECRETO'), false)
+  assert.equal(medidaValida({ configurado: 'si', tokenListo: true }), null)
+  assert.equal(medidaValida(null), null)
+  assert.deepEqual(medidaValida({ configurado: true, tokenListo: true, enrolados: -1, ultimoSync: 'ayer' }), { configurado: true, tokenListo: true, enrolados: 0, ultimoSync: null })
+})
+
+async function montarSync(sincronizacion?: () => Promise<unknown>) {
+  const host = mockHost({ capabilities: CAPS, results: { 'workspace.list': WS, 'project.list': { projects: [], truncated: false } } as never })
+  const mcps: DepsMcps = { leerConfig: () => CONFIG, servidores: () => new Set(), equipo: () => 'equipo-uno', ahora: () => T0, ...(sincronizacion ? { sincronizacion } : {}) }
+  return { host, worker: await mountWorker(conMcps(mcps), { host, hooks: HOOK_USO }) }
+}
+
+test('sin fuente de medida (permiso pendiente) engram cloud sale sin medir, no sano', async () => {
+  const { worker } = await montarSync()
+  const e = await leer(worker)
+  assert.deepEqual(e.sincronizacion.map((f) => [f.id, f.estado, f.configurado, f.enrolados, f.comprobadoEn]), [['engram-cloud', 'sin-medir', null, null, null]])
+  await worker.deactivate()
+})
+
+test('con medida: muestra configurado, token, enrolados y hora de comprobacion, y no persiste nada', async () => {
+  const { host, worker } = await montarSync(async () => ({ configurado: true, tokenListo: true, enrolados: 2, ultimoSync: null, servidor: URL_SECRETA }))
+  const e = await leer(worker)
+  const f = e.sincronizacion[0]!
+  assert.deepEqual([f.estado, f.configurado, f.tokenListo, f.enrolados, f.ultimoSync, f.comprobadoEn], ['ok', true, true, 2, null, T0])
+  assert.equal(JSON.stringify(e).includes('servidor-secreto'), false)
+  assert.equal(((await host.callsOf('storage.set')) as { key: string }[]).length, 0, 'la medida de sincronizacion no se guarda')
+  await worker.deactivate()
+})
+
+test('sin proyectos enrolados, sin token o sin configurar sale en alerta; si la fuente falla, sin medir sin mostrar su mensaje', async () => {
+  for (const m of [{ configurado: true, tokenListo: true, enrolados: 0 }, { configurado: true, tokenListo: false, enrolados: 2 }, { configurado: false, tokenListo: false, enrolados: 0 }]) {
+    const { worker } = await montarSync(async () => m)
+    assert.equal((await leer(worker)).sincronizacion[0]!.estado, 'alerta')
+    await worker.deactivate()
+  }
+  const { worker } = await montarSync(async () => {
+    throw new Error(`fallo contra ${URL_SECRETA}`)
+  })
+  const e = await leer(worker)
+  assert.equal(e.sincronizacion[0]!.estado, 'sin-medir')
+  assert.equal(JSON.stringify(e).includes('servidor-secreto'), false)
+  await worker.deactivate()
+})
+
+test('el registro exportable no incluye engram cloud', async () => {
+  const { worker } = await montarSync(async () => ({ configurado: true, tokenListo: true, enrolados: 1 }))
+  assert.equal((await leer(worker)).registro.includes('engram-cloud'), false)
+  await worker.deactivate()
 })

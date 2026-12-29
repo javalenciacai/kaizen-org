@@ -231,3 +231,8 @@ A partir de fricciones repetidas y verificadas en entregas cerradas (Items #11, 
 
 40. **Un solo PR abierto por repositorio.** No se abre otro PR hasta que el abierto se integre o se descarte (salvo fallo grave de dinero, acceso o pérdida de datos, declarado en el Item); los hallazgos se corrigen en el mismo PR ([FLUJO-Y-COMPUERTAS.md](FLUJO-Y-COMPUERTAS.md) §6).
     - *Criterio de verificación (próximas 3 entregas):* ningún PR abierto con otro ya abierto en el repositorio salvo excepción declarada, y el máximo, la media y el tiempo de apertura a integración presentes en el diagnóstico.
+
+### Ciclo diario Kaizen #14 → v0.5.21
+
+41. **TTL por clase de temporal, registro de estado de la limpieza y cierre del ciclo de zombis.** Cada clase de temporal vence según su naturaleza (2 días los artefactos de verificación, 7 los marcadores de sesión, 30 como techo), toda limpieza automática periódica registra en cada corrida `exit_code`, `aborted`, `freed_mb` y fecha (una que aborta sin borrar es FALLIDA), los proyectos declaran el `trap ... EXIT` de sus suites y el diagnóstico cuenta como incumplimiento los directorios de prueba de más de 1 día, y 20 o más zombis son alerta con escalado a Bloque C para reiniciar el supervisor ([FLUJO-Y-COMPUERTAS.md](FLUJO-Y-COMPUERTAS.md) §6).
+    - *Criterio de verificación (próximas 3 entregas):* ningún directorio con prefijo de prueba de más de 1 día en el diagnóstico sin Item del proyecto dueño, ninguna limpieza periódica sin registro de estado de su última corrida ni con corrida abortada sin alarma, y ningún recuento de zombis de 20 o más sin escalado a Bloque C.

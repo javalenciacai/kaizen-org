@@ -627,6 +627,22 @@ def check_pr_abiertos(abiertos: int, excepcion: bool = False) -> List[str]:
     return []
 
 
+REGLAS_TEMPORALES = (
+    ("ttl_clase", "TTL por clase de temporal", "TTL por clase de temporal"),
+    ("registro_estado", "registro de estado con `aborted`", "`aborted: true|false`"),
+    ("umbral_zombis", "umbral de zombis y escalado a Bloque C", "Umbral de zombis"),
+)
+
+
+def check_reglas_temporales(flujo_text: str) -> List[str]:
+    """FLUJO-Y-COMPUERTAS.md debe conservar las reglas clave de higiene de temporales y zombis."""
+    out: List[str] = []
+    for clave, descripcion, marca in REGLAS_TEMPORALES:
+        if marca not in flujo_text:
+            out.append(f"[temporales:{clave}] FLUJO-Y-COMPUERTAS.md debe conservar la regla: {descripcion}")
+    return out
+
+
 def run_in_memory_tests() -> int:
     checks = 0
 
@@ -793,6 +809,17 @@ def run_in_memory_tests() -> int:
     check(
         len(misplaced) == 1 and "[changelog:misplaced_unreleased] CHANGELOG.md:5" in misplaced[0],
         "In-memory test failed: misplaced Sin publicar not detected",
+    )
+
+    # Reglas clave de temporales y zombis en FLUJO-Y-COMPUERTAS.md.
+    flujo_ok = "\n".join(marca for _, _, marca in REGLAS_TEMPORALES)
+    check(not check_reglas_temporales(flujo_ok), "In-memory test failed: temporales rules rejected")
+    check(
+        all(
+            any(f"[temporales:{clave}]" in v for v in check_reglas_temporales(flujo_ok.replace(marca, "")))
+            for clave, _, marca in REGLAS_TEMPORALES
+        ),
+        "In-memory test failed: missing temporales rule not detected",
     )
 
     # Version vigente: CHANGELOG, README y nota de version coinciden.
@@ -1246,6 +1273,9 @@ def main() -> int:
             violations.extend(
                 check_manual_version(decoded_files["CHANGELOG.md"], decoded_files["README.md"], note_names)
             )
+
+    if "FLUJO-Y-COMPUERTAS.md" in decoded_files:
+        violations.extend(check_reglas_temporales(decoded_files["FLUJO-Y-COMPUERTAS.md"]))
 
     git_log_raw = run_git(repo_root, ["log", "--format=%H%n%an <%ae>%n%cn <%ce>%n%B"])
     try:

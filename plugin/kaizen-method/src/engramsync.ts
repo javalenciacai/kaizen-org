@@ -2,10 +2,8 @@
 //
 // Superficie (Bloque C, aprobada por el Owner): un unico ejecutable (`engram`), argv fijo y sin shell, sin entrada externa en la linea
 // de comandos salvo un nombre de proyecto validado con una expresion estricta, un proceso a la vez, tiempo y salida acotados.
-// Privacidad: el proceso hijo hereda el entorno (y con el, ENGRAM_CLOUD_TOKEN), asi que la salida se parsea con `parsearSalidaStatus`
+// Privacidad: el proceso hijo recibe un entorno minimo (lista de permitidos, que incluye ENGRAM_CLOUD_TOKEN), asi que la salida se parsea con `parsearSalidaStatus`
 // (tres booleanos) y se descarta en el acto. Nunca se registra, se guarda, se muestra ni viaja en un error: los fallos son genericos.
-import { homedir } from 'node:os'
-import { sep } from 'node:path'
 import { medidaDeLecturas, parsearSalidaStatus, type LecturaStatus, type MedidaSync } from './mcps'
 
 export const MAX_PROYECTOS = 20
@@ -70,42 +68,75 @@ export function crearMedidorSync(deps: DepsSync): () => Promise<MedidaSync | nul
   }
 }
 
-/** Candidatos al ejecutable: `engram` por el PATH y, como respaldo, el de `~/.local/bin` (nunca se muestra ni se registra la ruta). */
-function candidatos(): string[] {
-  const lista = ['engram']
-  try {
-    lista.push(`${homedir()}${sep}.local${sep}bin${sep}engram`)
-  } catch {
-    // sin carpeta personal: solo el PATH
+/** PATH fijo y de sistema que recibe el hijo: nunca el del worker. */
+const PATH_FIJO = '/usr/local/bin:/usr/bin:/bin'
+/** Variables que se copian del entorno del worker al hijo, y solo estas. `ENGRAM_CLOUD_SERVER` y `ENGRAM_CLOUD_TOKEN` son las del destino cloud: el hijo las necesita y el plugin nunca las lee. */
+export const VARIABLES_PERMITIDAS: readonly string[] = ['HOME', 'LANG', 'LC_ALL', 'ENGRAM_CLOUD_SERVER', 'ENGRAM_CLOUD_TOKEN', 'ENGRAM_DATA_DIR', 'ENGRAM_PORT']
+
+/** Entorno del hijo: lista de permitidos, `PATH` fijo y sin comprobacion de actualizaciones. Todo lo demas del entorno del worker se queda fuera. */
+export function entornoDelHijo(origen: Readonly<Record<string, string | undefined>>): Record<string, string> {
+  const env: Record<string, string> = { PATH: PATH_FIJO, ENGRAM_NO_UPDATE_CHECK: '1' }
+  for (const k of VARIABLES_PERMITIDAS) {
+    const v = origen[k]
+    if (typeof v === 'string' && v !== '') env[k] = v
   }
-  return lista
+  return env
 }
 
-/** Ejecutor real: `execFile` sin shell, entrada cerrada, plazo y salida acotados. Los errores son genericos: ni stdout, ni stderr, ni la linea de comandos. */
-export const ejecutarEngram: Ejecutor = async (args) => {
-  const { execFile } = await import('node:child_process')
-  const p = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process
-  const env: Record<string, string> = {}
-  for (const [k, v] of Object.entries(p?.env ?? {})) if (typeof v === 'string') env[k] = v
-  const intentar = (archivo: string): Promise<{ salida: string } | { ausente: true }> =>
+/** Rutas absolutas fijas donde se busca el ejecutable, en este orden. Nunca se recorre el PATH. */
+export function rutasDeEngram(casa: string | null): string[] {
+  const rutas = ['/usr/local/bin/engram', '/usr/bin/engram', '/opt/homebrew/bin/engram']
+  return casa !== null && casa.startsWith('/') ? [`${casa}/.local/bin/engram`, ...rutas] : rutas
+}
+
+/** Resultado de un lanzamiento: lo que entrega `execFile`, sin interpretar. */
+export type ErrorLanzamiento = (Error & { killed?: boolean; code?: unknown; signal?: unknown }) | null
+export type Lanzador = (archivo: string, args: string[], opciones: { cwd: string; env: Record<string, string> }, llamada: (error: ErrorLanzamiento, stdout: string) => void) => { stdin?: { end(): void } | null }
+
+export type DepsEjecutor = {
+  lanzar: Lanzador
+  /** Entorno del worker (solo se copian las variables permitidas). */
+  entorno: Readonly<Record<string, string | undefined>>
+  /** Directorio de trabajo fijo y neutro (el tmp del sistema), nunca el de un proyecto. */
+  cwd: string
+}
+
+/**
+ * Ejecutor: prueba las rutas fijas una a una. SOLO una salida exitosa (sin error: codigo 0, sin senal, sin tiempo agotado, sin tope de
+ * salida excedido) devuelve stdout; cualquier otro resultado rechaza con un mensaje generico y NUNCA usa stdout ni stderr.
+ * Un ejecutable ausente (`ENOENT`) pasa a la ruta siguiente; cualquier otro fallo rechaza sin probar mas rutas.
+ */
+export function crearEjecutor(deps: DepsEjecutor): Ejecutor {
+  const env = entornoDelHijo(deps.entorno)
+  const casa = env.HOME ?? null
+  const intentar = (archivo: string, args: readonly string[]): Promise<{ salida: string } | { ausente: true }> =>
     new Promise((resolve, reject) => {
-      const hijo = execFile(archivo, [...args], { timeout: PLAZO_MS, maxBuffer: MAX_SALIDA, env, windowsHide: true, encoding: 'utf8' }, (error, stdout) => {
+      const hijo = deps.lanzar(archivo, [...args], { cwd: deps.cwd, env }, (error, stdout) => {
         if (error === null) return resolve({ salida: stdout })
-        const e = error as Error & { killed?: boolean; code?: unknown }
-        if (typeof e.code === 'string' && e.code === 'ENOENT') return resolve({ ausente: true })
-        // El CLI puede salir con codigo distinto de cero y aun asi informar: se lee su salida, que quien llama parsea y descarta.
-        if (e.killed !== true && typeof e.code === 'number' && String(stdout).trim() !== '') return resolve({ salida: stdout })
+        if (typeof error.code === 'string' && error.code === 'ENOENT') return resolve({ ausente: true })
         reject(new Error('no se pudo ejecutar engram'))
-      }) as { stdin?: { end(): void } | null }
+      })
       try {
         hijo.stdin?.end()
       } catch {
         // el hijo ya se cerro
       }
     })
-  for (const archivo of candidatos()) {
-    const r = await intentar(archivo)
-    if ('salida' in r) return r.salida
+  return async (args) => {
+    for (const archivo of rutasDeEngram(casa)) {
+      const r = await intentar(archivo, args)
+      if ('salida' in r) return r.salida
+    }
+    throw new Error('engram no esta instalado')
   }
-  throw new Error('engram no esta instalado')
+}
+
+/** Ejecutor real: `execFile` sin shell, entrada cerrada, plazo y salida acotados, cwd neutro y entorno minimo. */
+export const ejecutarEngram: Ejecutor = async (args) => {
+  const { execFile } = await import('node:child_process')
+  const { tmpdir } = await import('node:os')
+  const p = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process
+  const lanzar: Lanzador = (archivo, a, o, llamada) =>
+    execFile(archivo, a, { timeout: PLAZO_MS, maxBuffer: MAX_SALIDA, windowsHide: true, encoding: 'utf8', cwd: o.cwd, env: o.env }, (error, stdout) => llamada(error, stdout))
+  return crearEjecutor({ lanzar, entorno: p?.env ?? {}, cwd: tmpdir() })(args)
 }

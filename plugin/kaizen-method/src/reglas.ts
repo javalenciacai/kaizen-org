@@ -487,7 +487,7 @@ export const LITERALES_NO_ORDEN: readonly { categoria: string; valores: readonly
   },
   {
     categoria: "medida de engram cloud (engramsync.ts, Bloque C): unico ejecutable y argv fijo de solo lectura (`cloud status [--project <nombre>]`), mensajes genericos y modulo",
-    valores: ["engram", "cloud", "status", "--project", "salida no reconocida", "salida", "${}${}.local${}bin${}engram", "./engramsync"]
+    valores: ["engram", "cloud", "status", "--project", "salida no reconocida", "salida", "./engramsync", "/usr/local/bin:/usr/bin:/bin", "HOME", "LANG", "LC_ALL", "ENGRAM_CLOUD_SERVER", "ENGRAM_CLOUD_TOKEN", "ENGRAM_DATA_DIR", "ENGRAM_PORT", "/usr/local/bin/engram", "/usr/bin/engram", "/opt/homebrew/bin/engram", "${}/.local/bin/engram"]
   },
   {
     categoria: "expresion",

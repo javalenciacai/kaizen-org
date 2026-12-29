@@ -1,7 +1,7 @@
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { readFileSync } from 'node:fs'
 import activar from './worker'
-import { crearMedidorSync, ejecutarEngram, nombresDeProyecto, type Ejecutor } from './engramsync'
+import { crearEjecutor, crearMedidorSync, entornoDelHijo, nombresDeProyecto, rutasDeEngram, VARIABLES_PERMITIDAS, type Ejecutor, type Lanzador } from './engramsync'
 import type { EstadoMcps } from './protocol'
 
 const T0 = Date.UTC(2026, 11, 29, 12, 0)
@@ -116,16 +116,74 @@ test('privacidad: un fallo del CLI cuyo mensaje lleva URL y token no se muestra 
   await worker.deactivate()
 })
 
-test('ejecutarEngram real: sin `engram` en el PATH rechaza con un mensaje generico y sin eco de la linea de comandos', async () => {
-  const p = (globalThis as { process: { env: Record<string, string | undefined> } }).process
-  const antes = p.env.PATH
-  const casa = p.env.HOME
-  p.env.PATH = ''
-  p.env.HOME = '/nonexistent-kaizen-test'
-  try {
-    await assert.rejects(ejecutarEngram(['cloud', 'status']), (err: Error) => !/status|cloud|nonexistent/.test(err.message))
-  } finally {
-    p.env.PATH = antes
-    p.env.HOME = casa
+// Las rutas de prueba se arman por partes: el repo no puede contener ninguna ruta privada literal.
+const CASA = ['', 'home', 'alguien'].join('/')
+const CASA2 = ['', 'home', 'ana'].join('/')
+
+// ---- ejecutor: solo una salida exitosa cuenta, rutas fijas, cwd neutro y entorno minimo -----------------------------------------
+type Intento = { archivo: string; args: string[]; cwd: string; env: Record<string, string> }
+function ejecutorFalso(respuesta: (archivo: string) => { error: (Error & { killed?: boolean; code?: unknown; signal?: unknown }) | null; stdout: string }, entorno: Record<string, string | undefined> = { HOME: CASA }) {
+  const intentos: Intento[] = []
+  const lanzar: Lanzador = (archivo, args, o, llamada) => {
+    intentos.push({ archivo, args, cwd: o.cwd, env: o.env })
+    const r = respuesta(archivo)
+    llamada(r.error, r.stdout)
+    return { stdin: { end() {} } }
   }
+  return { intentos, ejecutar: crearEjecutor({ lanzar, entorno, cwd: '/tmp' }) }
+}
+const falla = (extra: object) => Object.assign(new Error(`Command failed: engram cloud status ${URL_FALSA} ${TOKEN_FALSO}`), extra)
+
+test('una salida NO exitosa nunca usa stdout: codigo 1, killed, tiempo agotado, tope excedido y error de lanzamiento dan Sin medir', async () => {
+  const valida = SALIDA(undefined, undefined, 'enrolled (kaizen-org)')
+  const casos: [string, object][] = [
+    ['codigo 1 con stdout valido', { code: 1, killed: false }],
+    ['killed', { code: null, killed: true, signal: 'SIGTERM' }],
+    ['tiempo agotado', { code: null, killed: true, signal: 'SIGTERM' }],
+    ['salida truncada por el tope', { code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER', killed: true }],
+    ['error de lanzamiento', { code: 'EACCES' }],
+    ['terminado por senal', { code: null, signal: 'SIGKILL' }]
+  ]
+  for (const [nombre, e] of casos) {
+    const { ejecutar, intentos } = ejecutorFalso(() => ({ error: falla(e), stdout: valida }))
+    await assert.rejects(ejecutar(['cloud', 'status']), (err: Error) => !/servidor-falso|FALSO|status|cloud/.test(err.message), nombre)
+    assert.equal(intentos.length, 1, `${nombre}: un fallo que no es ENOENT no prueba mas rutas`)
+    const medida = await crearMedidorSync({ ejecutar, proyectos: async () => ['kaizen-org'], ahora: () => T0 })()
+    assert.equal(medida, null, `${nombre}: Sin medir`)
+  }
+})
+
+test('solo el codigo 0 devuelve la salida; ENOENT pasa a la ruta siguiente y sin ejecutable en ninguna rechaza', async () => {
+  const ok = ejecutorFalso((a) => (a.startsWith(`${CASA}/`) ? { error: falla({ code: 'ENOENT' }), stdout: '' } : { error: null, stdout: SALIDA() }))
+  assert.equal(await ok.ejecutar(['cloud', 'status']), SALIDA())
+  assert.deepEqual(ok.intentos.map((i) => i.archivo), [`${CASA}/.local/bin/engram`, '/usr/local/bin/engram'])
+  const nada = ejecutorFalso(() => ({ error: falla({ code: 'ENOENT' }), stdout: '' }))
+  await assert.rejects(nada.ejecutar(['cloud', 'status']), /no esta instalado/)
+  assert.equal(nada.intentos.length, 4)
+})
+
+test('rutas fijas y absolutas, sin PATH; cwd neutro; argv tal cual', async () => {
+  assert.deepEqual(rutasDeEngram(CASA2), [`${CASA2}/.local/bin/engram`, '/usr/local/bin/engram', '/usr/bin/engram', '/opt/homebrew/bin/engram'])
+  assert.deepEqual(rutasDeEngram(null), ['/usr/local/bin/engram', '/usr/bin/engram', '/opt/homebrew/bin/engram'])
+  assert.deepEqual(rutasDeEngram('relativa'), ['/usr/local/bin/engram', '/usr/bin/engram', '/opt/homebrew/bin/engram'])
+  const { ejecutar, intentos } = ejecutorFalso(() => ({ error: null, stdout: SALIDA() }), { HOME: CASA2, PATH: '/ruta/rara:/otra' })
+  await ejecutar(['cloud', 'status', '--project', 'kaizen-org'])
+  assert.ok(intentos.every((i) => i.archivo.startsWith('/') && i.cwd === '/tmp'))
+  assert.deepEqual(intentos[0]!.args, ['cloud', 'status', '--project', 'kaizen-org'])
+  assert.equal(intentos[0]!.env.PATH, '/usr/local/bin:/usr/bin:/bin', 'PATH fijo, no el del worker')
+})
+
+test('entorno del hijo: solo la lista de permitidos; el resto del entorno del worker no pasa', () => {
+  const origen = {
+    HOME: CASA2, LANG: 'es_CO.UTF-8', LC_ALL: undefined, PATH: '/ruta/rara', USER: 'ana', SHELL: '/bin/zsh',
+    ENGRAM_CLOUD_SERVER: URL_FALSA, ENGRAM_CLOUD_TOKEN: TOKEN_FALSO, ENGRAM_DATA_DIR: '/datos', ENGRAM_PORT: '7437',
+    ENGRAM_JWT_SECRET: 'otro-secreto', ENGRAM_DATABASE_URL: 'postgres://x', ENGRAM_HTTP_TOKEN: 'otro', ENGRAM_TOKEN: 'otro',
+    ANTHROPIC_API_KEY: 'sk-falso', GITHUB_TOKEN: 'gh-falso', AWS_SECRET_ACCESS_KEY: 'aws-falso', ORCA_PAIRING_CODE: 'par-falso'
+  }
+  const e = entornoDelHijo(origen)
+  assert.deepEqual(Object.keys(e).sort(), ['ENGRAM_CLOUD_SERVER', 'ENGRAM_CLOUD_TOKEN', 'ENGRAM_DATA_DIR', 'ENGRAM_NO_UPDATE_CHECK', 'ENGRAM_PORT', 'HOME', 'LANG', 'PATH'])
+  assert.equal(e.PATH, '/usr/local/bin:/usr/bin:/bin')
+  assert.equal(e.ENGRAM_NO_UPDATE_CHECK, '1')
+  assert.deepEqual([...VARIABLES_PERMITIDAS].sort(), ['ENGRAM_CLOUD_SERVER', 'ENGRAM_CLOUD_TOKEN', 'ENGRAM_DATA_DIR', 'ENGRAM_PORT', 'HOME', 'LANG', 'LC_ALL'])
+  for (const prohibido of ['otro-secreto', 'postgres', 'sk-falso', 'gh-falso', 'aws-falso', 'par-falso', '/ruta/rara']) assert.equal(JSON.stringify(e).includes(prohibido), false, prohibido)
 })

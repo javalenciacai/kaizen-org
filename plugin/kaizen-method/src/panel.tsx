@@ -3,7 +3,7 @@ import type { CicloVista, EstadoFlota, EstadoMcps, FilaMcp, FilaSync, EstadoNodo
 import { ENTREGAS, VERSION_VIGENTE } from './pulso'
 import './protocol'
 
-export const VERSION_PLUGIN = '0.6.0'
+export const VERSION_PLUGIN = '0.6.1'
 export const URL_NOTAS = 'https://github.com/javalenciacai/kaizen-org/releases'
 
 // Instruccion que se pega en el chat de cualquier bot para que proponga la tarjeta "Crear bot".
@@ -456,7 +456,7 @@ function FilaDeSync({ f }: { f: FilaSync }) {
         </Row>
         {f.estado === 'sin-medir' ? (
           <Callout tone="warning" icon="warning" title="Sin medir en esta máquina">
-            engram cloud no es un MCP: es el destino de sincronización del engram local. Medirlo exige ejecutar el CLI de engram y el plugin no tiene ese permiso todavía (pendiente de aprobación del Owner).
+            engram cloud no es un MCP: es el destino de sincronización del engram local. No se pudo ejecutar `engram cloud status` (el CLI no está instalado, tardó demasiado o respondió otra cosa), así que no se afirma que esté sano.
           </Callout>
         ) : (
           <KeyValue

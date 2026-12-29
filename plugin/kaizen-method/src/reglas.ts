@@ -486,6 +486,14 @@ export const LITERALES_NO_ORDEN: readonly { categoria: string; valores: readonly
     valores: ["${}${}bin${}orca.exe", "app.asar", "app.asar.unpacked", "function"]
   },
   {
+    categoria: "medida de engram cloud (engramsync.ts, Bloque C): unico ejecutable y argv fijo de solo lectura (`cloud status [--project <nombre>]`), mensajes genericos y modulo",
+    valores: ["engram", "cloud", "status", "--project", "salida no reconocida", "salida", "${}${}.local${}bin${}engram", "./engramsync"]
+  },
+  {
+    categoria: "expresion",
+    valores: ["^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$", "^\\s*Cloud status:"]
+  },
+  {
     categoria: "salud de la sincronizacion de engram cloud (mcps.ts, protocol.ts): estados y tipo `boolean`",
     valores: ["alerta", "sin-medir", "boolean"]
   },

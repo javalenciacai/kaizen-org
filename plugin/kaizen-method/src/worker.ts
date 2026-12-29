@@ -7,6 +7,7 @@ import { registrarRemoto } from './remoto'
 import { hostname } from 'node:os'
 import type { CicloVista, EstadoFlota, EstadoMcps, EstadoPanel, FilaFlota, FilaMcp, FilaSync, VetoVista } from './protocol'
 import { ESQUEMA_REGISTRO, anotarUso, estadoDeSync, estadoDeUso, idDeHerramienta, medidaValida, nombreCorto, parsearConfig, registroValido, registroVacio, soloVigentes, type ConfigMcps, type RegistroUso } from './mcps'
+import { crearMedidorSync, ejecutarEngram, nombresDeProyecto } from './engramsync'
 import { leerConfigPorDefecto, servidoresPorDefecto, type DepsMcps } from './mcpsio'
 
 const PROYECTO_POR_DEFECTO = 'kaizen-org'
@@ -180,6 +181,16 @@ export default function activate(orca: OrcaWorkerApi, deps: DepsCli & { mcps?: D
     errorMcps = `No se pudo leer la lista de MCP obligatorios: ${sanearMotivo(String((error as Error)?.message ?? error)).slice(0, 160)}`
     escribir(errorMcps)
   }
+  // engram cloud: medidor real (solo `engram cloud status [--project <nombre>]`); los nombres de proyecto salen de `project.list`.
+  const medidorSync = crearMedidorSync({
+    ejecutar: ejecutarEngram,
+    proyectos: async () => {
+      const { projects } = await orca.host.call('project.list', {})
+      return nombresDeProyecto((Array.isArray(projects) ? projects : []).map((x) => x?.name))
+    },
+    ahora
+  })
+  const fuenteSync = dm.sincronizacion === undefined ? medidorSync : dm.sincronizacion
   let aliasMaquina = ''
   const cargarAlias = async (): Promise<void> => {
     let alias = ''
@@ -279,9 +290,9 @@ export default function activate(orca: OrcaWorkerApi, deps: DepsCli & { mcps?: D
     const sincronizacion: FilaSync[] = []
     for (const m of configMcps.mcps.filter((x) => x.sincronizacion)) {
       let medida = null
-      if (dm.sincronizacion !== undefined) {
+      if (fuenteSync !== null) {
         try {
-          medida = medidaValida(await dm.sincronizacion())
+          medida = medidaValida(await fuenteSync())
         } catch {
           medida = null
         }

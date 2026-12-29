@@ -10,9 +10,10 @@ export type DepsMcps = {
   servidores?: () => ReadonlySet<string> | null
   /**
    * Medida de la sincronizacion de engram cloud (solo booleanos y conteos), o `null` si no se pudo medir.
-   * No tiene valor por defecto: obtenerla exige ejecutar el CLI `engram` (Bloque C, pendiente del Owner). Ver el README.
+   * Sin valor (`undefined`) se usa el medidor real (`engramsync.ts`: ejecuta `engram cloud status`, Bloque C aprobado). `null` lo desactiva
+   * (las pruebas lo usan para no ejecutar nada). Ver el README.
    */
-  sincronizacion?: () => Promise<unknown>
+  sincronizacion?: (() => Promise<unknown>) | null
   /** Nombre del equipo, como respaldo del alias. */
   equipo?: () => string
   ahora?: () => number

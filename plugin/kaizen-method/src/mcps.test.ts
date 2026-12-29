@@ -19,7 +19,7 @@ const despues = (tool: string, extra: object = {}) => ({ agent: 'claude', worksp
 
 async function montar(opciones: { servidores?: string[] | null; storage?: Record<string, unknown>; ahora?: () => number; settings?: Record<string, unknown> } = {}) {
   const host = mockHost({ capabilities: CAPS, results: { 'workspace.list': WS, 'project.list': { projects: [], truncated: false } } as never, storage: (opciones.storage ?? {}) as never, settings: (opciones.settings ?? {}) as never })
-  const mcps = { leerConfig: () => CONFIG, servidores: () => (opciones.servidores === null ? null : new Set(opciones.servidores ?? [])), equipo: () => 'equipo-uno.local', ahora: opciones.ahora ?? (() => T0) }
+  const mcps = { sincronizacion: null, leerConfig: () => CONFIG, servidores: () => (opciones.servidores === null ? null : new Set(opciones.servidores ?? [])), equipo: () => 'equipo-uno.local', ahora: opciones.ahora ?? (() => T0) }
   const worker = await mountWorker(conMcps(mcps), { host, hooks: HOOK_USO })
   return { host, worker }
 }
@@ -298,7 +298,7 @@ test('medidaValida descarta cualquier campo que no sea booleano, conteo o fecha'
 
 async function montarSync(sincronizacion?: () => Promise<unknown>) {
   const host = mockHost({ capabilities: CAPS, results: { 'workspace.list': WS, 'project.list': { projects: [], truncated: false } } as never })
-  const mcps: DepsMcps = { leerConfig: () => CONFIG, servidores: () => new Set(), equipo: () => 'equipo-uno', ahora: () => T0, ...(sincronizacion ? { sincronizacion } : {}) }
+  const mcps: DepsMcps = { leerConfig: () => CONFIG, servidores: () => new Set(), equipo: () => 'equipo-uno', ahora: () => T0, sincronizacion: sincronizacion ?? null }
   return { host, worker: await mountWorker(conMcps(mcps), { host, hooks: HOOK_USO }) }
 }
 

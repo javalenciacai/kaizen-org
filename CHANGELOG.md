@@ -17,6 +17,12 @@ Registro de versiones del Manual Corporativo de `kaizen-org`. El detalle de cada
 - Plugin `kaizen-method` v0.3.0: panel lateral «Kaizen» con el estado del Ciclo de Gobierno semanal, el botón «Activar ciclo semanal» (misma lógica que el comando de la paleta), los últimos 20 vetos del plugin (hora, forma y motivo, en almacenamiento acotado y sin guardar el comando intentado) y la guía para importar el bot Kaizen, que un plugin no puede crear. Pide además el permiso `storage:own`. La nota en preparación declara lo que todavía puede fallar y lo verificado en un Orca real. [Nota en preparación](release-notes/2026-12-18-kaizen-org.md).
 - Plugin `kaizen-method` v0.2.5: el comando «Kaizen: estado del ciclo» informaba de todas las automatizaciones del Orca, también de las ajenas al método; ahora informa solo del Ciclo de Gobierno semanal y, si no existe, dice que no hay ciclo activado y cómo activarlo. El aviso de «activar» sobre un proyecto inexistente señala dónde están los ajustes del plugin.
 
+## v0.5.21 · 2026-12-29 · TTL por clase de temporal, registro de estado de la limpieza y cierre del ciclo de zombis
+
+- Los temporales vencen por clase: artefactos de verificación de una corrida a 2 días, marcadores y estado de sesión a 7, instaladores superados al actualizar, y el TTL de 30 días queda como techo. Los proyectos que generan temporales de pruebas declaran el `trap ... EXIT` de sus suites y el diagnóstico cuenta como incumplimiento los directorios de prueba de más de 1 día (señal para el Item del proyecto, no borrado ciego).
+- Toda limpieza automática periódica escribe en cada corrida, también si aborta por tiempo de espera, un registro con `exit_code`, `aborted`, `freed_mb` y fecha; el diagnóstico diario la marca FALLIDA si la última corrida abortó o el registro tiene más de 2 periodos, y una limpieza que aborta sin borrar no cuenta como limpieza.
+- 20 o más procesos zombi son alerta y se escalan a Bloque C para un reinicio controlado y programado del supervisor, con aviso. `scripts/check_kaizen.py` comprueba que esas reglas existan en `FLUJO-Y-COMPUERTAS.md`. [Nota de versión](release-notes/2026-12-29-kaizen-org-v0.5.21.md).
+
 ## v0.5.20 · 2026-12-26 · Un solo PR abierto por repositorio
 
 - Hay a lo sumo un PR abierto por repositorio: no se abre otro hasta que ese se integre o se descarte, y un repositorio con varios abiertos no abre ninguno hasta terminarlos. La única excepción es un fallo grave de dinero, acceso o pérdida de datos, declarado en el Item antes de abrirlo. Un solo coordinador lleva la cuenta y autoriza.

@@ -515,6 +515,10 @@ export const LITERALES_NO_ORDEN: readonly { categoria: string; valores: readonly
   },
   {
     categoria: "expresion",
+    valores: ["^[\\p{L}\\p{M}\\p{N} ._+()-]+$"]
+  },
+  {
+    categoria: "expresion",
     valores: ["^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$", "^\\s*Cloud status:"]
   },
   {

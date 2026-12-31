@@ -1,10 +1,10 @@
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { readFileSync } from 'node:fs'
 import activar from './worker'
-import { crearLectorHistorial, ventanaDe, type ArchivoHistorial, type DepsHistorial } from './historial'
+import { crearLectorHistorial, usosDeLinea, ventanaDe, type ArchivoHistorial, type DepsHistorial } from './historial'
 import { analizadorCodex, FUENTE_CODEX } from './historialcodex'
-import { crearHistorialCodex, MAX_CUENTAS, raizCodex, raizCuentasCodexOrca, type FsHistorial, type StatArchivo } from './mcpsio'
-import { idDeServidor, parsearConfig } from './mcps'
+import { crearHistorialCodex, MAX_ARCHIVOS, MAX_CUENTAS, raizCodex, raizCuentasCodexOrca, type FsHistorial, type StatArchivo } from './mcpsio'
+import { anotarUso, idDeServidor, nombreCorto, nombreDeProyectoValido, parsearConfig, registroValido, registroVacio } from './mcps'
 import type { EstadoMcps } from './protocol'
 
 const T0 = Date.UTC(2026, 11, 31, 12, 0)
@@ -193,7 +193,10 @@ function fsFalso(nodos: Map<string, Nodo>, reales: Record<string, string> = {}) 
     },
     lstat: async (r) => {
       const n = nodos.get(r)
-      if (n === undefined) throw new Error('no existe')
+      if (n === undefined) {
+        if (dirs.has(r)) return { size: 0, mtimeMs: T0 - DIA, dev: 1, ino: 0, nlink: 2, enlace: false, archivo: false } as unknown as StatArchivo
+        throw new Error('no existe')
+      }
       return stat(n)
     },
     realpath: async (r) => {
@@ -252,7 +255,7 @@ test('historial de Codex confinado: el tope de cuentas, el plazo y la ausencia d
   const l = await h.listar(() => false)
   assert.equal(l.archivos.length, MAX_CUENTAS)
   assert.deepEqual(l.omisiones, { listado: 1 })
-  assert.deepEqual((await h.listar(() => true)).omisiones, { listado: 1, tiempo: 1 })
+  assert.deepEqual((await h.listar(() => true)).omisiones, { tiempo: 1 })
   const vacio = await crearHistorialCodex(fsFalso(new Map()), PROPIA, CUENTAS).listar(() => false)
   assert.deepEqual([vacio.archivos, vacio.omisiones], [[], {}])
 })
@@ -358,5 +361,241 @@ test('sistema de archivos real de Codex: carpeta propia y cuentas de Orca cuenta
     if (previo.x === undefined) delete proc.env.XDG_CONFIG_HOME
     else proc.env.XDG_CONFIG_HOME = previo.x
     await fsp.rm(base, { recursive: true, force: true })
+  }
+})
+
+// ---- privacidad del nombre de proyecto: una sola lista blanca para todo texto derivado de una sesion ------------------------------------------------
+const CENTINELA_TOKEN = ['SENTINEL', 'TOK', 'q7Z2'].join('_')
+const CENTINELA_USUARIO = ['SENTINEL', 'USUARIO', 'k3P9'].join('_')
+const UNIDAD = ['C', ':'].join('')
+const BARRA = String.fromCharCode(92)
+const CWD_HOSTILES = [
+  `https://usuario:${CENTINELA_TOKEN}@servidor.invalido`,
+  `${CENTINELA_USUARIO}@correo.invalido`,
+  `/base/${CENTINELA_USUARIO}@correo.invalido`,
+  `/base/privado/..`,
+  '/base/privado/.',
+  '/base/...',
+  `/base/proyecto?token=${CENTINELA_TOKEN}`,
+  `/base/proyecto#${CENTINELA_TOKEN}`,
+  `/base/clave=${CENTINELA_TOKEN}`,
+  `/base/a:${CENTINELA_TOKEN}`,
+  `/base/"${CENTINELA_TOKEN}"`,
+  `/base/<${CENTINELA_TOKEN}>`,
+  '/base/\u001b[31mproyecto',
+  '/base/linea\nsiguiente',
+  '/base/tab\taqui',
+  '/base/nulo\u0000',
+  `/base/${'x'.repeat(39)}\u202e`,
+  `/base/${'y'.repeat(200)}@z`,
+  `${UNIDAD}${BARRA}Users${BARRA}${CENTINELA_USUARIO}@x`,
+  '   ',
+  ''
+]
+
+test('nombre de proyecto de una sesion: solo pasa un nombre de la lista blanca y todo lo demas es sin proyecto', () => {
+  for (const hostil of CWD_HOSTILES) {
+    assert.equal(nombreCorto(hostil), 'sin proyecto', JSON.stringify(hostil))
+  }
+  for (const valor of [null, undefined, 7, {}, [], ['a/b']]) assert.equal(nombreCorto(valor), 'sin proyecto')
+  for (const [cwd, esperado] of [['/base/mi-proyecto', 'mi-proyecto'], ['/base/Mi Proyecto (2)', 'Mi Proyecto (2)'], ['/base/proyecto_1.2+x', 'proyecto_1.2+x'], ['/base/niño-café', 'niño-café'], [`${UNIDAD}${BARRA}src${BARRA}reportia`, 'reportia'], ['/base/proyecto/', 'proyecto']] as const) assert.equal(nombreCorto(cwd), esperado)
+  assert.equal(nombreCorto('/base/' + 'a'.repeat(100)).length, 40, 'un nombre valido largo se acota')
+  for (const hostil of ['a@b', 'a:b', '..', '.', 'a/b', 'a\nb', `x${CENTINELA_TOKEN}=`, '']) assert.equal(nombreDeProyectoValido(hostil), null, JSON.stringify(hostil))
+  assert.equal(nombreDeProyectoValido('a'.repeat(41)), null)
+  assert.equal(nombreDeProyectoValido('a'.repeat(40)), 'a'.repeat(40))
+})
+
+test('nombre de proyecto en cada punto de entrada y de persistencia: sesiones de Claude Code y Codex, anotacion y registro externo lo pasan por la misma lista blanca', () => {
+  for (const hostil of CWD_HOSTILES) {
+    const claude = JSON.stringify({ type: 'assistant', timestamp: new Date(T0 - DIA).toISOString(), cwd: hostil, message: { content: [{ type: 'tool_use', name: 'mcp__engram__mem_save' }] } })
+    assert.deepEqual(usosDeLinea(claude, MCPS, VENTANA).map((u) => u.proyecto), ['sin proyecto'], JSON.stringify(hostil))
+    for (const tipo of ['session_meta', 'turn_context'] as const) assert.deepEqual(analizar([contexto(tipo, hostil), llamada('engram')]).map((u) => u.proyecto), ['sin proyecto'], JSON.stringify(hostil))
+    assert.equal(anotarUso(registroVacio('equipo'), 'engram-local', T0, hostil).mcps['engram-local']!.proyecto, 'sin proyecto')
+    const externo = registroValido({ esquema: 'kaizen.uso-mcp/1', maquina: hostil, mcps: { 'engram-local': { at: T0, proyecto: hostil } } })!
+    assert.deepEqual([externo.maquina, externo.mcps['engram-local']!.proyecto], ['maquina', 'sin proyecto'])
+  }
+})
+
+test('privacidad de una sesion de Codex hostil: ni el directorio de trabajo, ni la herramienta, ni los argumentos, ni los campos sueltos llegan al almacen, al estado, al registro ni al registro de eventos', async () => {
+  const lineas: string[] = []
+  for (const hostil of CWD_HOSTILES) lineas.push(contexto('turn_context', hostil), llamada('engram', { at: T0 - DIA }))
+  const centinelas = [CENTINELA_TOKEN, CENTINELA_USUARIO, 'servidor.invalido', 'correo.invalido', 'hilo-falso']
+  // Cada campo de la llamada lleva un centinela distinto: ninguno debe salir, aunque el servidor si cuente.
+  const l = JSON.parse(llamada('engram')) as { payload: { thread_id: string; item: { id: string; tool: string; arguments: unknown; result: unknown } } }
+  l.payload.thread_id = `hilo-${CENTINELA_TOKEN}`
+  l.payload.item.id = `id-${CENTINELA_TOKEN}`
+  l.payload.item.tool = `herramienta-${CENTINELA_USUARIO}`
+  l.payload.item.arguments = { cmd: CENTINELA_TOKEN, url: `https://x:${CENTINELA_TOKEN}@y.invalido` }
+  l.payload.item.result = { content: [{ text: CENTINELA_USUARIO }] }
+  lineas.push(JSON.stringify(l))
+  const { host, worker } = await montarWorker(null, { s: { texto: lineas.join('\n') } })
+  const e = (await worker.request('kaizen.mcps', {})) as EstadoMcps
+  assert.equal(e.filas.find((f) => f.id === 'engram-local')!.proyecto, 'sin proyecto')
+  const todo = JSON.stringify([await host.callsOf('storage.set'), e, worker.logs])
+  for (const c of centinelas) assert.equal(todo.includes(c), false, c)
+  await worker.deactivate()
+})
+
+test('proyecto de una sesion abierta en la carpeta personal: el nombre del usuario no cuenta como proyecto', async () => {
+  const host = mockHost({
+    capabilities: ['workspace:read', 'storage:own', 'settings:own'] as never,
+    results: { 'workspace.list': { workspaces: [], truncated: false }, 'project.list': { projects: [], truncated: false } } as never
+  })
+  const d = disco({ s: { texto: [contexto('turn_context', ['', 'base', 'persona-falsa'].join('/')), llamada('engram')].join('\n') } })
+  const mcps = { leerConfig: () => CONFIG, servidores: () => new Set<string>(), equipo: () => 'equipo-uno', ahora: () => T0, sincronizacion: null, historial: null, historialCodex: { listar: d.listar, abrir: d.abrir }, casa: () => ['', 'base', 'persona-falsa'].join('/') }
+  const worker = await mountWorker({ default: (orca: Parameters<typeof activar>[0]) => activar(orca, { mcps }) }, { host, hooks: [{ event: 'agent.tool.after' }] })
+  const e = (await worker.request('kaizen.mcps', {})) as EstadoMcps
+  assert.equal(e.filas.find((f) => f.id === 'engram-local')!.proyecto, 'sin proyecto')
+  assert.equal(JSON.stringify([e, await host.callsOf('storage.set')]).includes('persona-falsa'), false)
+  await worker.deactivate()
+})
+
+// ---- confinamiento de las cuentas de Codex: la raiz queda anclada a la ruta real esperada --------------------------------------------------------------
+type Barrido = { fs: FsHistorial; leidosFuera: string[]; reales: () => number }
+/** Cuentas de Codex con un atacante que, tras `ataqueEn` llamadas a `realpath`, sustituye `home` por un enlace a una carpeta de afuera: todo `realpath` de debajo sale fuera. */
+function cuentaAtacada(ataqueEn: number): Barrido {
+  const dentro = `${CUENTAS}/acct1/${PERFIL}/sessions`
+  const fuera = '/fuera/secreto/sessions'
+  const archivoDentro = dia(dentro, 'rollout-evil')
+  const nodos = new Map<string, Nodo>([[archivoDentro, archivo(llamada('engram'), 1)]])
+  const base = fsFalso(nodos)
+  let llamadas = 0
+  const atacado = (): boolean => llamadas >= ataqueEn
+  const leidosFuera: string[] = []
+  const fs: FsHistorial = {
+    ...base,
+    realpath: async (r) => {
+      llamadas += 1
+      if (atacado() && r.startsWith(`${CUENTAS}/acct1`)) return fuera + r.slice(`${CUENTAS}/acct1/${PERFIL}/sessions`.length)
+      return base.realpath(r)
+    },
+    abrir: async (r) => {
+      const d = await base.abrir(r)
+      return {
+        ...d,
+        leer: async (desde, largo) => {
+          if (atacado()) leidosFuera.push(r)
+          return d.leer(desde, largo)
+        },
+        rutaReal: async () => (atacado() ? fuera + r.slice(dentro.length) : r)
+      }
+    }
+  }
+  return { fs, leidosFuera, reales: () => llamadas }
+}
+
+test('cuentas de Codex: un enlace puesto en cualquier momento del barrido nunca ancla la raiz fuera de la carpeta de cuentas ni deja leer un archivo de afuera', async () => {
+  for (let ataqueEn = 0; ataqueEn <= 40; ataqueEn++) {
+    const b = cuentaAtacada(ataqueEn)
+    const h = crearHistorialCodex(b.fs, PROPIA, CUENTAS)
+    const r = await crearLectorHistorial({ ...h, ahora: () => T0 }, MCPS, FUENTE_CODEX)()
+    assert.deepEqual(b.leidosFuera, [], `ataque en la llamada ${ataqueEn}`)
+    if (ataqueEn < 8) assert.deepEqual(Object.keys(r.usos), [], `ataque temprano ${ataqueEn}`)
+  }
+})
+
+test('cuentas de Codex: la carpeta de cuentas se resuelve una sola vez y una sustitucion posterior por un enlace no acepta cuentas nuevas', async () => {
+  const nodos = new Map<string, Nodo>([[dia(`${CUENTAS}/a/${PERFIL}/sessions`, 'rollout-a'), archivo(llamada('engram'), 1)]])
+  const base = fsFalso(nodos)
+  let cuentasResueltas = 0
+  let sustituida = false
+  const fs: FsHistorial = {
+    ...base,
+    realpath: async (r) => {
+      if (r === CUENTAS) {
+        cuentasResueltas += 1
+        return CUENTAS
+      }
+      if (sustituida && r.startsWith(`${CUENTAS}/`)) return `/fuera${r.slice(CUENTAS.length)}`
+      return base.realpath(r)
+    }
+  }
+  const h = crearHistorialCodex(fs, PROPIA, CUENTAS)
+  assert.equal((await h.listar(() => false)).archivos.length, 1)
+  sustituida = true
+  assert.equal((await h.listar(() => false)).archivos.length, 0)
+  assert.equal(cuentasResueltas, 1)
+})
+
+test('cuentas de Codex: la carpeta propia y una cuenta de Orca que son la misma carpeta se recorren una sola vez', async () => {
+  const nodos = new Map<string, Nodo>([[dia(`${CUENTAS}/a/${PERFIL}/sessions`, 'rollout-a'), archivo(llamada('engram'), 1)]])
+  const h = crearHistorialCodex(fsFalso(nodos), `${CUENTAS}/a/${PERFIL}/sessions`, CUENTAS)
+  const l = await h.listar(() => false)
+  assert.deepEqual([l.archivos.length, l.omisiones], [1, {}])
+})
+
+test('cuentas de Codex: los nombres de cuenta con separadores, puntos o caracteres de control no se recorren', async () => {
+  const hostiles = ['..', '.', '', `a/${PERFIL}`, 'a\\b', 'c\nd', 'e\u0000f', `x${'/'}..`]
+  const pedidos: string[] = []
+  const fs: FsHistorial = {
+    readdir: async (dir) => (dir === CUENTAS ? hostiles.map((name) => ({ name, enlace: false, directorio: true, archivo: false })) : []),
+    lstat: async (r) => {
+      pedidos.push(r)
+      throw new Error('no existe')
+    },
+    realpath: async (r) => {
+      pedidos.push(r)
+      return r
+    },
+    abrir: async () => {
+      throw new Error('no se abre')
+    }
+  }
+  const l = await crearHistorialCodex(fs, PROPIA, CUENTAS).listar(() => false)
+  assert.deepEqual(l.archivos, [])
+  assert.deepEqual(pedidos.filter((r) => r.startsWith(`${CUENTAS}/`)), [])
+})
+
+test('cuentas de Codex: el tope de archivos cuenta la suma de todas las carpetas y lo que sobra se descarta y no se puede abrir', async () => {
+  const nodos = new Map<string, Nodo>()
+  const por = Math.floor(MAX_ARCHIVOS * 0.6)
+  for (let i = 0; i < por; i++) nodos.set(`${PROPIA}/2026/12/31/p${i}.jsonl`, archivo('x', i + 1))
+  for (let i = 0; i < por; i++) nodos.set(`${CUENTAS}/a/${PERFIL}/sessions/2026/12/31/c${i}.jsonl`, archivo('x', por + i + 1))
+  const h = crearHistorialCodex(fsFalso(nodos), PROPIA, CUENTAS)
+  const l = await h.listar(() => false)
+  assert.deepEqual([l.archivos.length, l.omisiones], [MAX_ARCHIVOS, { listado: 1 }])
+  const descartada = [...nodos.keys()].find((r) => !l.archivos.some((a) => a.ruta === r))!
+  assert.equal(await h.abrir(descartada), null)
+})
+
+test('nombres con que Codex expone los MCP: dos MCP que solo difieren en guiones y guiones bajos no atribuyen un nombre que no es exactamente de ninguno', () => {
+  const dos = parsearConfig(JSON.stringify({ version: 1, mcps: [{ id: 'uno', nombre: 'uno', servidores: ['a-b_c'] }, { id: 'dos', nombre: 'dos', servidores: ['a_b-c'] }] })).mcps
+  assert.equal(idDeServidor('a-b_c', dos), 'uno')
+  assert.equal(idDeServidor('a_b-c', dos), 'dos')
+  assert.equal(idDeServidor('a-b-c', dos), null)
+  assert.equal(idDeServidor('a_b_c', dos), null)
+})
+
+// ---- errores cerrados en cada operacion del disco de Codex -----------------------------------------------------------------------------------------------
+test('errores cerrados de Codex: una excepcion con valores centinela en cualquier operacion del disco no llega al estado, al registro de eventos ni al almacen', async () => {
+  const operaciones = ['readdir', 'lstat', 'realpath', 'abrir', 'fstat', 'leer', 'cerrar', 'rutaReal'] as const
+  for (const op of operaciones) {
+    const centinela = `${CENTINELA_TOKEN}-${op}-${CARPETA}`
+    const nodos = new Map<string, Nodo>([[dia(PROPIA, 'rollout-p'), archivo([contexto('session_meta'), llamada('engram')].join('\n'), 1)], [dia(`${CUENTAS}/a/${PERFIL}/sessions`, 'rollout-a'), archivo(llamada('codebase-memory-mcp'), 2)]])
+    const base = fsFalso(nodos)
+    const falla = (): never => {
+      throw new Error(centinela)
+    }
+    const fs: FsHistorial = {
+      readdir: async (d) => (op === 'readdir' ? falla() : base.readdir(d)),
+      lstat: async (r) => (op === 'lstat' ? falla() : base.lstat(r)),
+      realpath: async (r) => (op === 'realpath' ? falla() : base.realpath(r)),
+      abrir: async (r) => {
+        if (op === 'abrir') return falla()
+        const d = await base.abrir(r)
+        return { ...d, fstat: async () => (op === 'fstat' ? falla() : d.fstat()), leer: async (a, b) => (op === 'leer' ? falla() : d.leer(a, b)), cerrar: async () => (op === 'cerrar' ? falla() : d.cerrar()), rutaReal: async () => (op === 'rutaReal' ? falla() : r) }
+      }
+    }
+    const host = mockHost({
+      capabilities: ['workspace:read', 'storage:own', 'settings:own'] as never,
+      results: { 'workspace.list': { workspaces: [], truncated: false }, 'project.list': { projects: [], truncated: false } } as never
+    })
+    const h = crearHistorialCodex(fs, PROPIA, CUENTAS)
+    const mcps = { leerConfig: () => CONFIG, servidores: () => new Set<string>(), equipo: () => 'equipo-uno', ahora: () => T0, sincronizacion: null, historial: null, historialCodex: { listar: h.listar, abrir: h.abrir } }
+    const worker = await mountWorker({ default: (orca: Parameters<typeof activar>[0]) => activar(orca, { mcps }) }, { host, hooks: [{ event: 'agent.tool.after' }] })
+    const e = (await worker.request('kaizen.mcps', {})) as EstadoMcps
+    const todo = JSON.stringify([e, worker.logs, await host.callsOf('storage.set')])
+    for (const privado of [CENTINELA_TOKEN, 'privado', 'ana']) assert.equal(todo.includes(privado), false, `${op}: ${privado}`)
+    await worker.deactivate()
   }
 })

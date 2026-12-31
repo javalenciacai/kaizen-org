@@ -113,14 +113,17 @@ export function idDeServidor(servidor: unknown, mcps: readonly McpDef[]): string
   return candidatos.length === 1 ? candidatos[0].id : null
 }
 
-/** Nombre corto y sin rutas: el ultimo segmento si parece una ruta, sin caracteres de control y acotado. */
+/**
+ * Nombre corto y sin rutas: el ultimo segmento si parece una ruta, acotado a `MAX_NOMBRE`, y SOLO si es un nombre valido (`nombreDeProyectoValido`);
+ * si no, `vacio`. Es el unico camino por el que un texto derivado del contenido de una sesion (el directorio de trabajo) o de un registro externo
+ * llega a lo que se guarda, se muestra o se exporta.
+ */
 export function nombreCorto(valor: unknown, vacio = SIN_PROYECTO): string {
   if (typeof valor !== 'string') return vacio
-  // eslint-disable-next-line no-control-regex
-  const limpio = valor.replace(/[\u0000-\u001f\u007f]/g, ' ').trim()
-  const segmentos = limpio.split(/[\\/]+/).filter((s) => s.trim() !== '')
+  const segmentos = valor.split(/[\\/]+/).filter((s) => s.trim() !== '')
   const ultimo = (segmentos.at(-1) ?? '').replace(/^[A-Za-z]:$/, '').trim()
-  return ultimo === '' ? vacio : ultimo.slice(0, MAX_NOMBRE)
+  if (!NOMBRE_PERMITIDO_RE.test(ultimo)) return vacio // se valida completo: acotar antes dejaria pasar lo que hay despues del corte
+  return nombreDeProyectoValido(ultimo.slice(0, MAX_NOMBRE)) ?? vacio
 }
 
 type FilaWorkspace = { id?: unknown; path?: unknown; project?: unknown; projectId?: unknown }
@@ -139,18 +142,19 @@ function claveDeRuta(valor: unknown, windows: boolean): string | null {
   return clave === '' ? null : clave
 }
 
+/** Caracteres permitidos en un nombre de proyecto o de maquina: letras, marcas combinantes, digitos, espacio y `.` `_` `+` `(` `)` `-`. Nada mas (ni `:`, `@`, `/`, `\\`, `?`, `#`, `=`, comillas ni control). */
+const NOMBRE_PERMITIDO_RE = /^[\p{L}\p{M}\p{N} ._+()-]+$/u
+
 /**
- * Nombre de proyecto que se puede guardar: texto de 1 a MAX_NOMBRE caracteres, sin separadores de ruta, sin arroba y sin caracteres de control.
- * Lo que no cumple no se recorta ni se interpreta: no es un nombre, y el resultado es «sin proyecto».
+ * Nombre de proyecto que se puede guardar: lista blanca estricta (`NOMBRE_PERMITIDO_RE`), de 1 a MAX_NOMBRE caracteres, que no sea solo puntos.
+ * Lo que no cumple no se recorta ni se interpreta: no es un nombre, y el resultado es «sin proyecto». Una URL, un correo, un `usuario:clave@host`
+ * o `..` nunca cumplen.
  */
 export function nombreDeProyectoValido(valor: unknown): string | null {
   if (typeof valor !== 'string') return null
   const nombre = valor.trim()
-  if (nombre === '' || nombre.length > MAX_NOMBRE) return null
-  for (const c of nombre) {
-    const k = c.codePointAt(0) ?? 0
-    if (k < 32 || k === 127 || c === '/' || c === '\\' || c === '@') return null
-  }
+  if (nombre === '' || nombre.length > MAX_NOMBRE || !NOMBRE_PERMITIDO_RE.test(nombre)) return null
+  if ([...nombre].every((c) => c === '.')) return null
   return nombre
 }
 

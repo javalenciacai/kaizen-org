@@ -27,6 +27,8 @@ export type DepsMcps = {
    * `null` lo desactiva.
    */
   historialCodex?: Omit<DepsHistorial, 'ahora'> | null
+  /** Carpeta personal del usuario (por defecto la del sistema): un proyecto con ese nombre no es un proyecto. */
+  casa?: () => string
   /** Nombre del equipo, como respaldo del alias. */
   equipo?: () => string
   /** Plataforma del plugin (`process.platform`); decide si las rutas de los workspaces se comparan sin distinguir mayusculas (solo `win32`). */
@@ -135,12 +137,21 @@ const mismaIdentidad = (a: StatArchivo, b: StatArchivo): boolean => a.dev === b.
  * entre las comprobaciones puede, con suerte de sincronia, hacer que se lea un archivo de afuera cuya identidad ya habia envenenado el listado:
  * es deuda acotada, no una garantia (ver el README del plugin).
  */
-export function crearHistorialConfinado(fs: FsHistorial, raiz: string): DepsHistorialSinReloj {
+export function crearHistorialConfinado(fs: FsHistorial, raiz: string, raizEsperada?: string): DepsHistorialSinReloj {
   const aprobados = new Map<string, StatArchivo>()
   let raizRealCache: Promise<string> | null = null
+  const resolverRaiz = async (): Promise<string> => {
+    const real = await fs.realpath(raiz)
+    if (raizEsperada === undefined) return real
+    // Raiz anclada: debe ser EXACTAMENTE la ruta real esperada, sin ser un enlace, y asi antes y despues del `lstat`. La raiz que se cachea es la
+    // esperada, nunca una que un enlace puesto entre dos comprobaciones haya llevado fuera.
+    const st = await fs.lstat(raiz)
+    if (real !== raizEsperada || st.enlace || (await fs.realpath(raiz)) !== raizEsperada) throw new Error('raiz fuera de lo esperado')
+    return raizEsperada
+  }
   const raizReal = (): Promise<string> => {
     if (raizRealCache === null) {
-      raizRealCache = fs.realpath(raiz).catch((e: unknown) => {
+      raizRealCache = resolverRaiz().catch((e: unknown) => {
         raizRealCache = null // una raiz que aun no existe se reintenta; una que existe se resuelve una sola vez
         throw e
       })
@@ -268,13 +279,24 @@ export const MAX_CUENTAS = 64
 export function crearHistorialCodex(fs: FsHistorial, propia: string, cuentas: string): DepsHistorialSinReloj {
   const instancias = new Map<string, DepsHistorialSinReloj>()
   const duenos = new Map<string, DepsHistorialSinReloj>()
-  const de = (raiz: string): DepsHistorialSinReloj => {
+  const de = (raiz: string, esperada?: string): DepsHistorialSinReloj => {
     let i = instancias.get(raiz)
     if (i === undefined) {
-      i = crearHistorialConfinado(fs, raiz)
+      i = crearHistorialConfinado(fs, raiz, esperada)
       instancias.set(raiz, i)
     }
     return i
+  }
+  // El `realpath` de la carpeta de cuentas se resuelve UNA vez (como el de cada raiz): una sustitucion posterior por un enlace no mueve el ancla.
+  let cuentasRealCache: Promise<string> | null = null
+  const cuentasReal = (): Promise<string> => {
+    if (cuentasRealCache === null) {
+      cuentasRealCache = fs.realpath(cuentas).catch((e: unknown) => {
+        cuentasRealCache = null
+        throw e
+      })
+    }
+    return cuentasRealCache
   }
   return {
     listar: async (vencido) => {
@@ -283,20 +305,34 @@ export function crearHistorialCodex(fs: FsHistorial, propia: string, cuentas: st
       const marcar = (m: 'listado' | 'tiempo'): void => {
         omisiones[m] = (omisiones[m] ?? 0) + 1
       }
-      const raices = [propia]
+      const raices: { raiz: string; esperada?: string }[] = [{ raiz: propia }]
       try {
-        const cuentasReal = await fs.realpath(cuentas)
+        const base = await cuentasReal()
+        let propiaReal: string | null = null
+        try {
+          propiaReal = await fs.realpath(propia)
+        } catch {
+          // sin carpeta propia de Codex
+        }
         let n = 0
         for (const e of await fs.readdir(cuentas)) {
           if (!nombreSeguro(e.name) || e.enlace || !e.directorio) continue
+          if (vencido()) break // el plazo se marca una sola vez, al recorrer las raices
           if (n >= MAX_CUENTAS) {
             marcar('listado')
             break
           }
           n += 1
           const candidata = join(cuentas, e.name, 'home', 'sessions')
+          const esperada = join(base, e.name, 'home', 'sessions')
           try {
-            if ((await fs.realpath(candidata)) === join(cuentasReal, e.name, 'home', 'sessions')) raices.push(candidata)
+            // Ni `home` ni `sessions` pueden ser enlaces, y la ruta real tiene que ser exactamente la esperada antes y despues de medir.
+            const antes = await fs.realpath(candidata)
+            const home = await fs.lstat(join(cuentas, e.name, 'home'))
+            const sesiones = await fs.lstat(candidata)
+            if (antes !== esperada || home.enlace || sesiones.enlace || (await fs.realpath(candidata)) !== esperada) continue
+            if (esperada === propiaReal) continue // la carpeta propia de Codex ya es esta cuenta: no se recorre dos veces
+            raices.push({ raiz: candidata, esperada })
           } catch {
             // una cuenta sin carpeta de sesiones no aporta nada
           }
@@ -304,13 +340,18 @@ export function crearHistorialCodex(fs: FsHistorial, propia: string, cuentas: st
       } catch {
         // sin carpeta de cuentas de Orca: solo la carpeta propia de Codex
       }
+      for (const k of [...instancias.keys()]) if (!raices.some((r) => r.raiz === k)) instancias.delete(k) // una cuenta que ya no esta no se recuerda
       const archivos: ArchivoHistorial[] = []
-      for (const raiz of raices) {
+      for (const { raiz, esperada } of raices) {
         if (vencido()) {
           marcar('tiempo')
           break
         }
-        const i = de(raiz)
+        if (archivos.length >= MAX_ARCHIVOS) {
+          marcar('listado')
+          break
+        }
+        const i = de(raiz, esperada)
         const r = await i.listar(vencido)
         for (const m of Object.keys(r.omisiones) as (keyof Omisiones)[]) omisiones[m] = (omisiones[m] ?? 0) + (r.omisiones[m] ?? 0)
         for (const a of r.archivos) {

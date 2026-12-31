@@ -14,8 +14,8 @@
       "releases": [
         {
           "version": "0.6.10",
-          "commit": "5bf2bd4831c850b681f2ddf6538388acd6fa2ab4",
-          "contentHash": "6758409f046db2ad872cdd7da0c83043ccb5a1ff7afe6a42d34f43e56f2ff8a0",
+          "commit": "dcb0ae0b9c35afde2b8c29b2b9f8fb03abf86153",
+          "contentHash": "a9ca872b309e5f2aca449194aa70b82bfbf0bc3b1a7fdab7073508d297881b3c",
           "execution": "trusted-worker",
           "minimumOrca": "1.4.276",
           "name": "Kaizen Method",

@@ -2,7 +2,7 @@
 
 ## Resumen
 
-Una limpieza periódica del directorio temporal corría semanalmente y aplicaba un TTL de 2 días a los artefactos de QA y verificación. Tras una corrida real que dejó el temporal en unos 4,7 GiB, volvió a unos 12,7 GiB en 2 días, con miles de entradas nuevas por día (clones desechables de revisión y directorios de trazas de pruebas). La causa raíz es que, con cadencia semanal, un TTL de 2 días no limita nada: el pico lo marca la cadencia, no el TTL.
+Una limpieza periódica del directorio temporal corría semanalmente y aplicaba un TTL de 2 días a los artefactos de QA y verificación. Tras una corrida real que dejó el temporal en unos 4,7 GiB, volvió a unos 12,7 GiB en 2 días, con miles de entradas nuevas por día (clones desechables de revisión y directorios de trazas de pruebas). La causa raíz es que, con cadencia semanal, un TTL de 2 días no acota el pico: el pico lo marca la cadencia, no el TTL.
 
 ## Qué cambia para quien opera el método
 

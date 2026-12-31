@@ -514,6 +514,10 @@ export const LITERALES_NO_ORDEN: readonly { categoria: string; valores: readonly
     valores: ["session_meta", "turn_context", "event_msg", "item_completed", "McpToolCall", "completed", "\"McpToolCall\"", "\"turn_context\"", "\"session_meta\"", "-", "_", ".codex", ".config", "codex-accounts", "home", "sessions", "claude-code", "codex", "fuentesHistorial", "./historialcodex"]
   },
   {
+    categoria: "uso de los MCP leido del historial local de Antigravity lanzado por Orca (historialantigravity.ts, mcpsio.ts, protocol.ts, worker.ts): estado del paso, herramienta de llamadas MCP, carpetas y archivo del transcript, fuente y modulo",
+    valores: ["DONE", "call_mcp_tool", "brain", ".system_generated", "logs", "transcript.jsonl", "agy-sessions", "antigravity", "./historialantigravity"]
+  },
+  {
     categoria: "expresion",
     valores: ["^[\\p{L}\\p{M}\\p{N} ._+()-]+$", "^(?:\\/[A-Za-z0-9._-]+)+\\/?$", "^[A-Za-z]:(?:[\\\\/][A-Za-z0-9._-]+)+[\\\\/]?$", "^[A-Za-z]:"]
   },

@@ -1,7 +1,7 @@
 // Lectura de la maquina para los MCP obligatorios: la lista curada del repo y los servidores MCP configurados.
 import { constants, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join, sep } from 'node:path'
+import { basename, dirname, join, sep } from 'node:path'
 import { lstat, open, readdir, realpath, type StatNodeBig } from 'node:fs/promises'
 import type { ArchivoAbierto, ArchivoHistorial, DepsHistorial, Omisiones } from './historial'
 
@@ -29,6 +29,11 @@ export type DepsMcps = {
   historialCodex?: Omit<DepsHistorial, 'ahora'> | null
   /** Carpeta personal del usuario (por defecto la del sistema): un proyecto con ese nombre no es un proyecto. */
   casa?: () => string
+  /**
+   * Acceso al historial local de Antigravity lanzado por Orca (`<config>/orca/agy-sessions`, ver `historialantigravity.ts`). Mismas reglas que `historialCodex`:
+   * sin valor se usa el real, salvo que se haya inyectado `historial`; `null` lo desactiva.
+   */
+  historialAntigravity?: Omit<DepsHistorial, 'ahora'> | null
   /** Nombre del equipo, como respaldo del alias. */
   equipo?: () => string
   /** Plataforma del plugin (`process.platform`); decide si las rutas de los workspaces se comparan sin distinguir mayusculas (solo `win32`). */
@@ -107,6 +112,16 @@ export function raizCuentasCodexOrca(entorno: Readonly<Record<string, string | u
   return join(base, 'orca', 'codex-accounts')
 }
 
+/** Carpeta de las sesiones de los agy (Antigravity) que lanza Orca (`<config>/orca/agy-sessions`): `XDG_CONFIG_HOME` si es una ruta absoluta; si no, `~/.config`. */
+export function raizAntigravityOrca(entorno: Readonly<Record<string, string | undefined>>, casa: string): string {
+  const configurado = entorno.XDG_CONFIG_HOME
+  const base = typeof configurado === 'string' && /^(?:[A-Za-z]:[\\/]|\/)/.test(configurado) ? configurado : join(casa, '.config')
+  return join(base, 'orca', 'agy-sessions')
+}
+
+/** Forma del historial de Antigravity: `<agente>/brain/<conversacion>/.system_generated/logs/transcript.jsonl`; nada mas se recorre. */
+export const FORMA_ANTIGRAVITY: FormaListado = { ruta: [null, 'brain', null, '.system_generated', 'logs'], archivo: 'transcript.jsonl' }
+
 /** Un nombre de entrada valido es un solo segmento: sin separadores, sin `.` ni `..` y sin caracteres de control. */
 export function nombreSeguro(nombre: string): boolean {
   // eslint-disable-next-line no-control-regex
@@ -123,6 +138,13 @@ const esArchivoLimpio = (st: StatArchivo): boolean => st.archivo && !st.enlace &
 const mismaIdentidad = (a: StatArchivo, b: StatArchivo): boolean => a.dev === b.dev && a.ino === b.ino
 
 /**
+ * Forma fija del listado: por defecto se recorre todo el arbol y se listan los `*.jsonl`. Con una forma solo se desciende por la ruta esperada
+ * (`ruta`: un nombre exacto por nivel, o `null` para cualquier carpeta de nombre seguro) y solo se lista el archivo de nombre exacto `archivo`
+ * que esta justo debajo de esa ruta; ninguna otra carpeta ni archivo se recorre.
+ */
+export type FormaListado = { ruta: readonly (string | null)[]; archivo: string }
+
+/**
  * Lector confinado del historial. Listado: no sigue enlaces simbolicos, descarta nombres con separadores o `..`, exige archivos regulares
  * de un solo nombre cuyo `realpath` (igual antes y despues del `lstat`) quede dentro del `realpath` de la raiz (resuelto UNA vez) y anota la identidad.
  * Apertura (`abrir`), solo de archivos del listado, en este orden: (1) ANTES de abrir, `lstat` limpio (archivo regular, ni enlace ni reparse point,
@@ -137,7 +159,7 @@ const mismaIdentidad = (a: StatArchivo, b: StatArchivo): boolean => a.dev === b.
  * entre las comprobaciones puede, con suerte de sincronia, hacer que se lea un archivo de afuera cuya identidad ya habia envenenado el listado:
  * es deuda acotada, no una garantia (ver el README del plugin).
  */
-export function crearHistorialConfinado(fs: FsHistorial, raiz: string, raizEsperada?: string): DepsHistorialSinReloj {
+export function crearHistorialConfinado(fs: FsHistorial, raiz: string, raizEsperada?: string, forma?: FormaListado): DepsHistorialSinReloj {
   const aprobados = new Map<string, StatArchivo>()
   let raizRealCache: Promise<string> | null = null
   const resolverRaiz = async (): Promise<string> => {
@@ -201,8 +223,12 @@ export function crearHistorialConfinado(fs: FsHistorial, raiz: string, raizEsper
           if (!nombreSeguro(e.name) || e.enlace) continue
           const ruta = join(dir, e.name)
           if (e.directorio) {
+            if (forma !== undefined) {
+              const esperado = nivel < forma.ruta.length ? forma.ruta[nivel] : undefined
+              if (esperado === undefined || (esperado !== null && esperado !== e.name)) continue
+            }
             await recorrer(ruta, nivel + 1)
-          } else if (e.archivo && e.name.endsWith('.jsonl')) {
+          } else if (e.archivo && (forma === undefined ? e.name.endsWith('.jsonl') : nivel === forma.ruta.length && e.name === forma.archivo)) {
             try {
               // La ruta real se mide antes y despues del `lstat`: un padre sustituido por un enlace a mitad no pasa con ambas dentro y distintas.
               const antes = await fs.realpath(ruta)
@@ -413,4 +439,48 @@ export function historialPorDefecto(): DepsHistorialSinReloj {
 export function historialCodexPorDefecto(): DepsHistorialSinReloj {
   const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {}
   return crearHistorialCodex(fsReal(), raizCodex(env, homedir()), raizCuentasCodexOrca(env, homedir()))
+}
+
+/**
+ * Historial de Antigravity lanzado por Orca: una sola raiz (`<config>/orca/agy-sessions`) anclada a la ruta real esperada, que es el `realpath` de su
+ * carpeta madre (resuelto UNA vez) mas su nombre. Si la raiz es un enlace o su ruta real no es exactamente esa, no se lee nada: un enlace puesto en
+ * cualquier momento no mueve el ancla. Dentro se aplican los mismos contratos que al resto (forma fija, sin enlaces, identidad del descriptor, topes).
+ */
+export function crearHistorialAntigravity(fs: FsHistorial, raiz: string): DepsHistorialSinReloj {
+  const madre = dirname(raiz)
+  let instancia: Promise<DepsHistorialSinReloj> | null = null
+  const resolver = (): Promise<DepsHistorialSinReloj> => {
+    if (instancia === null) {
+      instancia = fs.realpath(madre).then(
+        (real) => crearHistorialConfinado(fs, raiz, join(real, basename(raiz)), FORMA_ANTIGRAVITY),
+        (e: unknown) => {
+          instancia = null // una carpeta que aun no existe se reintenta; una que existe se resuelve una sola vez
+          throw e
+        }
+      )
+    }
+    return instancia
+  }
+  return {
+    listar: async (vencido) => {
+      try {
+        return await (await resolver()).listar(vencido)
+      } catch {
+        return { archivos: [], omisiones: {} }
+      }
+    },
+    abrir: async (ruta) => {
+      try {
+        return await (await resolver()).abrir(ruta)
+      } catch {
+        return null
+      }
+    }
+  }
+}
+
+/** Lector real del historial de Antigravity lanzado por Orca (solo el `transcript.jsonl` de cada conversacion). */
+export function historialAntigravityPorDefecto(): DepsHistorialSinReloj {
+  const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {}
+  return crearHistorialAntigravity(fsReal(), raizAntigravityOrca(env, homedir()))
 }

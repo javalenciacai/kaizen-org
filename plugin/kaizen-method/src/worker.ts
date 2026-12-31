@@ -10,8 +10,9 @@ import type { CausaSync, CicloVista, EstadoFlota, EstadoMcps, EstadoPanel, FilaF
 import { ESQUEMA_REGISTRO, SIN_PROYECTO, anotarUso, estadoDeSync, estadoDeUso, idDeHerramienta, esReservado, medidaValida, nombrePersistible, parsearConfig, proyectoDeWorkspace, registroValido, registroVacio, soloVigentes, type ConfigMcps, type RegistroUso } from './mcps'
 import { crearMedidorSync, ejecutarEngram, nombresDeProyecto } from './engramsync'
 import { crearLectorHistorial, FUENTE_CLAUDE, MOTIVOS_OMISION, type Omisiones, type UsoLeido } from './historial'
+import { FUENTE_ANTIGRAVITY } from './historialantigravity'
 import { FUENTE_CODEX } from './historialcodex'
-import { historialCodexPorDefecto, historialPorDefecto, leerConfigPorDefecto, servidoresPorDefecto, type DepsMcps } from './mcpsio'
+import { historialAntigravityPorDefecto, historialCodexPorDefecto, historialPorDefecto, leerConfigPorDefecto, servidoresPorDefecto, type DepsMcps } from './mcpsio'
 
 const PROYECTO_POR_DEFECTO = 'kaizen-org'
 
@@ -283,10 +284,12 @@ export default function activate(orca: OrcaWorkerApi, deps: DepsCli & { mcps?: D
   const fuenteHistorial = dm.historial === undefined ? historialPorDefecto() : dm.historial
   // Codex: el real solo si no se inyecto el de Claude Code (las pruebas que lo inyectan no leen el disco de Codex).
   const fuenteCodex = dm.historialCodex === undefined ? (dm.historial === undefined ? historialCodexPorDefecto() : null) : dm.historialCodex
+  const fuenteAntigravity = dm.historialAntigravity === undefined ? (dm.historial === undefined ? historialAntigravityPorDefecto() : null) : dm.historialAntigravity
   const fuentes = (
     [
       { fuente: 'claude-code', deps: fuenteHistorial, lineas: FUENTE_CLAUDE },
-      { fuente: 'codex', deps: fuenteCodex, lineas: FUENTE_CODEX }
+      { fuente: 'codex', deps: fuenteCodex, lineas: FUENTE_CODEX },
+      { fuente: 'antigravity', deps: fuenteAntigravity, lineas: FUENTE_ANTIGRAVITY }
     ] as const
   ).flatMap((f) => (configMcps === null || f.deps === null ? [] : [{ fuente: f.fuente, leer: crearLectorHistorial({ ...f.deps, ahora }, configMcps.mcps, f.lineas), omisiones: {} as Omisiones }]))
   // Nombres que no son un proyecto: la carpeta personal y el usuario del sistema (se comparan sin distinguir mayusculas).

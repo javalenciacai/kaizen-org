@@ -254,16 +254,18 @@ test('descriptores: cada archivo abierto se cierra, tambien cuando la lectura fa
 })
 
 // ---- confinamiento e identidad del archivo abierto ------------------------------------------------------------------------------------------------
-type NodoFalso = { tipo: 'archivo' | 'enlace' | 'especial'; texto: string; dev: number; ino: number; nlink: number }
-const archivoFalso = (texto: string, ino: number, extra: Partial<NodoFalso> = {}): NodoFalso => ({ tipo: 'archivo', texto, dev: 1, ino, nlink: 1, ...extra })
+type NodoFalso = { tipo: 'archivo' | 'enlace' | 'especial'; texto: string; dev: number; ino: number | bigint; nlink: number }
+const archivoFalso = (texto: string, ino: number | bigint, extra: Partial<NodoFalso> = {}): NodoFalso => ({ tipo: 'archivo', texto, dev: 1, ino, nlink: 1, ...extra })
 
 /** Sistema de archivos simulado y mutable: el mapa se puede cambiar entre el listado y la apertura para reproducir una carrera. `reloj` se llama en cada operacion de disco. */
 function fsFalso(raiz: string, nodos: Map<string, NodoFalso>, reloj: () => number = () => 0, reales: Record<string, string> = {}) {
+  const registro: string[] = [] // orden de las operaciones de disco por ruta, para comprobar "abrir primero"
+  const lecturas: string[] = []
   const abiertos: string[] = []
   const cerrados: string[] = []
   const realpaths: string[] = []
-  const gancho: { entreLstatYAbrir?: () => void; despuesDeAbrir?: () => void } = {}
-  const stat = (n: NodoFalso): StatArchivo => ({ size: n.texto.length, mtimeMs: T0 - DIA, dev: n.dev, ino: n.ino, nlink: n.nlink, enlace: n.tipo === 'enlace', archivo: n.tipo === 'archivo' })
+  const gancho: { antesDeAbrir?: () => void; despuesDeAbrir?: () => void } = {}
+  const stat = (n: NodoFalso): StatArchivo => ({ size: n.texto.length, mtimeMs: T0 - DIA, dev: BigInt(n.dev), ino: BigInt(n.ino), nlink: n.nlink, enlace: n.tipo === 'enlace', archivo: n.tipo === 'archivo' })
   const hijos = (dir: string): { name: string; nodo: NodoFalso | null }[] => {
     const prefijo = dir.endsWith('/') ? dir : `${dir}/`
     const vistos = new Map<string, NodoFalso | null>()
@@ -283,17 +285,20 @@ function fsFalso(raiz: string, nodos: Map<string, NodoFalso>, reloj: () => numbe
     },
     lstat: async (r) => {
       reloj()
+      registro.push('lstat')
       const n = nodos.get(r)
       if (n === undefined) throw new Error('no existe')
       return stat(n)
     },
     realpath: async (r) => {
       reloj()
+      registro.push('realpath')
       realpaths.push(r)
       return reales[r] ?? r
     },
     abrir: async (r) => {
-      gancho.entreLstatYAbrir?.()
+      registro.push('abrir')
+      gancho.antesDeAbrir?.()
       const n = nodos.get(r)
       if (n === undefined) throw new Error('no existe')
       // `O_NOFOLLOW`: abrir un enlace falla, como en el sistema real.
@@ -302,15 +307,21 @@ function fsFalso(raiz: string, nodos: Map<string, NodoFalso>, reloj: () => numbe
       const congelado = { ...n }
       gancho.despuesDeAbrir?.()
       return {
-        fstat: async () => stat(congelado),
-        leer: async (desde, largo) => codificar(congelado.texto).slice(desde, desde + largo),
+        fstat: async () => {
+          registro.push('fstat')
+          return stat(congelado)
+        },
+        leer: async (desde, largo) => {
+          lecturas.push(r)
+          return codificar(congelado.texto).slice(desde, desde + largo)
+        },
         cerrar: async () => {
           cerrados.push(r)
         }
       }
     }
   }
-  return { fs, abiertos, cerrados, realpaths, gancho }
+  return { fs, abiertos, cerrados, realpaths, gancho, registro, lecturas, reales }
 }
 
 const RAIZ = '/base/.claude/projects'
@@ -345,17 +356,17 @@ test('identidad del archivo abierto: sustituirlo por un enlace entre el listado 
   assert.deepEqual(f.abiertos, [], 'ni siquiera se intento abrir el enlace')
 })
 
-test('identidad del archivo abierto: otro archivo regular, un enlace duro o uno especial puestos despues del listado se descartan', async () => {
+test('identidad del archivo abierto: otro archivo regular, un enlace duro o uno especial puestos despues del listado se descartan y se cierran', async () => {
   for (const [nombre, sustituto] of [['otro archivo regular', archivoFalso('externo', 99)], ['enlace duro', archivoFalso(MCP, 10, { nlink: 2 })], ['archivo especial', archivoFalso(MCP, 10, { tipo: 'especial' })], ['otro dispositivo', archivoFalso(MCP, 10, { dev: 7 })]] as const) {
     const { nodos, f, h } = montar()
     const ruta = (await h.listar(() => false)).archivos[0]!.ruta
     nodos.set(ruta, sustituto)
     assert.equal(await h.abrir(ruta), null, nombre)
-    assert.deepEqual(f.abiertos, [], `${nombre}: no se abrio`)
+    assert.deepEqual(f.cerrados, f.abiertos, `${nombre}: todo descriptor abierto se cierra`)
   }
 })
 
-test('identidad del archivo abierto: si el archivo cambia entre el lstat y la apertura, o despues de abrirlo, el descriptor se cierra y se descarta', async () => {
+test('identidad del archivo abierto: si el archivo cambia antes de abrirlo, o despues de abrirlo, el descriptor se cierra y se descarta', async () => {
   const casos: [string, (f: ReturnType<typeof fsFalso>, nodos: Map<string, NodoFalso>, ruta: string) => void, 'entre' | 'despues'][] = [
     ['sustituido por otro archivo antes de abrir', (_f, nodos, ruta) => nodos.set(ruta, archivoFalso(MCP, 77)), 'entre'],
     ['sustituido por un enlace tras abrir (reparse point en Windows)', (_f, nodos, ruta) => nodos.set(ruta, archivoFalso(MCP, 10, { tipo: 'enlace' })), 'despues']
@@ -364,19 +375,19 @@ test('identidad del archivo abierto: si el archivo cambia entre el lstat y la ap
     const { nodos, f, h } = montar()
     const ruta = (await h.listar(() => false)).archivos[0]!.ruta
     const alerta = () => mutar(f, nodos, ruta)
-    if (cuando === 'entre') f.gancho.entreLstatYAbrir = alerta
+    if (cuando === 'entre') f.gancho.antesDeAbrir = alerta
     else f.gancho.despuesDeAbrir = alerta
     assert.equal(await h.abrir(ruta), null, nombre)
     assert.deepEqual(f.cerrados, f.abiertos, `${nombre}: todo descriptor abierto se cierra`)
   }
 })
 
-test('identidad del archivo abierto: un archivo que crece entre lstat y fstat se vuelve a medir con tope de intentos y uno que no se estabiliza se descarta', async () => {
+test('identidad del archivo abierto: un archivo que crece entre el fstat del descriptor y el lstat de la ruta se vuelve a medir con tope de intentos y uno que no se estabiliza se descarta', async () => {
   const { nodos, f, h } = montar()
   const ruta = (await h.listar(() => false)).archivos[0]!.ruta
   let n = 0
-  f.gancho.entreLstatYAbrir = () => {
-    if (n++ === 0) nodos.set(ruta, archivoFalso(`${MCP}\n${MCP}`, 10)) // crece una vez
+  f.gancho.despuesDeAbrir = () => {
+    if (n++ === 0) nodos.set(ruta, archivoFalso(`${MCP}\n${MCP}`, 10)) // crece una vez, entre el fstat y el lstat
   }
   const a = await h.abrir(ruta)
   assert.notEqual(a, null, 'tras una carrera de crecimiento el segundo intento coincide')
@@ -385,10 +396,101 @@ test('identidad del archivo abierto: un archivo que crece entre lstat y fstat se
   const { nodos: n2, f: f2, h: h2 } = montar()
   const ruta2 = (await h2.listar(() => false)).archivos[0]!.ruta
   let k = 0
-  f2.gancho.entreLstatYAbrir = () => n2.set(ruta2, archivoFalso(MCP.repeat(2 + k++), 10))
+  f2.gancho.despuesDeAbrir = () => n2.set(ruta2, archivoFalso(MCP.repeat(2 + k++), 10))
   assert.equal(await h2.abrir(ruta2), null, 'si nunca se estabiliza, tras tres intentos se descarta')
   assert.equal(k, 3)
   assert.deepEqual(f2.cerrados, f2.abiertos)
+})
+
+const EXTERNO = '/otra/ruta/fuera.jsonl'
+
+test('apertura confinada: se abre primero y todo se valida despues desde el descriptor y con la ruta ya con el descriptor abierto', async () => {
+  const { f, h } = montar()
+  const ruta = (await h.listar(() => false)).archivos[0]!.ruta
+  f.registro.length = 0
+  const a = await h.abrir(ruta)
+  assert.notEqual(a, null)
+  assert.deepEqual(f.registro, ['abrir', 'fstat', 'realpath', 'lstat'], 'ninguna comprobacion por ruta antes de abrir')
+  await a!.cerrar()
+})
+
+test('apertura confinada: un padre sustituido por un enlace antes de abrir da otro archivo y se descarta sin leerlo', async () => {
+  const { nodos, f, h } = montar()
+  const ruta = (await h.listar(() => false)).archivos[0]!.ruta
+  f.gancho.antesDeAbrir = () => {
+    nodos.set(ruta, archivoFalso('SECRETO-EXTERNO', 99)) // por el padre enlazado la ruta lleva a un archivo de afuera
+    f.reales[ruta] = EXTERNO
+  }
+  assert.equal(await h.abrir(ruta), null)
+  assert.deepEqual(f.lecturas, [])
+  assert.deepEqual(f.cerrados, f.abiertos)
+})
+
+test('apertura confinada: un padre sustituido por un enlace despues de abrir, con la ruta fuera de la raiz o de otra identidad, se descarta', async () => {
+  const casos: [string, (nodos: Map<string, NodoFalso>, reales: Record<string, string>, ruta: string) => void][] = [
+    ['la ruta lleva a otro archivo de afuera', (nodos, reales, ruta) => { nodos.set(ruta, archivoFalso('SECRETO-EXTERNO', 99)); reales[ruta] = EXTERNO }],
+    ['la ruta lleva a otro archivo pero aparenta estar dentro', (nodos, _r, ruta) => nodos.set(ruta, archivoFalso('SECRETO-EXTERNO', 99))],
+    ['la ruta lleva a otro archivo del mismo tamano que aparenta estar dentro', (nodos, _r, ruta) => nodos.set(ruta, archivoFalso(MCP, 99))],
+    ['el mismo archivo ya vive fuera de la raiz', (_n, reales, ruta) => { reales[ruta] = EXTERNO }],
+    ['la ruta desaparece', (nodos, _r, ruta) => nodos.delete(ruta)]
+  ]
+  for (const [nombre, mutar] of casos) {
+    const { nodos, f, h } = montar()
+    const ruta = (await h.listar(() => false)).archivos[0]!.ruta
+    f.gancho.despuesDeAbrir = () => mutar(nodos, f.reales, ruta)
+    assert.equal(await h.abrir(ruta), null, nombre)
+    assert.deepEqual(f.lecturas, [], `${nombre}: no se leyo`)
+    assert.deepEqual(f.cerrados, f.abiertos, `${nombre}: el descriptor se cierra`)
+  }
+})
+
+test('apertura confinada: si realpath o lstat fallan con el descriptor abierto, el archivo se descarta y el descriptor se cierra', async () => {
+  for (const operacion of ['realpath', 'lstat'] as const) {
+    const nodos = new Map<string, NodoFalso>([[`${RAIZ}/proyecto/bueno.jsonl`, archivoFalso(MCP, 10)]])
+    const f = fsFalso(RAIZ, nodos)
+    let romper = false // el listado se hace con el disco sano; solo la apertura falla
+    const fs: FsHistorial = { ...f.fs, [operacion]: async (r: string) => (romper ? Promise.reject(new Error('fallo')) : f.fs[operacion](r)) }
+    const h = crearHistorialConfinado(fs, RAIZ)
+    const ruta = (await h.listar(() => false)).archivos[0]!.ruta
+    romper = true
+    assert.equal(await h.abrir(ruta), null, operacion)
+    assert.equal(f.abiertos.length, 1, `${operacion}: se llego a abrir`)
+    assert.deepEqual(f.cerrados, f.abiertos, `${operacion}: todo descriptor se cierra`)
+  }
+})
+
+test('identidad del archivo abierto: dev e ino se comparan sin perder precision y un ino cero no sirve como identidad', async () => {
+  const grande = 9007199254740993n // 2^53 + 1: como number colapsaria con 2^53
+  const { nodos, f, h } = montar({ [`${RAIZ}/proyecto/ntfs.jsonl`]: archivoFalso(MCP, grande) })
+  const ruta = `${RAIZ}/proyecto/ntfs.jsonl`
+  assert.equal((await h.listar(() => false)).archivos.some((a) => a.ruta === ruta), true)
+  nodos.set(ruta, archivoFalso(MCP, 9007199254740992n)) // otro archivo cuyo ino coincidiria si se redondeara a number
+  assert.equal(await h.abrir(ruta), null)
+  nodos.set(ruta, archivoFalso(MCP, grande))
+  const a = await h.abrir(ruta)
+  assert.notEqual(a, null, 'la misma identidad exacta se acepta')
+  await a!.cerrar()
+  assert.deepEqual(f.cerrados, f.abiertos)
+
+  const sinIdentidad = montar({ [`${RAIZ}/proyecto/cero.jsonl`]: archivoFalso(MCP, 0) })
+  const listados = (await sinIdentidad.h.listar(() => false)).archivos.map((x) => x.ruta)
+  assert.equal(listados.includes(`${RAIZ}/proyecto/cero.jsonl`), false, 'un archivo sin identidad no se lista')
+})
+
+test('confinamiento del listado: una ruta real que cambia entre el lstat y la segunda comprobacion no se lista', async () => {
+  const nodos = new Map<string, NodoFalso>([[`${RAIZ}/proyecto/bueno.jsonl`, archivoFalso(MCP, 10)], [`${RAIZ}/proyecto/cambia.jsonl`, archivoFalso(MCP, 11)]])
+  const f = fsFalso(RAIZ, nodos)
+  const llamadas = new Map<string, number>()
+  const fs: FsHistorial = {
+    ...f.fs,
+    realpath: async (r) => {
+      const n = (llamadas.get(r) ?? 0) + 1
+      llamadas.set(r, n)
+      return r.endsWith('cambia.jsonl') && n === 2 ? '/otra/ruta/fuera.jsonl' : r // un padre pasa a ser un enlace entre las dos lecturas
+    }
+  }
+  const { archivos } = await crearHistorialConfinado(fs, RAIZ).listar(() => false)
+  assert.deepEqual(archivos.map((a) => a.ruta), [`${RAIZ}/proyecto/bueno.jsonl`])
 })
 
 test('identidad del archivo abierto: solo se abre lo que el listado aprobo, la raiz se resuelve una sola vez y se lee solo por el descriptor', async () => {

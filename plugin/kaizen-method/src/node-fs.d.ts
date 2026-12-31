@@ -41,17 +41,17 @@ declare module 'node:fs/promises' {
     isFile(): boolean
     isSymbolicLink(): boolean
   }
-  export interface StatNode {
-    size: number
-    mtimeMs: number
-    dev: number
-    ino: number
-    nlink: number
+  export interface StatNodeBig {
+    size: bigint
+    mtimeMs: bigint
+    dev: bigint
+    ino: bigint
+    nlink: bigint
     isSymbolicLink(): boolean
     isFile(): boolean
   }
   export function readdir(ruta: string, opciones: { withFileTypes: true }): Promise<DirentAsync[]>
-  export function lstat(ruta: string): Promise<StatNode>
+  export function lstat(ruta: string, opciones: { bigint: true }): Promise<StatNodeBig>
   export function realpath(ruta: string): Promise<string>
-  export function open(ruta: string, banderas: number): Promise<{ stat(): Promise<StatNode>; read(buffer: Uint8Array, desplazamiento: number, largo: number, posicion: number): Promise<{ bytesRead: number }>; close(): Promise<void> }>
+  export function open(ruta: string, banderas: number): Promise<{ stat(opciones: { bigint: true }): Promise<StatNodeBig>; read(buffer: Uint8Array, desplazamiento: number, largo: number, posicion: number): Promise<{ bytesRead: number }>; close(): Promise<void> }>
 }

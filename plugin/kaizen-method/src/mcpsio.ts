@@ -2,7 +2,7 @@
 import { constants, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, sep } from 'node:path'
-import { lstat, open, readdir, realpath } from 'node:fs/promises'
+import { lstat, open, readdir, realpath, type StatNodeBig } from 'node:fs/promises'
 import type { ArchivoAbierto, ArchivoHistorial, DepsHistorial, Omisiones } from './historial'
 
 export type DepsMcps = {
@@ -52,8 +52,11 @@ export const MAX_PROFUNDIDAD = 6
 export const MAX_ARCHIVOS = 20_000
 export const MAX_ENTRADAS = 100_000
 
-/** Metadatos de un archivo: identidad (`dev` e `ino`), tamano y si es un enlace, un archivo regular y con cuantos nombres. */
-export type StatArchivo = { size: number; mtimeMs: number; dev: number; ino: number; nlink: number; enlace: boolean; archivo: boolean }
+/**
+ * Metadatos de un archivo: identidad (`dev` e `ino`, enteros grandes para no perder precision: un `ino` de 64 bits no cabe en un `number`),
+ * tamano y si es un enlace, un archivo regular y con cuantos nombres.
+ */
+export type StatArchivo = { size: number; mtimeMs: number; dev: bigint; ino: bigint; nlink: number; enlace: boolean; archivo: boolean }
 
 /** Descriptor ya abierto: se lee y se mide SOLO por el. */
 export type DescriptorFs = {
@@ -90,15 +93,19 @@ export function estaDentro(raizReal: string, real: string): boolean {
 }
 
 /** Un archivo regular, que no es un enlace y con un solo nombre (un enlace duro podria apuntar fuera de la raiz). */
-const esArchivoLimpio = (st: StatArchivo): boolean => st.archivo && !st.enlace && st.nlink === 1
+const esArchivoLimpio = (st: StatArchivo): boolean => st.archivo && !st.enlace && st.nlink === 1 && st.ino !== 0n // `ino` 0: el sistema no da identidad (algunos recursos de red), no se puede comparar
 const mismaIdentidad = (a: StatArchivo, b: StatArchivo): boolean => a.dev === b.dev && a.ino === b.ino
 
 /**
  * Lector confinado del historial. Listado: no sigue enlaces simbolicos, descarta nombres con separadores o `..`, exige archivos regulares
- * de un solo nombre cuyo `realpath` quede dentro del `realpath` de la raiz (resuelto UNA vez) y anota la identidad de cada uno.
- * Apertura (`abrir`): solo archivos del listado; `lstat` limpio y de la misma identidad, apertura con `O_NOFOLLOW`, `fstat` del descriptor
- * (archivo regular, un solo nombre, misma identidad y mismo tamano que el `lstat`), `lstat` de nuevo despues y `realpath` dentro de la raiz.
- * Si algo no coincide se descarta el archivo (`null`) sin ningun mensaje con contenido. La lectura es solo por el descriptor abierto.
+ * de un solo nombre cuyo `realpath` (igual antes y despues del `lstat`) quede dentro del `realpath` de la raiz (resuelto UNA vez) y anota la identidad.
+ * Apertura (`abrir`), contrato "abrir primero, validar despues desde el descriptor": solo archivos del listado; se abre SIN comprobar nada por ruta
+ * antes (con `O_NOFOLLOW` donde exista) y todo se valida con lo ya abierto: el `fstat` del descriptor debe ser un archivo regular de un solo nombre
+ * con la identidad (`dev`, `ino`) que aprobo el listado; despues, con el descriptor aun abierto, la ruta debe resolverse (`realpath`) dentro de la
+ * raiz y su `lstat` debe ser limpio, de la misma identidad y del mismo tamano que el descriptor. Un descriptor abierto impide en Windows renombrar o
+ * reemplazar sus carpetas padre (verificado en `windows-local`: `EPERM`), asi que tras abrir ya no cabe sustituir un padre por un enlace; y antes
+ * de abrir, un padre sustituido da otro archivo, de otra identidad, que se descarta. Con un solo nombre, la identidad del descriptor es la de un
+ * archivo que vive dentro de la raiz. Si algo no coincide se descarta (`null`) sin ningun mensaje con contenido. La lectura es solo por el descriptor.
  */
 export function crearHistorialConfinado(fs: FsHistorial, raiz: string): DepsHistorialSinReloj {
   const aprobados = new Map<string, StatArchivo>()
@@ -158,9 +165,11 @@ export function crearHistorialConfinado(fs: FsHistorial, raiz: string): DepsHist
             await recorrer(ruta, nivel + 1)
           } else if (e.archivo && e.name.endsWith('.jsonl')) {
             try {
+              // La ruta real se mide antes y despues del `lstat`: un padre sustituido por un enlace a mitad no pasa con ambas dentro y distintas.
+              const antes = await fs.realpath(ruta)
               const st = await fs.lstat(ruta)
               if (!esArchivoLimpio(st)) continue
-              if (!estaDentro(real, await fs.realpath(ruta))) continue
+              if (!estaDentro(real, antes) || (await fs.realpath(ruta)) !== antes) continue
               aprobados.set(ruta, st)
               salida.push({ ruta, tamano: st.size, modificado: st.mtimeMs })
             } catch {
@@ -178,16 +187,16 @@ export function crearHistorialConfinado(fs: FsHistorial, raiz: string): DepsHist
       let descriptor: DescriptorFs | null = null
       try {
         const real = await raizReal()
-        // Un archivo que crece entre el `lstat` y el `fstat` da un tamano distinto: se vuelve a medir, con un tope de intentos fijo.
+        // Un archivo que crece entre el `fstat` y el `lstat` da un tamano distinto: se vuelve a medir, con un tope de intentos fijo.
         for (let intento = 0; intento < 3; intento++) {
-          const antes = await fs.lstat(ruta)
-          if (!esArchivoLimpio(antes) || !mismaIdentidad(antes, listado)) return null
-          if (!estaDentro(real, await fs.realpath(ruta))) return null
           descriptor = await fs.abrir(ruta)
           const abierto = await descriptor.fstat()
+          if (!esArchivoLimpio(abierto) || !mismaIdentidad(abierto, listado)) break
+          // Con el descriptor abierto: la ruta aun lleva a ese mismo archivo y esta dentro de la raiz.
+          if (!estaDentro(real, await fs.realpath(ruta))) break
           const despues = await fs.lstat(ruta)
-          if (!esArchivoLimpio(abierto) || !mismaIdentidad(abierto, antes) || !esArchivoLimpio(despues) || !mismaIdentidad(despues, antes)) break
-          if (abierto.size !== antes.size) {
+          if (!esArchivoLimpio(despues) || !mismaIdentidad(despues, abierto)) break
+          if (despues.size !== abierto.size) {
             await descriptor.cerrar()
             descriptor = null
             continue
@@ -214,17 +223,19 @@ type DepsHistorialSinReloj = Omit<DepsHistorial, 'ahora'>
 
 /** Acceso real al disco para el historial: `readdir` con tipos (un enlace no es ni archivo ni carpeta), `lstat`, `realpath` y apertura sin seguir enlaces. */
 function fsReal(): FsHistorial {
-  const aStat = (st: { size: number; mtimeMs: number; dev: number; ino: number; nlink: number; isSymbolicLink(): boolean; isFile(): boolean }): StatArchivo => ({ size: st.size, mtimeMs: st.mtimeMs, dev: st.dev, ino: st.ino, nlink: st.nlink, enlace: st.isSymbolicLink(), archivo: st.isFile() })
+  // Con `bigint: true` el `dev` y el `ino` llegan sin redondeo (un `ino` de NTFS o ReFS puede superar los 53 bits de un `number`).
+  const aStat = (st: StatNodeBig): StatArchivo => ({ size: Number(st.size), mtimeMs: Number(st.mtimeMs), dev: st.dev, ino: st.ino, nlink: Number(st.nlink), enlace: st.isSymbolicLink(), archivo: st.isFile() })
   return {
     readdir: async (dir) => (await readdir(dir, { withFileTypes: true })).map((e) => ({ name: e.name, enlace: e.isSymbolicLink(), directorio: e.isDirectory(), archivo: e.isFile() })),
-    lstat: async (ruta) => aStat(await lstat(ruta)),
+    lstat: async (ruta) => aStat(await lstat(ruta, { bigint: true })),
     realpath: (ruta) => realpath(ruta),
     abrir: async (ruta) => {
-      // `O_NOFOLLOW` no existe en Windows: ahi la proteccion es el `lstat` sin enlaces ni reparse points antes y despues de abrir.
+      // `O_NOFOLLOW` y `O_NONBLOCK` no existen en Windows: ahi la proteccion es la identidad del descriptor contra la del listado y la comprobacion
+      // de la ruta con el descriptor abierto (que ademas ancla las carpetas padre).
       const banderas = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)
       const fh = await open(ruta, banderas)
       return {
-        fstat: async () => aStat(await fh.stat()),
+        fstat: async () => aStat(await fh.stat({ bigint: true })),
         leer: async (desde, largo) => {
           const buffer = new Uint8Array(largo)
           const { bytesRead } = await fh.read(buffer, 0, largo, desde)

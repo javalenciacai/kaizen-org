@@ -657,6 +657,8 @@ REGLAS_TEMPORALES = (
             "**menor o igual**",
             "**incumplimiento de cadencia**",
             "**pasada ligera diaria**",
+            "aunque el disco est\u00e9 estable",
+            "no es condici\u00f3n para reportar ni escalar",
         ),
     ),
 )
@@ -983,6 +985,7 @@ def run_in_memory_tests() -> int:
         "cadencia_limpieza": [
             "**Cadencia de limpieza acotada por el TTL:** debe ser **menor o igual** que el TTL de la clase m\u00e1s corta",
             "una semanal con TTL de 2 d\u00edas es **incumplimiento de cadencia**; se a\u00f1ade una **pasada ligera diaria**",
+            "se escala aunque el disco est\u00e9 estable; la proyecci\u00f3n de umbral no es condici\u00f3n para reportar ni escalar",
         ],
     }
     flujo_ok = "\n".join(l for ls in cuerpos.values() for l in ls)

@@ -53,5 +53,5 @@ declare module 'node:fs/promises' {
   export function readdir(ruta: string, opciones: { withFileTypes: true }): Promise<DirentAsync[]>
   export function lstat(ruta: string, opciones: { bigint: true }): Promise<StatNodeBig>
   export function realpath(ruta: string): Promise<string>
-  export function open(ruta: string, banderas: number): Promise<{ stat(opciones: { bigint: true }): Promise<StatNodeBig>; read(buffer: Uint8Array, desplazamiento: number, largo: number, posicion: number): Promise<{ bytesRead: number }>; close(): Promise<void> }>
+  export function open(ruta: string, banderas: number): Promise<{ fd: number; stat(opciones: { bigint: true }): Promise<StatNodeBig>; read(buffer: Uint8Array, desplazamiento: number, largo: number, posicion: number): Promise<{ bytesRead: number }>; close(): Promise<void> }>
 }

@@ -2,7 +2,7 @@ import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { readFileSync } from 'node:fs'
 import activar from './worker'
 import { BLOQUE, crearLectorHistorial, MAX_ARCHIVO, MAX_LINEA, MAX_LINEAS_ARCHIVO, MAX_TOTAL, PLAZO_BARRIDO_MS, TOLERANCIA_RELOJ_MS, usosDeLinea, VENTANA_DIAS, ventanaDe, type ArchivoHistorial, type DepsHistorial, type Omisiones } from './historial'
-import { crearHistorialConfinado, estaDentro, MAX_ENTRADAS, nombreSeguro, raizHistorial, type FsHistorial, type StatArchivo } from './mcpsio'
+import { aStatArchivo, crearHistorialConfinado, estaDentro, MAX_ENTRADAS, nombreSeguro, raizHistorial, type FsHistorial, type StatArchivo } from './mcpsio'
 import { parsearConfig } from './mcps'
 import type { EstadoMcps } from './protocol'
 
@@ -258,7 +258,15 @@ type NodoFalso = { tipo: 'archivo' | 'enlace' | 'especial'; texto: string; dev: 
 const archivoFalso = (texto: string, ino: number | bigint, extra: Partial<NodoFalso> = {}): NodoFalso => ({ tipo: 'archivo', texto, dev: 1, ino, nlink: 1, ...extra })
 
 /** Sistema de archivos simulado y mutable: el mapa se puede cambiar entre el listado y la apertura para reproducir una carrera. `reloj` se llama en cada operacion de disco. */
-function fsFalso(raiz: string, nodos: Map<string, NodoFalso>, reloj: () => number = () => 0, reales: Record<string, string> = {}) {
+type ModoFs = {
+  /** Windows real: sin `O_NOFOLLOW` ni `O_NONBLOCK`, abrir una hoja que es un enlace la SIGUE (y no da `ELOOP`) y abrir un archivo especial no lo rechaza. */
+  windows?: boolean
+  /** Ruta real del descriptor (Linux, `/proc/self/fd`); sin valor el descriptor no la ofrece (Windows, macOS). */
+  rutaDescriptor?: (ruta: string) => string | Promise<string>
+}
+const DESTINO_ENLACE = 555 // en modo Windows, el archivo al que lleva un enlace puesto en la hoja
+
+function fsFalso(raiz: string, nodos: Map<string, NodoFalso>, reloj: () => number = () => 0, reales: Record<string, string> = {}, modo: ModoFs = {}) {
   const registro: string[] = [] // orden de las operaciones de disco por ruta, para comprobar "abrir primero"
   const lecturas: string[] = []
   const abiertos: string[] = []
@@ -301,10 +309,10 @@ function fsFalso(raiz: string, nodos: Map<string, NodoFalso>, reloj: () => numbe
       gancho.antesDeAbrir?.()
       const n = nodos.get(r)
       if (n === undefined) throw new Error('no existe')
-      // `O_NOFOLLOW`: abrir un enlace falla, como en el sistema real.
-      if (n.tipo === 'enlace') throw new Error('ELOOP')
+      // Con `O_NOFOLLOW` (Unix) abrir un enlace falla; en Windows no existe y `open` lo sigue hasta el destino.
+      if (n.tipo === 'enlace' && modo.windows !== true) throw new Error('ELOOP')
       abiertos.push(r)
-      const congelado = { ...n }
+      const congelado: NodoFalso = n.tipo === 'enlace' ? archivoFalso('DESTINO-DEL-ENLACE', DESTINO_ENLACE) : { ...n }
       gancho.despuesDeAbrir?.()
       return {
         fstat: async () => {
@@ -317,7 +325,15 @@ function fsFalso(raiz: string, nodos: Map<string, NodoFalso>, reloj: () => numbe
         },
         cerrar: async () => {
           cerrados.push(r)
-        }
+        },
+        ...(modo.rutaDescriptor === undefined
+          ? {}
+          : {
+              rutaReal: async () => {
+                registro.push('rutaReal')
+                return modo.rutaDescriptor!(r)
+              }
+            })
       }
     }
   }
@@ -404,14 +420,140 @@ test('identidad del archivo abierto: un archivo que crece entre el fstat del des
 
 const EXTERNO = '/otra/ruta/fuera.jsonl'
 
-test('apertura confinada: se abre primero y todo se valida despues desde el descriptor y con la ruta ya con el descriptor abierto', async () => {
+test('apertura confinada: lstat y realpath antes de abrir, y con el descriptor abierto fstat, realpath, lstat y realpath simetricos', async () => {
   const { f, h } = montar()
   const ruta = (await h.listar(() => false)).archivos[0]!.ruta
   f.registro.length = 0
   const a = await h.abrir(ruta)
   assert.notEqual(a, null)
-  assert.deepEqual(f.registro, ['abrir', 'fstat', 'realpath', 'lstat'], 'ninguna comprobacion por ruta antes de abrir')
+  assert.deepEqual(f.registro, ['lstat', 'realpath', 'abrir', 'fstat', 'realpath', 'lstat', 'realpath'])
   await a!.cerrar()
+})
+
+test('apertura confinada: en Linux la ruta del propio descriptor debe quedar dentro de la raiz y donde no existe no se exige', async () => {
+  const casos: [string, ModoFs['rutaDescriptor'], boolean][] = [
+    ['dentro de la raiz', (r) => r, true],
+    ['fuera de la raiz', () => EXTERNO, false],
+    ['un hermano con el mismo prefijo', () => `${RAIZ}x/proyecto/bueno.jsonl`, false],
+    ['falla al resolverla', () => { throw new Error('falla') }, false]
+  ]
+  for (const [nombre, rutaDescriptor, acepta] of casos) {
+    const nodos = new Map<string, NodoFalso>([[`${RAIZ}/proyecto/bueno.jsonl`, archivoFalso(MCP, 10)]])
+    const f = fsFalso(RAIZ, nodos, () => 0, {}, { rutaDescriptor })
+    const h = crearHistorialConfinado(f.fs, RAIZ)
+    const ruta = (await h.listar(() => false)).archivos[0]!.ruta
+    const a = await h.abrir(ruta)
+    assert.equal(a !== null, acepta, nombre)
+    if (a !== null) await a.cerrar()
+    assert.deepEqual(f.cerrados, f.abiertos, `${nombre}: todo descriptor se cierra`)
+    if (!acepta) assert.deepEqual(f.lecturas, [], `${nombre}: no se leyo`)
+  }
+})
+
+test('apertura confinada: un cambio de la ruta real a mitad de la apertura, en cualquiera de las dos lecturas, descarta el archivo', async () => {
+  for (const llamadaQueCambia of [2, 3]) {
+    const nodos = new Map<string, NodoFalso>([[`${RAIZ}/proyecto/bueno.jsonl`, archivoFalso(MCP, 10)]])
+    const f = fsFalso(RAIZ, nodos)
+    let tras = false
+    let n = 0
+    const fs: FsHistorial = {
+      ...f.fs,
+      realpath: async (r) => {
+        if (!tras || r === RAIZ) return f.fs.realpath(r)
+        n += 1 // 1: antes de abrir; 2: tras abrir; 3: tras el lstat
+        return n === llamadaQueCambia ? '/otra/ruta/fuera.jsonl' : r
+      }
+    }
+    const h = crearHistorialConfinado(fs, RAIZ)
+    const ruta = (await h.listar(() => false)).archivos[0]!.ruta
+    tras = true
+    assert.equal(await h.abrir(ruta), null, `cambia en la lectura ${llamadaQueCambia}`)
+    assert.deepEqual(f.lecturas, [])
+    assert.deepEqual(f.cerrados, f.abiertos)
+  }
+  // una ruta real distinta pero tambien dentro de la raiz (un padre sustituido por otro de la misma raiz) tampoco coincide con la de antes
+  const nodos = new Map<string, NodoFalso>([[`${RAIZ}/proyecto/bueno.jsonl`, archivoFalso(MCP, 10)]])
+  const f = fsFalso(RAIZ, nodos)
+  let tras = false
+  let n = 0
+  const fs: FsHistorial = { ...f.fs, realpath: async (r) => (tras && r !== RAIZ && ++n === 2 ? `${RAIZ}/otro/bueno.jsonl` : f.fs.realpath(r)) }
+  const h = crearHistorialConfinado(fs, RAIZ)
+  const ruta = (await h.listar(() => false)).archivos[0]!.ruta
+  tras = true
+  assert.equal(await h.abrir(ruta), null)
+})
+
+test('apertura confinada: una ruta que ya resuelve fuera de la raiz antes de abrir no se abre aunque el listado hubiera anotado su identidad', async () => {
+  const nodos = new Map<string, NodoFalso>([[`${RAIZ}/proyecto/bueno.jsonl`, archivoFalso(MCP, 10)]])
+  const reales: Record<string, string> = {}
+  const f = fsFalso(RAIZ, nodos, () => 0, reales, { windows: true })
+  const h = crearHistorialConfinado(f.fs, RAIZ)
+  const ruta = (await h.listar(() => false)).archivos[0]!.ruta
+  reales[ruta] = EXTERNO // un padre pasa a ser un enlace hacia afuera y se queda asi; el listado envenenado tiene la misma identidad
+  assert.equal(await h.abrir(ruta), null)
+  assert.deepEqual(f.abiertos, [])
+})
+
+test('apertura confinada en Windows: un enlace, un archivo especial u otro archivo puesto en la hoja nunca llega a open', async () => {
+  const casos: [string, NodoFalso][] = [
+    ['enlace de archivo hacia una tuberia, un recurso de red o un archivo externo', archivoFalso(MCP, 10, { tipo: 'enlace' })],
+    ['archivo especial', archivoFalso(MCP, 10, { tipo: 'especial' })],
+    ['enlace duro', archivoFalso(MCP, 10, { nlink: 2 })],
+    ['otro archivo regular', archivoFalso(MCP, 99)]
+  ]
+  for (const [nombre, sustituto] of casos) {
+    const nodos = new Map<string, NodoFalso>([[`${RAIZ}/proyecto/bueno.jsonl`, archivoFalso(MCP, 10)]])
+    const f = fsFalso(RAIZ, nodos, () => 0, {}, { windows: true })
+    const h = crearHistorialConfinado(f.fs, RAIZ)
+    const ruta = (await h.listar(() => false)).archivos[0]!.ruta
+    nodos.set(ruta, sustituto)
+    f.registro.length = 0
+    assert.equal(await h.abrir(ruta), null, nombre)
+    assert.deepEqual(f.abiertos, [], `${nombre}: no se llamo a open`)
+    assert.equal(f.registro.includes('abrir'), false, `${nombre}: ninguna apertura intentada`)
+  }
+})
+
+test('apertura confinada en Windows: un enlace puesto en la hoja entre el lstat previo y la apertura abre el destino y se descarta por identidad', async () => {
+  const nodos = new Map<string, NodoFalso>([[`${RAIZ}/proyecto/bueno.jsonl`, archivoFalso(MCP, 10)]])
+  const f = fsFalso(RAIZ, nodos, () => 0, {}, { windows: true })
+  const h = crearHistorialConfinado(f.fs, RAIZ)
+  const ruta = (await h.listar(() => false)).archivos[0]!.ruta
+  f.gancho.antesDeAbrir = () => nodos.set(ruta, archivoFalso(MCP, 10, { tipo: 'enlace' }))
+  assert.equal(await h.abrir(ruta), null)
+  assert.deepEqual(f.abiertos, [ruta], 'esta carrera estrecha si llega a open (sin O_NOFOLLOW) pero el destino se descarta')
+  assert.deepEqual(f.cerrados, f.abiertos)
+  assert.deepEqual(f.lecturas, [])
+})
+
+test('identidad del archivo abierto: si el descriptor no es un archivo limpio aunque la ruta lo parezca antes y despues, se descarta', async () => {
+  for (const [nombre, extra] of [['enlace duro', { nlink: 2 }], ['archivo especial', { tipo: 'especial' as const }]] as const) {
+    const { nodos, f, h } = montar()
+    const ruta = (await h.listar(() => false)).archivos[0]!.ruta
+    f.gancho.antesDeAbrir = () => nodos.set(ruta, archivoFalso(MCP, 10, extra))
+    f.gancho.despuesDeAbrir = () => nodos.set(ruta, archivoFalso(MCP, 10)) // la ruta vuelve a parecer limpia
+    assert.equal(await h.abrir(ruta), null, nombre)
+    assert.deepEqual(f.cerrados, f.abiertos, nombre)
+  }
+})
+
+test('confinamiento: un nodo que a la vez es archivo y enlace no se lista y los enteros grandes de la identidad no se redondean', async () => {
+  const nodos = new Map<string, NodoFalso>([[`${RAIZ}/proyecto/bueno.jsonl`, archivoFalso(MCP, 10)]])
+  const f = fsFalso(RAIZ, nodos)
+  const ambiguo: FsHistorial = { ...f.fs, lstat: async (r) => ({ ...(await f.fs.lstat(r)), enlace: true }) }
+  assert.deepEqual((await crearHistorialConfinado(ambiguo, RAIZ).listar(() => false)).archivos, [])
+  const grande = 9007199254740993n
+  const st = aStatArchivo({ size: 3n, mtimeMs: 5n, dev: grande, ino: grande, nlink: 1n, isSymbolicLink: () => false, isFile: () => true })
+  assert.equal(st.ino, grande)
+  assert.equal(st.dev, grande)
+  assert.equal(st.nlink, 1)
+})
+
+test('identidad del archivo abierto: sin listado previo no se llama a open', async () => {
+  const { f, h } = montar()
+  assert.equal(await h.abrir(`${RAIZ}/proyecto/bueno.jsonl`), null)
+  assert.deepEqual(f.registro, [])
+  assert.deepEqual(f.abiertos, [])
 })
 
 test('apertura confinada: un padre sustituido por un enlace antes de abrir da otro archivo y se descarta sin leerlo', async () => {
@@ -444,18 +586,23 @@ test('apertura confinada: un padre sustituido por un enlace despues de abrir, co
   }
 })
 
-test('apertura confinada: si realpath o lstat fallan con el descriptor abierto, el archivo se descarta y el descriptor se cierra', async () => {
+test('apertura confinada: si realpath, lstat o fstat fallan antes o con el descriptor abierto, el archivo se descarta y el descriptor se cierra', async () => {
   for (const operacion of ['realpath', 'lstat'] as const) {
-    const nodos = new Map<string, NodoFalso>([[`${RAIZ}/proyecto/bueno.jsonl`, archivoFalso(MCP, 10)]])
-    const f = fsFalso(RAIZ, nodos)
-    let romper = false // el listado se hace con el disco sano; solo la apertura falla
-    const fs: FsHistorial = { ...f.fs, [operacion]: async (r: string) => (romper ? Promise.reject(new Error('fallo')) : f.fs[operacion](r)) }
-    const h = crearHistorialConfinado(fs, RAIZ)
-    const ruta = (await h.listar(() => false)).archivos[0]!.ruta
-    romper = true
-    assert.equal(await h.abrir(ruta), null, operacion)
-    assert.equal(f.abiertos.length, 1, `${operacion}: se llego a abrir`)
-    assert.deepEqual(f.cerrados, f.abiertos, `${operacion}: todo descriptor se cierra`)
+    for (const llamada of [1, 2, 3]) {
+      const nodos = new Map<string, NodoFalso>([[`${RAIZ}/proyecto/bueno.jsonl`, archivoFalso(MCP, 10)]])
+      const f = fsFalso(RAIZ, nodos)
+      let medir = false // el listado se hace con el disco sano; solo la apertura falla
+      let n = 0
+      const fs: FsHistorial = { ...f.fs, [operacion]: async (r: string) => (medir && r !== RAIZ && ++n === llamada ? Promise.reject(new Error('fallo')) : f.fs[operacion](r)) }
+      const h = crearHistorialConfinado(fs, RAIZ)
+      const ruta = (await h.listar(() => false)).archivos[0]!.ruta
+      medir = true
+      const nombre = `${operacion} #${llamada}`
+      if (operacion === 'lstat' && llamada === 3) continue // el lstat solo se pide dos veces por intento
+      assert.equal(await h.abrir(ruta), null, nombre)
+      assert.deepEqual(f.cerrados, f.abiertos, `${nombre}: todo descriptor se cierra`)
+      assert.deepEqual(f.lecturas, [], nombre)
+    }
   }
 })
 
@@ -634,6 +781,48 @@ test('sistema de archivos real: un enlace simbolico y un enlace duro a un archiv
     const r = await crearLectorHistorial({ ...historialPorDefecto(), ahora: () => Date.now() }, MCPS)()
     assert.deepEqual(Object.keys(r.usos), ['engram-local'], 'solo el archivo propio cuenta; el enlace, el enlace duro y la carpeta enlazada no')
     assert.equal(r.parcial, false)
+  } finally {
+    if (previo === undefined) delete proc.env.CLAUDE_CONFIG_DIR
+    else proc.env.CLAUDE_CONFIG_DIR = previo
+    await fsp.rm(base, { recursive: true, force: true })
+  }
+})
+
+test('sistema de archivos real: la hoja o una carpeta padre sustituidas por enlaces despues del listado se descartan y el archivo propio se abre', async () => {
+  const fsp = (await import('node:fs/promises')) as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>
+  const os = (await import('node:os')) as unknown as { tmpdir(): string }
+  const path = (await import('node:path')) as unknown as { join(...p: string[]): string }
+  const base = (await fsp.mkdtemp(path.join(os.tmpdir(), 'kz-hist-'))) as string
+  const proc = (globalThis as unknown as { process: { env: Record<string, string | undefined> } }).process
+  const previo = proc.env.CLAUDE_CONFIG_DIR
+  try {
+    const cfg = path.join(base, 'cfg')
+    const fuera = path.join(base, 'fuera')
+    await fsp.mkdir(path.join(cfg, 'projects', 'p'), { recursive: true })
+    await fsp.mkdir(path.join(cfg, 'projects', 'q'), { recursive: true })
+    await fsp.mkdir(fuera, { recursive: true })
+    const texto = linea('mcp__engram__mem_save', { at: Date.now() - DIA })
+    for (const n of ['p', 'q']) await fsp.writeFile(path.join(cfg, 'projects', n, 'a.jsonl'), texto)
+    await fsp.writeFile(path.join(fuera, 'a.jsonl'), texto) // mismo nombre y contenido: solo la identidad lo distingue
+    proc.env.CLAUDE_CONFIG_DIR = cfg
+    const { historialPorDefecto } = await import('./mcpsio')
+    const h = historialPorDefecto()
+    const { archivos } = await h.listar(() => false)
+    assert.equal(archivos.length, 2)
+    const rutaP = path.join(cfg, 'projects', 'p', 'a.jsonl')
+    const rutaQ = path.join(cfg, 'projects', 'q', 'a.jsonl')
+    await fsp.rename(rutaP, `${rutaP}.x`)
+    await fsp.symlink(path.join(fuera, 'a.jsonl'), rutaP) // hoja sustituida por un enlace
+    assert.equal(await h.abrir(rutaP), null, 'hoja enlazada')
+    await fsp.rename(path.join(cfg, 'projects', 'q'), path.join(cfg, 'projects', 'q.x'))
+    await fsp.symlink(fuera, path.join(cfg, 'projects', 'q')) // carpeta padre sustituida por un enlace
+    assert.equal(await h.abrir(rutaQ), null, 'carpeta padre enlazada')
+    await fsp.rm(path.join(cfg, 'projects', 'q'))
+    await fsp.rename(path.join(cfg, 'projects', 'q.x'), path.join(cfg, 'projects', 'q'))
+    const a = await h.abrir(rutaQ)
+    assert.notEqual(a, null, 'el archivo propio intacto se abre con la ruta del descriptor dentro de la raiz')
+    assert.equal(new TextDecoder().decode(await a!.leer(0, 8)), texto.slice(0, 8))
+    await a!.cerrar()
   } finally {
     if (previo === undefined) delete proc.env.CLAUDE_CONFIG_DIR
     else proc.env.CLAUDE_CONFIG_DIR = previo

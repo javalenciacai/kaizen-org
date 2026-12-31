@@ -418,6 +418,10 @@ export const LITERALES_NO_ORDEN: readonly { categoria: string; valores: readonly
     valores: ["", "#", "\\", "'", "\"", "(", ")", "$", "`", "<", ">", "&", "|", " ", "=", "n", "t", ";", ";&|()nr`", ":", "$1", "${}...", "local:${}", " / "]
   },
   {
+    categoria: "segmentos de la ruta del descriptor abierto en Linux (el confinamiento del historial confirma que queda dentro de la raiz)",
+    valores: ["proc", "self", "fd"]
+  },
+  {
     categoria: "valor de PowerShell",
     valores: ["$false"]
   },

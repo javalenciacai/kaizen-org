@@ -23,6 +23,8 @@ export type DepsMcps = {
   historial?: Omit<DepsHistorial, 'ahora'> | null
   /** Nombre del equipo, como respaldo del alias. */
   equipo?: () => string
+  /** Plataforma del plugin (`process.platform`); decide si las rutas de los workspaces se comparan sin distinguir mayusculas (solo `win32`). */
+  plataforma?: () => string
   ahora?: () => number
 }
 

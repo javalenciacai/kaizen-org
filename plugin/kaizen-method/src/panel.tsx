@@ -4,7 +4,7 @@ import { ENTREGAS, VERSION_VIGENTE } from './pulso'
 import { MENSAJES_ERROR } from './errores'
 import './protocol'
 
-export const VERSION_PLUGIN = '0.6.7'
+export const VERSION_PLUGIN = '0.6.8'
 export const URL_NOTAS = 'https://github.com/javalenciacai/kaizen-org/releases'
 
 // Instruccion que se pega en el chat de cualquier bot para que proponga la tarjeta "Crear bot".

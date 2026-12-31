@@ -106,6 +106,74 @@ export function nombreCorto(valor: unknown, vacio = SIN_PROYECTO): string {
   return ultimo === '' ? vacio : ultimo.slice(0, MAX_NOMBRE)
 }
 
+type FilaWorkspace = { id?: unknown; path?: unknown; project?: unknown; projectId?: unknown }
+type FilaProyecto = { id?: unknown; name?: unknown }
+/** `windows`: la plataforma real del plugin; decide si las rutas se comparan sin distinguir mayusculas y con `\\` como separador. */
+export type OpcionesProyecto = { windows?: boolean }
+
+/** Tope del id del workspace que se examina: lo mas largo no es un id de Orca y da «sin proyecto». */
+export const MAX_ID_WORKSPACE = 1024
+
+/** Clave solo para comparar rutas; nunca se guarda ni se muestra. Solo Windows ignora mayusculas y trata `\\` como separador. */
+function claveDeRuta(valor: unknown, windows: boolean): string | null {
+  if (typeof valor !== 'string' || valor.length > MAX_ID_WORKSPACE) return null
+  let clave = windows ? valor.split('\\').join('/').toLowerCase() : valor
+  while (clave.endsWith('/')) clave = clave.slice(0, -1)
+  return clave === '' ? null : clave
+}
+
+/**
+ * Nombre de proyecto que se puede guardar: texto de 1 a MAX_NOMBRE caracteres, sin separadores de ruta, sin arroba y sin caracteres de control.
+ * Lo que no cumple no se recorta ni se interpreta: no es un nombre, y el resultado es «sin proyecto».
+ */
+export function nombreDeProyectoValido(valor: unknown): string | null {
+  if (typeof valor !== 'string') return null
+  const nombre = valor.trim()
+  if (nombre === '' || nombre.length > MAX_NOMBRE) return null
+  for (const c of nombre) {
+    const k = c.codePointAt(0) ?? 0
+    if (k < 32 || k === 127 || c === '/' || c === '\\' || c === '@') return null
+  }
+  return nombre
+}
+
+/** Un solo nombre distinto: ese; ninguno: `undefined` (que siga la etapa siguiente); varios: `null` (ambiguo, «sin proyecto»). */
+function unicoNombre(nombres: readonly (string | null)[]): string | null | undefined {
+  const distintos = new Set(nombres.filter((n): n is string => n !== null))
+  if (distintos.size === 0) return undefined
+  return distintos.size === 1 ? [...distintos][0]! : null
+}
+
+/**
+ * El hook trae el id interno del workspace (`<repo>::<ruta del worktree>`), que no es el id que da `workspace.list`.
+ * Tres etapas, en este orden: filas con ese id exacto, filas cuya ruta coincide con la del id interno (el worktree puede vivir fuera del repo)
+ * y proyectos cuyo id es el `<repo>` del id interno. Una etapa con un solo nombre distinto decide; con nombres distintos da `null` («sin proyecto»,
+ * nunca el primero); sin nombres pasa a la siguiente. El resultado no depende del orden de las filas ni de los proyectos.
+ * Devuelve solo un nombre valido de la lista de Orca (ver `nombreDeProyectoValido`), nunca ruta ni titulo.
+ */
+export function proyectoDeWorkspace(workspaceId: unknown, workspaces: readonly FilaWorkspace[], proyectos: readonly FilaProyecto[], opciones: OpcionesProyecto = {}): string | null {
+  if (typeof workspaceId !== 'string' || workspaceId === '' || workspaceId.length > MAX_ID_WORKSPACE) return null
+  const windows = opciones.windows === true
+  const corte = workspaceId.indexOf('::')
+  const repo = corte > 0 ? workspaceId.slice(0, corte) : null
+  const ruta = corte > 0 ? claveDeRuta(workspaceId.slice(corte + 2), windows) : null
+  const nombreDeId = (id: unknown): string | null => {
+    if (typeof id !== 'string' || id === '') return null
+    return unicoNombre(proyectos.filter((x) => x?.id === id).map((x) => nombreDeProyectoValido(x?.name))) ?? null
+  }
+  const nombreDeFila = (w: FilaWorkspace): string | null => nombreDeProyectoValido(w.project) ?? nombreDeId(w.projectId)
+  const etapas: (() => string | null | undefined)[] = [
+    () => unicoNombre(workspaces.filter((w) => w?.id === workspaceId).map(nombreDeFila)),
+    () => (ruta === null ? undefined : unicoNombre(workspaces.filter((w) => claveDeRuta(w?.path, windows) === ruta).map(nombreDeFila))),
+    () => (repo === null ? undefined : unicoNombre(proyectos.filter((x) => x?.id === repo).map((x) => nombreDeProyectoValido(x?.name))))
+  ]
+  for (const etapa of etapas) {
+    const r = etapa()
+    if (r !== undefined) return r
+  }
+  return null
+}
+
 export type UsoMcp = { at: number; proyecto: string }
 export type RegistroUso = { esquema: typeof ESQUEMA_REGISTRO; maquina: string; mcps: Record<string, UsoMcp> }
 

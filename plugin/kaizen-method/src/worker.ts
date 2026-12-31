@@ -7,7 +7,7 @@ import { MENSAJES_ERROR, categoriaDe, textoDeFallo } from './errores'
 import { registrarRemoto } from './remoto'
 import { hostname } from 'node:os'
 import type { CausaSync, CicloVista, EstadoFlota, EstadoMcps, EstadoPanel, FilaFlota, FilaMcp, FilaSync, VetoVista } from './protocol'
-import { ESQUEMA_REGISTRO, anotarUso, estadoDeSync, estadoDeUso, idDeHerramienta, medidaValida, nombreCorto, parsearConfig, registroValido, registroVacio, soloVigentes, type ConfigMcps, type RegistroUso } from './mcps'
+import { ESQUEMA_REGISTRO, anotarUso, estadoDeSync, estadoDeUso, idDeHerramienta, medidaValida, nombreCorto, parsearConfig, proyectoDeWorkspace, registroValido, registroVacio, soloVigentes, type ConfigMcps, type RegistroUso } from './mcps'
 import { crearMedidorSync, ejecutarEngram, nombresDeProyecto } from './engramsync'
 import { crearLectorHistorial, MOTIVOS_OMISION, type Omisiones, type UsoLeido } from './historial'
 import { historialPorDefecto, leerConfigPorDefecto, servidoresPorDefecto, type DepsMcps } from './mcpsio'
@@ -235,22 +235,25 @@ export default function activate(orca: OrcaWorkerApi, deps: DepsCli & { mcps?: D
     }
   })()
   let cola: Promise<void> = Promise.resolve()
+  const plataformaPlugin = (): string => {
+    try {
+      return (dm.plataforma ?? (() => String((globalThis as { process?: { platform?: string } }).process?.platform ?? '')))()
+    } catch {
+      return ''
+    }
+  }
   const proyectoDe = async (workspaceId: string | null): Promise<string> => {
     if (workspaceId === null) return nombreCorto(undefined)
     try {
       const { workspaces } = await orca.host.call('workspace.list', {})
-      const w = (Array.isArray(workspaces) ? workspaces : []).find((x) => x?.id === workspaceId)
-      if (w === undefined) return nombreCorto(undefined)
-      if (typeof w.project === 'string' && w.project.trim() !== '') return nombreCorto(w.project)
+      let proyectos: unknown[] = []
       try {
-        const { projects } = await orca.host.call('project.list', {})
-        const p = (Array.isArray(projects) ? projects : []).find((x) => x?.id === w.projectId)
-        if (typeof p?.name === 'string' && p.name.trim() !== '') return nombreCorto(p.name)
+        proyectos = (await orca.host.call('project.list', {})).projects
       } catch {
-        // sin nombre de proyecto: queda el literal
+        // sin lista de proyectos: solo cuenta el nombre que traiga la fila del workspace
       }
-      // Sin nombre de proyecto no se usa el titulo del workspace (texto libre): queda el literal.
-      return nombreCorto(undefined)
+      // Sin nombre de proyecto no se usa el titulo del workspace (texto libre) ni la ruta: queda el literal.
+      return proyectoDeWorkspace(workspaceId, Array.isArray(workspaces) ? workspaces : [], Array.isArray(proyectos) ? proyectos : [], { windows: plataformaPlugin() === 'win32' }) ?? nombreCorto(undefined)
     } catch {
       return nombreCorto(undefined)
     }

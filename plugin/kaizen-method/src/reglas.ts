@@ -523,7 +523,7 @@ export const LITERALES_NO_ORDEN: readonly { categoria: string; valores: readonly
   },
   {
     categoria: "MCP obligatorios (mcps.ts, mcpsio.ts, worker.ts, protocol.ts): hook de uso, clave de almacenamiento, estados, esquema y lectura de la lista curada",
-    valores: ["agent.tool.after", "kaizen.mcps", "usoMcp", "maquina", "herramientas", "servidores", "sin proyecto", "mcp__", "__", "kaizen.uso-mcp/1", "sin-uso", "antiguo", "reciente", "./mcps", "./mcpsio", "node:path", "../mcps-obligatorios.json", "${}${}.claude.json"]
+    valores: ["agent.tool.after", "kaizen.mcps", "usoMcp", "maquina", "herramientas", "servidores", "sin proyecto", "mcp__", "__", "::", "kaizen.uso-mcp/1", "sin-uso", "antiguo", "reciente", "./mcps", "./mcpsio", "node:path", "../mcps-obligatorios.json", "${}${}.claude.json"]
   },
   {
     categoria: "expresion",

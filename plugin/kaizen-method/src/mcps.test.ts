@@ -2,7 +2,7 @@ import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { readFileSync } from 'node:fs'
 import activar from './worker'
 import type { DepsMcps } from './mcpsio'
-import { anotarUso, consolidar, estadoDeSync, estadoDeUso, idDeHerramienta, medidaDeLecturas, medidaValida, nombreCorto, parsearConfig, parsearSalidaStatus, registroValido, registroVacio, servidorDeHerramienta, soloVigentes } from './mcps'
+import { anotarUso, consolidar, estadoDeSync, estadoDeUso, idDeHerramienta, medidaDeLecturas, medidaValida, nombreCorto, parsearConfig, nombreDeProyectoValido, parsearSalidaStatus, proyectoDeWorkspace, registroValido, registroVacio, servidorDeHerramienta, soloVigentes } from './mcps'
 import type { EstadoMcps } from './protocol'
 
 // Las rutas privadas de prueba se arman por partes: el repo no puede contener ninguna literal.
@@ -400,4 +400,185 @@ test('el registro exportable no incluye engram cloud', async () => {
   const { worker } = await montarSync(async () => ({ configurado: true, tokenListo: true, enrolados: 1 }))
   assert.equal((await leer(worker)).registro.includes('engram-cloud'), false)
   await worker.deactivate()
+})
+
+const IDS_REPO = 'repo-uno'
+const proyectosOrca = [{ id: IDS_REPO, name: 'kaizen-org' }, { id: 'repo-dos', name: 'bolsillo' }]
+const enTerminal = (ruta: string) => `${IDS_REPO}::${ruta}`
+const LINUX = { windows: false }
+const WINDOWS = { windows: true }
+
+/** Todas las ordenaciones de una lista: las pruebas de atribucion exigen el mismo resultado en cada una. */
+function permutaciones<T>(xs: readonly T[]): T[][] {
+  if (xs.length <= 1) return [[...xs]]
+  return xs.flatMap((x, i) => permutaciones([...xs.slice(0, i), ...xs.slice(i + 1)]).map((r) => [x, ...r]))
+}
+const mismoEnTodoOrden = (id: string, ws: readonly object[], proyectos: readonly object[], opciones: { windows: boolean }): (string | null)[] => {
+  const resultados = new Set<string | null>()
+  for (const w of permutaciones(ws)) for (const p of permutaciones(proyectos)) resultados.add(proyectoDeWorkspace(id, w, p, opciones))
+  assert.equal(resultados.size, 1, `el resultado no debe depender del orden: ${[...resultados].join(' | ')}`)
+  return [...resultados]
+}
+
+test('proyecto del agente: el id interno del hook se resuelve por la ruta del worktree aunque viva fuera del repo', () => {
+  const ws = [{ id: 'lista-1', path: '/w/orca/kaizen-org/thornyhead', project: 'kaizen-org', projectId: IDS_REPO }]
+  assert.equal(proyectoDeWorkspace(enTerminal('/w/orca/kaizen-org/thornyhead'), ws, proyectosOrca, LINUX), 'kaizen-org')
+})
+
+test('proyecto del agente: la ruta de Windows se compara sin importar separadores, mayusculas ni barra final', () => {
+  const unidad = 'C'
+  const barra = '\\'
+  const ws = [{ id: 'lista-1', path: `${unidad}:${barra}Proyectos${barra}SMX${barra}`, project: 'SMX', projectId: 'repo-smx' }]
+  assert.equal(proyectoDeWorkspace(`repo-smx::${unidad.toLowerCase()}:/proyectos/smx`, ws, [], WINDOWS), 'SMX')
+})
+
+test('proyecto del agente: en Linux y macOS las rutas distinguen mayusculas y la barra invertida no es separador', () => {
+  const ws = [{ id: 'a', path: '/w/Proyecto', project: 'Uno' }]
+  assert.equal(proyectoDeWorkspace(enTerminal('/w/proyecto'), ws, [], LINUX), null)
+  assert.equal(proyectoDeWorkspace(enTerminal('/w/Proyecto/'), ws, [], LINUX), 'Uno', 'la barra final no cuenta')
+  const raro = [{ id: 'a', path: '/w/a\\b', project: 'Uno' }]
+  assert.equal(proyectoDeWorkspace(enTerminal('/w/a/b'), raro, [], LINUX), null)
+  assert.equal(proyectoDeWorkspace(enTerminal('/w/a/b'), raro, [], WINDOWS), 'Uno')
+})
+
+test('proyecto del agente: rutas que difieren solo en mayusculas son distintas en Linux y la misma en Windows, en cualquier orden de filas', () => {
+  const ws = [{ id: 'x', path: '/w/A', project: 'Uno' }, { id: 'y', path: '/w/a', project: 'Dos' }]
+  assert.deepEqual(mismoEnTodoOrden(enTerminal('/w/a'), ws, [], LINUX), ['Dos'])
+  assert.deepEqual(mismoEnTodoOrden(enTerminal('/w/A'), ws, [], LINUX), ['Uno'])
+  assert.deepEqual(mismoEnTodoOrden(enTerminal('/w/a'), ws, [], WINDOWS), [null], 'en Windows son la misma ruta con dos proyectos: ambiguo')
+})
+
+test('proyecto del agente: una ruta que es prefijo de otra no se confunde con ella', () => {
+  const ws = [{ id: 'x', path: '/w/app', project: 'Uno' }, { id: 'y', path: '/w/app-viejo', project: 'Dos' }, { id: 'z', path: '/w/app/sub', project: 'Tres' }]
+  assert.deepEqual(mismoEnTodoOrden(enTerminal('/w/app'), ws, [], LINUX), ['Uno'])
+  assert.deepEqual(mismoEnTodoOrden(enTerminal('/w/app-viejo'), ws, [], LINUX), ['Dos'])
+  assert.deepEqual(mismoEnTodoOrden(enTerminal('/w/ap'), ws, [], LINUX), [null])
+})
+
+test('proyecto del agente: una ruta repetida con proyectos distintos da sin proyecto, y con el mismo proyecto da ese', () => {
+  const distintos = [{ id: 'x', path: '/w/a', project: 'Uno' }, { id: 'y', path: '/w/a', project: 'Dos' }]
+  assert.deepEqual(mismoEnTodoOrden(enTerminal('/w/a'), distintos, [], LINUX), [null])
+  const iguales = [{ id: 'x', path: '/w/a', project: 'Uno' }, { id: 'y', path: '/w/a', project: 'Uno' }]
+  assert.deepEqual(mismoEnTodoOrden(enTerminal('/w/a'), iguales, [], LINUX), ['Uno'])
+  const mixtas = [{ id: 'x', path: '/w/a', project: 'Uno' }, { id: 'y', path: '/w/a', project: null, projectId: 'repo-dos' }]
+  assert.deepEqual(mismoEnTodoOrden(enTerminal('/w/a'), mixtas, proyectosOrca, LINUX), [null], 'el nombre de la fila y el de project.list cuentan como dos proyectos')
+})
+
+test('proyecto del agente: workspaces con el mismo nombre corto de proyecto se atribuyen a ese nombre', () => {
+  const ws = [{ id: 'x', path: '/w/a', project: 'kaizen-org' }, { id: 'y', path: '/w/a', project: null, projectId: IDS_REPO }]
+  assert.deepEqual(mismoEnTodoOrden(enTerminal('/w/a'), ws, proyectosOrca, LINUX), ['kaizen-org'])
+})
+
+test('proyecto del agente: un id exacto unico gana a la ruta y al repo, y un id exacto duplicado con proyectos distintos da sin proyecto', () => {
+  const ws = [{ id: 'w1', path: '/w/a', project: 'Exacto' }, { id: 'otro', path: '/w/b', project: 'PorRuta' }]
+  assert.deepEqual(mismoEnTodoOrden('w1', ws, proyectosOrca, LINUX), ['Exacto'])
+  const cruce = [{ id: `${IDS_REPO}::/w/b`, path: '/w/zzz', project: 'Exacto' }, { id: 'otro', path: '/w/b', project: 'PorRuta' }]
+  assert.deepEqual(mismoEnTodoOrden(enTerminal('/w/b'), cruce, proyectosOrca, LINUX), ['Exacto'], 'el id exacto gana a la ruta y al repo')
+  const duplicado = [{ id: 'w1', path: '/w/a', project: 'Uno' }, { id: 'w1', path: '/w/b', project: 'Dos' }]
+  assert.deepEqual(mismoEnTodoOrden('w1', duplicado, proyectosOrca, LINUX), [null])
+  const igual = [{ id: 'w1', path: '/w/a', project: 'Uno' }, { id: 'w1', path: '/w/b', project: 'Uno' }]
+  assert.deepEqual(mismoEnTodoOrden('w1', igual, [], LINUX), ['Uno'])
+})
+
+test('proyecto del agente: la ruta gana al repo, y proyectos distintos con el mismo id de repo dan sin proyecto en cualquier orden', () => {
+  const ws = [{ id: 'a', path: '/w/a', project: 'PorRuta' }]
+  assert.deepEqual(mismoEnTodoOrden(enTerminal('/w/a'), ws, proyectosOrca, LINUX), ['PorRuta'])
+  const repetidos = [{ id: IDS_REPO, name: 'Uno' }, { id: IDS_REPO, name: 'Dos' }, { id: 'repo-dos', name: 'bolsillo' }]
+  assert.deepEqual(mismoEnTodoOrden(enTerminal('/w/libre'), [], repetidos, LINUX), [null])
+  const mismoNombre = [{ id: IDS_REPO, name: 'Uno' }, { id: IDS_REPO, name: 'Uno' }]
+  assert.deepEqual(mismoEnTodoOrden(enTerminal('/w/libre'), [], mismoNombre, LINUX), ['Uno'])
+})
+
+test('proyecto del agente: un id igual al de la lista se resuelve sin necesitar la ruta', () => {
+  const ws = [{ id: 'w1', path: '/otra', project: 'bolsillo', projectId: 'repo-dos' }]
+  assert.equal(proyectoDeWorkspace('w1', ws, proyectosOrca, LINUX), 'bolsillo')
+})
+
+test('proyecto del agente: una fila sin nombre de proyecto toma el de project.list por su projectId', () => {
+  const ws = [{ id: 'lista-1', path: '/w/a', project: null, projectId: 'repo-dos' }]
+  assert.equal(proyectoDeWorkspace(enTerminal('/w/a'), ws, proyectosOrca, LINUX), 'bolsillo')
+})
+
+test('proyecto del agente: sin fila del workspace el id del repo en el id interno da el proyecto', () => {
+  assert.equal(proyectoDeWorkspace(enTerminal('/no/listado'), [], proyectosOrca, LINUX), 'kaizen-org')
+})
+
+test('proyecto del agente: worktrees de proyectos distintos no se confunden y el titulo libre nunca se usa', () => {
+  const ws = [
+    { id: 'a', name: 'TITULO-LIBRE', path: '/w/a', project: null, projectId: null },
+    { id: 'b', name: 'otro', path: '/w/b', project: 'bolsillo', projectId: 'repo-dos' }
+  ]
+  assert.equal(proyectoDeWorkspace('repo-dos::/w/b', ws, proyectosOrca, LINUX), 'bolsillo')
+  assert.equal(proyectoDeWorkspace('repo-zzz::/w/a', ws, proyectosOrca, LINUX), null, 'sin nombre de proyecto no se cae al titulo del workspace')
+})
+
+test('proyecto del agente: sin datos, sin id o con datos mal formados no inventa nada', () => {
+  assert.equal(proyectoDeWorkspace(null, [], []), null)
+  assert.equal(proyectoDeWorkspace('', [], []), null)
+  assert.equal(proyectoDeWorkspace(enTerminal('/x'), [], []), null)
+  assert.equal(proyectoDeWorkspace(enTerminal('/x'), [null as never, { id: 7 as never, path: 5 as never }], [null as never, { id: IDS_REPO, name: '   ' }]), null)
+  assert.equal(proyectoDeWorkspace('sin-separador', [], proyectosOrca), null)
+})
+
+test('proyecto del agente: el nombre que se guarda nunca es una ruta, un correo, un texto largo ni lleva caracteres de control', () => {
+  const ARROBA = String.fromCharCode(64)
+  const ruta = ['', 'home', 'ana', 'repo'].join('/')
+  const rutaWin = ['C:', 'Users', 'ana', 'repo'].join(String.fromCharCode(92))
+  const sucios = [ruta, rutaWin, 'a/b', 'a' + String.fromCharCode(92) + 'b', ['ana', 'ejemplo.test'].join(ARROBA), ARROBA + 'ana', 'x'.repeat(41), 'con\ncontrol', 'con\u0000nulo', 'tab\tulador', '\u007f', '   ', '']
+  for (const malo of sucios) {
+    assert.equal(nombreDeProyectoValido(malo), null, `no es un nombre valido: ${JSON.stringify(malo).slice(0, 20)}`)
+    assert.equal(proyectoDeWorkspace('w1', [{ id: 'w1', project: malo }], [], LINUX), null)
+    assert.equal(proyectoDeWorkspace(enTerminal('/x'), [], [{ id: IDS_REPO, name: malo }], LINUX), null)
+  }
+  for (const bueno of ['kaizen-org', 'x'.repeat(40), 'Proyecto Uno', 'bolsillo_2.0', 'ñandú']) assert.equal(nombreDeProyectoValido(bueno), bueno)
+  assert.equal(nombreDeProyectoValido('  kaizen-org  '), 'kaizen-org')
+  for (const noTexto of [null, undefined, 42, {}, [], true]) assert.equal(nombreDeProyectoValido(noTexto), null)
+})
+
+test('proyecto del agente: un nombre invalido en la fila no se recorta ni se interpreta y deja pasar al nombre valido del proyecto', () => {
+  const ws = [{ id: 'a', path: '/w/a', project: ['dueno', 'ejemplo.test'].join(String.fromCharCode(64)), projectId: 'repo-dos' }]
+  assert.equal(proyectoDeWorkspace(enTerminal('/w/a'), ws, proyectosOrca, LINUX), 'bolsillo')
+})
+
+test('proyecto del agente: ids vacios, nulos, enormes o con caracteres raros dan sin proyecto sin lanzar', () => {
+  const ws = [{ id: 'w1', path: '/w/a', project: 'Uno' }]
+  const raros = ['', '::', '::/w/a', 'a::', '\u0000', '\u0000::\u0000', '💥::/no/existe', 'x'.repeat(100_000), `repo::${'/'.repeat(5000)}`, enTerminal('x'.repeat(2000))]
+  for (const id of raros) assert.doesNotThrow(() => assert.equal(proyectoDeWorkspace(id, ws, proyectosOrca, LINUX), null, `id raro: ${id.length} caracteres`))
+  for (const noTexto of [null, undefined, 0, NaN, {}, [], () => 'x', Symbol('s')]) assert.doesNotThrow(() => assert.equal(proyectoDeWorkspace(noTexto, ws, proyectosOrca, LINUX), null))
+  for (const lista of [[null, undefined, 3, 'x', [], { id: {}, path: {}, project: {}, projectId: {} }]]) {
+    assert.doesNotThrow(() => assert.equal(proyectoDeWorkspace('w1', lista as never, lista as never, LINUX), null))
+  }
+})
+
+test('agent.tool.after con el id interno del terminal registra el nombre corto del proyecto y no guarda la ruta del worktree', async () => {
+  const RUTA = `${RAIZ}/privado/worktrees/rama-x`
+  const ws = { workspaces: [{ id: 'lista-1', kind: 'worktree', name: 'TITULO-AJENO', project: null, projectId: IDS_REPO, path: RUTA, branch: 'x', hostId: 'local' }], truncated: false }
+  const host = mockHost({ capabilities: CAPS, results: { 'workspace.list': ws, 'project.list': { projects: [{ id: IDS_REPO, name: 'kaizen-org', kind: 'git', hostId: 'local', path: `${RAIZ}/privado/repo` }], truncated: false } } as never })
+  const mcps = { sincronizacion: null, historial: null, leerConfig: () => CONFIG, servidores: () => new Set<string>(), equipo: () => 'equipo-uno', ahora: () => T0 }
+  const worker = await mountWorker(conMcps(mcps), { host, hooks: HOOK_USO })
+  await worker.hooks.fire('agent.tool.after', despues('mcp__engram__mem_current_project', { workspaceId: enTerminal(RUTA) }))
+  const e = await leer(worker)
+  assert.equal(e.filas.find((f) => f.id === 'engram-local')!.proyecto, 'kaizen-org')
+  const guardado = JSON.stringify(((await host.callsOf('storage.set')) as { value: unknown }[]).map((c) => c.value))
+  for (const prohibido of [RUTA, 'privado', 'TITULO-AJENO', 'rama-x', 'SECRETO-PROMPT']) assert.equal(guardado.includes(prohibido), false, `no debe guardarse ${prohibido}`)
+  await worker.deactivate()
+})
+
+async function registrarDesdeTerminal(plataforma: string, workspaces: object[], id: string): Promise<string> {
+  const host = mockHost({ capabilities: CAPS, results: { 'workspace.list': { workspaces, truncated: false }, 'project.list': { projects: [], truncated: false } } as never })
+  const mcps = { sincronizacion: null, historial: null, leerConfig: () => CONFIG, servidores: () => new Set<string>(), equipo: () => 'equipo-uno', ahora: () => T0, plataforma: () => plataforma }
+  const worker = await mountWorker(conMcps(mcps), { host, hooks: HOOK_USO })
+  await worker.hooks.fire('agent.tool.after', despues('mcp__engram__mem_save', { workspaceId: id }))
+  const proyecto = (await leer(worker)).filas.find((f) => f.id === 'engram-local')!.proyecto
+  await worker.deactivate()
+  return proyecto ?? ''
+}
+
+test('agent.tool.after atribuye el proyecto segun la plataforma real del plugin y no la primera de varias rutas que solo difieren en mayusculas', async () => {
+  const fila = (id: string, path: string, project: string) => ({ id, kind: 'worktree', name: id, project, projectId: null, path, branch: 'x', hostId: 'local' })
+  const ws = [fila('a', '/w/A', 'Uno'), fila('b', '/w/a', 'Dos')]
+  assert.equal(await registrarDesdeTerminal('linux', ws, enTerminal('/w/a')), 'Dos')
+  assert.equal(await registrarDesdeTerminal('linux', [...ws].reverse(), enTerminal('/w/a')), 'Dos')
+  assert.equal(await registrarDesdeTerminal('win32', ws, enTerminal('/w/a')), 'sin proyecto')
+  assert.equal(await registrarDesdeTerminal('win32', [...ws].reverse(), enTerminal('/w/a')), 'sin proyecto')
 })

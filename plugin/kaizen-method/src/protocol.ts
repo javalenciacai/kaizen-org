@@ -111,6 +111,9 @@ export type FilaMcp = {
 }
 
 /** Salud de la sincronizacion (engram cloud). Solo booleanos y conteos: nunca la URL del servidor ni el token. */
+/** Por que no se pudo medir engram cloud, como codigo cerrado (nunca texto de la salida del CLI). `no-medida`: la fuente no entrego causa. */
+export type CausaSync = 'no-instalado' | 'plazo' | 'salida' | 'fallo' | 'no-medida'
+
 export type FilaSync = {
   id: string
   nombre: string
@@ -124,6 +127,8 @@ export type FilaSync = {
   ultimoSync: number | null
   /** Epoch ms de esta comprobacion (no se guarda), o `null` si no se midio. */
   comprobadoEn: number | null
+  /** Solo con `estado: 'sin-medir'`: la causa exacta del fallo; `null` si se midio. */
+  causa: CausaSync | null
 }
 
 export type EstadoMcps = {

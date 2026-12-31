@@ -1,7 +1,7 @@
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { readFileSync } from 'node:fs'
 import activar from './worker'
-import { crearEjecutor, crearMedidorSync, entornoDelHijo, nombresDeProyecto, rutasDeEngram, VARIABLES_PERMITIDAS, type Ejecutor, type Lanzador } from './engramsync'
+import { crearEjecutor, crearMedidorSync, entornoDelHijo, nombresDeProyecto, rutasDeEngram, VARIABLES_PERMITIDAS, VARIABLES_PERMITIDAS_WINDOWS, type Ejecutor, type Lanzador } from './engramsync'
 import type { EstadoMcps } from './protocol'
 
 const T0 = Date.UTC(2026, 11, 29, 12, 0)
@@ -89,7 +89,7 @@ async function montarWorker(ejecutarTexto: Ejecutor) {
   })
   // El medidor real del worker se prueba con un ejecutor falso: el worker usa `ejecutarEngram` por defecto, asi que aqui se inyecta la fuente.
   const medir = crearMedidorSync({ ejecutar: ejecutarTexto, proyectos: async () => nombresDeProyecto(['kaizen-org', '-rf']), ahora: () => T0 })
-  const mcps = { leerConfig: () => CONFIG, servidores: () => new Set<string>(), equipo: () => 'equipo-uno', ahora: () => T0, sincronizacion: medir }
+  const mcps = { leerConfig: () => CONFIG, servidores: () => new Set<string>(), equipo: () => 'equipo-uno', ahora: () => T0, sincronizacion: medir, historial: null }
   const worker = await mountWorker({ default: (orca: Parameters<typeof activar>[0]) => activar(orca, { mcps }) }, { host, hooks: [{ event: 'agent.tool.after' }] })
   return { host, worker }
 }
@@ -186,4 +186,83 @@ test('entorno del hijo: solo la lista de permitidos; el resto del entorno del wo
   assert.equal(e.ENGRAM_NO_UPDATE_CHECK, '1')
   assert.deepEqual([...VARIABLES_PERMITIDAS].sort(), ['ENGRAM_CLOUD_SERVER', 'ENGRAM_CLOUD_TOKEN', 'ENGRAM_DATA_DIR', 'ENGRAM_PORT', 'HOME', 'LANG', 'LC_ALL'])
   for (const prohibido of ['otro-secreto', 'postgres', 'sk-falso', 'gh-falso', 'aws-falso', 'par-falso', '/ruta/rara']) assert.equal(JSON.stringify(e).includes(prohibido), false, prohibido)
+})
+
+// ---- Windows: el CLI es `engram.exe` (p. ej. `go install` lo deja en `%USERPROFILE%\\go\\bin`) y la medida debe encontrarlo ---------------------------
+// Las rutas de Windows se arman por partes: el repo no puede contener ninguna ruta de Windows literal.
+const w = (...partes: string[]): string => ['C:', ...partes].join('\\')
+const PERFIL = w('Users', 'ana')
+const ENTORNO_WIN = { HOME: PERFIL, USERPROFILE: PERFIL, LOCALAPPDATA: `${PERFIL}\\AppData\\Local`, APPDATA: `${PERFIL}\\AppData\\Roaming`, SystemRoot: w('Windows'), TEMP: w('Temp'), PATH: w('ruta', 'rara'), ANTHROPIC_API_KEY: 'sk-falso', ENGRAM_CLOUD_TOKEN: TOKEN_FALSO }
+
+test('compatibilidad con Windows: busca engram.exe en las rutas fijas del perfil y no en rutas de Linux', () => {
+  assert.deepEqual(rutasDeEngram(PERFIL, 'win32', ENTORNO_WIN), [
+    `${PERFIL}\\go\\bin\\engram.exe`,
+    `${PERFIL}\\.local\\bin\\engram.exe`,
+    `${PERFIL}\\scoop\\shims\\engram.exe`,
+    `${PERFIL}\\AppData\\Local\\Programs\\engram\\engram.exe`,
+    w('Program Files', 'engram', 'engram.exe')
+  ])
+  assert.deepEqual(rutasDeEngram(null, 'win32', {}), [w('Program Files', 'engram', 'engram.exe')])
+  assert.deepEqual(rutasDeEngram('relativa', 'win32', { USERPROFILE: '..\\x' }), [w('Program Files', 'engram', 'engram.exe')], 'una ruta que no es absoluta no se usa')
+})
+
+test('seguridad del entorno en Windows: solo la lista de permitidos mas las variables del perfil, con PATH fijo de sistema', () => {
+  const e = entornoDelHijo(ENTORNO_WIN, 'win32')
+  assert.deepEqual(Object.keys(e).sort(), ['APPDATA', 'ENGRAM_CLOUD_TOKEN', 'ENGRAM_NO_UPDATE_CHECK', 'HOME', 'LOCALAPPDATA', 'PATH', 'SystemRoot', 'TEMP', 'USERPROFILE'])
+  assert.equal(e.PATH, `${w('Windows', 'System32')};${w('Windows')}`)
+  assert.equal(JSON.stringify(e).includes('sk-falso') || JSON.stringify(e).includes('ruta'), false)
+  assert.deepEqual([...VARIABLES_PERMITIDAS_WINDOWS].sort(), ['APPDATA', 'LOCALAPPDATA', 'SystemRoot', 'TEMP', 'TMP', 'USERPROFILE'])
+  assert.equal(entornoDelHijo({ SystemRoot: '..\\x' }, 'win32').PATH, `${w('Windows', 'System32')};${w('Windows')}`, 'un SystemRoot no absoluto no entra al PATH')
+})
+
+test('compatibilidad con Windows: con engram.exe solo en go\\bin la medida sale sana, no Sin medir', async () => {
+  const win = ejecutorFalsoWin((archivo) => (archivo === `${PERFIL}\\go\\bin\\engram.exe` ? { error: null, stdout: SALIDA(undefined, undefined, 'enrolled (kaizen-org)') } : { error: falla({ code: 'ENOENT' }), stdout: '' }))
+  const medida = await crearMedidorSync({ ejecutar: win.ejecutar, proyectos: async () => [], ahora: () => T0 })()
+  assert.deepEqual(medida, { configurado: true, tokenListo: true, enrolados: 1, ultimoSync: null })
+  assert.ok(win.intentos.every((i) => i.archivo.endsWith('engram.exe') && i.cwd === w('Temp') && i.env.PATH === `${w('Windows', 'System32')};${w('Windows')}`))
+})
+
+function ejecutorFalsoWin(respuesta: (archivo: string) => { error: (Error & { killed?: boolean; code?: unknown; signal?: unknown }) | null; stdout: string }) {
+  const intentos: Intento[] = []
+  const lanzar: Lanzador = (archivo, args, o, llamada) => {
+    intentos.push({ archivo, args, cwd: o.cwd, env: o.env })
+    const r = respuesta(archivo)
+    llamada(r.error, r.stdout)
+    return { stdin: { end() {} } }
+  }
+  return { intentos, ejecutar: crearEjecutor({ lanzar, entorno: ENTORNO_WIN, cwd: w('Temp'), plataforma: 'win32' }) }
+}
+
+// ---- causa exacta de «Sin medir»: codigo cerrado, nunca texto de la salida --------------------------------------------------------------------------
+test('causa de Sin medir: CLI ausente, plazo agotado, salida distinta y error de ejecucion se distinguen sin usar la salida', async () => {
+  const casos: [string, (archivo: string) => { error: (Error & { killed?: boolean; code?: unknown; signal?: unknown }) | null; stdout: string }, string][] = [
+    ['no-instalado', () => ({ error: falla({ code: 'ENOENT' }), stdout: '' }), 'no-instalado'],
+    ['plazo', () => ({ error: falla({ code: null, killed: true, signal: 'SIGTERM' }), stdout: '' }), 'plazo'],
+    ['tope de salida', () => ({ error: falla({ code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER', killed: true }), stdout: '' }), 'fallo'],
+    ['codigo de salida 1', () => ({ error: falla({ code: 1 }), stdout: '' }), 'fallo'],
+    ['salida distinta', () => ({ error: null, stdout: 'command not found' }), 'salida']
+  ]
+  for (const [nombre, respuesta, causa] of casos) {
+    const w = ejecutorFalsoWin(respuesta)
+    const medir = crearMedidorSync({ ejecutar: w.ejecutar, proyectos: async () => [], ahora: () => T0 })
+    assert.equal(medir.causa(), null, `${nombre}: antes de medir no hay causa`)
+    assert.equal(await medir(), null, nombre)
+    assert.equal(medir.causa(), causa, nombre)
+  }
+  const sana = crearMedidorSync({ ejecutar: async () => SALIDA(undefined, undefined, 'enrolled (a)'), proyectos: async () => ['a'], ahora: () => T0 })
+  await sana()
+  assert.equal(sana.causa(), null)
+})
+
+test('causa de Sin medir en el panel: llega como codigo cerrado y ni la URL ni el token del fallo salen en el estado', async () => {
+  for (const [lanzado, esperada] of [[Object.assign(new Error(`${URL_FALSA} ${TOKEN_FALSO}`), { code: 'ENOENT' }), 'no-instalado'], [Object.assign(new Error(TOKEN_FALSO), { code: null, killed: true }), 'plazo']] as const) {
+    const w = ejecutorFalsoWin(() => ({ error: lanzado, stdout: '' }))
+    const { host, worker } = await montarWorker(w.ejecutar)
+    const e = (await worker.request('kaizen.mcps', {})) as EstadoMcps
+    assert.deepEqual([e.sincronizacion[0]!.estado, e.sincronizacion[0]!.causa], ['sin-medir', esperada])
+    assert.equal(contiene(e), false)
+    assert.equal(contiene(await host.callsOf('storage.set')), false)
+    assert.equal(contiene(worker.logs), false)
+    await worker.deactivate()
+  }
 })

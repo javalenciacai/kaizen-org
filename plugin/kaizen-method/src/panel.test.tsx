@@ -479,7 +479,7 @@ const MCPS = {
     { id: 'engram-local', nombre: 'engram (local)', importante: true, estado: 'sin-uso', at: null, proyecto: null, disponible: false }
   ],
   sincronizacion: [
-    { id: 'engram-cloud', nombre: 'engram cloud (sincronizacion)', importante: true, estado: 'alerta', configurado: true, tokenListo: true, enrolados: 0, ultimoSync: null, comprobadoEn: Date.UTC(2026, 11, 28, 15, 0) }
+    { id: 'engram-cloud', nombre: 'engram cloud (sincronizacion)', importante: true, estado: 'alerta', configurado: true, tokenListo: true, enrolados: 0, ultimoSync: null, comprobadoEn: Date.UTC(2026, 11, 28, 15, 0), causa: null }
   ],
   registro: '{"esquema":"kaizen.uso-mcp/1"}',
   error: null
@@ -513,8 +513,22 @@ test('MCP obligatorios: engram cloud se muestra como salud de sincronizacion, en
   assert.equal(/ENGRAM_CLOUD/.test(t), false)
 })
 
-test('MCP obligatorios: engram cloud sin fuente de medida sale sin medir y explica el permiso pendiente', async () => {
-  const sync = { ...MCPS.sincronizacion[0]!, estado: 'sin-medir', configurado: null, tokenListo: null, enrolados: null, comprobadoEn: null }
-  panel = await montar(estadoDe(), FLOTA, { 'kaizen.mcps': () => ({ ...MCPS, sincronizacion: [sync] }) }, { plugin: { 'kaizen.pestana': 'mcps' } })
-  assert.match(texto(panel), /Sin medir en esta máquina/)
+test('MCP obligatorios: engram cloud sin medir muestra la causa exacta y la acción que la resuelve, sin URL ni token', async () => {
+  const esperado: Record<string, RegExp> = {
+    'no-instalado': /no está instalado[\s\S]*Acción: instala el CLI `engram`/,
+    plazo: /tardó más de 5 segundos[\s\S]*Acción: revisa la red/,
+    salida: /no es la salida de `engram cloud status`[\s\S]*Acción: actualiza el CLI/,
+    fallo: /terminó con error[\s\S]*Acción: ejecútalo a mano/,
+    'no-medida': /no entregó una medida[\s\S]*Acción: comprueba/
+  }
+  for (const [causa, re] of Object.entries(esperado)) {
+    const sync = { ...MCPS.sincronizacion[0]!, estado: 'sin-medir', configurado: null, tokenListo: null, enrolados: null, comprobadoEn: null, causa }
+    panel = await montar(estadoDe(), FLOTA, { 'kaizen.mcps': () => ({ ...MCPS, sincronizacion: [sync] }) }, { plugin: { 'kaizen.pestana': 'mcps' } })
+    const t = texto(panel)
+    assert.match(t, /Sin medir en esta máquina/, causa)
+    assert.match(t, re, causa)
+    const aviso = t.slice(t.indexOf('Sin medir en esta máquina'), t.indexOf('Sin medir en esta máquina') + 900)
+    assert.equal(/ENGRAM_CLOUD|https?:/.test(aviso), false, causa)
+    panel.unmount()
+  }
 })

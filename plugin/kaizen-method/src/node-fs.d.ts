@@ -29,4 +29,17 @@ declare module 'node:os' {
 // Solo el separador de rutas, para localizar la configuracion de Claude Code.
 declare module 'node:path' {
   export const sep: string
+  export function join(...partes: string[]): string
+}
+
+// Solo lo que usa `mcpsio.ts` para recorrer el historial local de Claude Code sin bloquear el worker.
+declare module 'node:fs/promises' {
+  export interface DirentAsync {
+    name: string
+    isDirectory(): boolean
+    isFile(): boolean
+  }
+  export function readdir(ruta: string, opciones: { withFileTypes: true }): Promise<DirentAsync[]>
+  export function stat(ruta: string): Promise<{ size: number; mtimeMs: number }>
+  export function readFile(ruta: string, codificacion: 'utf8'): Promise<string>
 }

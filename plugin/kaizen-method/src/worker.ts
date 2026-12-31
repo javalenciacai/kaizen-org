@@ -5,10 +5,11 @@ import { resumenDeReglas } from './reglas'
 import { crearCli, sanearMotivo, type DepsCli } from './cli'
 import { registrarRemoto } from './remoto'
 import { hostname } from 'node:os'
-import type { CicloVista, EstadoFlota, EstadoMcps, EstadoPanel, FilaFlota, FilaMcp, FilaSync, VetoVista } from './protocol'
+import type { CausaSync, CicloVista, EstadoFlota, EstadoMcps, EstadoPanel, FilaFlota, FilaMcp, FilaSync, VetoVista } from './protocol'
 import { ESQUEMA_REGISTRO, anotarUso, estadoDeSync, estadoDeUso, idDeHerramienta, medidaValida, nombreCorto, parsearConfig, registroValido, registroVacio, soloVigentes, type ConfigMcps, type RegistroUso } from './mcps'
 import { crearMedidorSync, ejecutarEngram, nombresDeProyecto } from './engramsync'
-import { leerConfigPorDefecto, servidoresPorDefecto, type DepsMcps } from './mcpsio'
+import { crearLectorHistorial } from './historial'
+import { historialPorDefecto, leerConfigPorDefecto, servidoresPorDefecto, type DepsMcps } from './mcpsio'
 
 const PROYECTO_POR_DEFECTO = 'kaizen-org'
 
@@ -71,6 +72,18 @@ function vetoValido(v: unknown): v is VetoVista {
   if (v === null || typeof v !== 'object') return false
   const o = v as Record<string, unknown>
   return typeof o.at === 'number' && typeof o.via === 'string' && typeof o.forma === 'string' && typeof o.motivo === 'string'
+}
+
+const CAUSAS_DEL_MEDIDOR: readonly string[] = ['no-instalado', 'plazo', 'salida', 'fallo']
+/** Causa de un medidor real (`crearMedidorSync`) como codigo cerrado; una fuente sin `causa` o con un valor fuera de la lista da `no-medida`. */
+function causaDe(fuente: unknown): CausaSync {
+  try {
+    const c = (fuente as { causa?: unknown }).causa
+    const v = typeof c === 'function' ? (c as () => unknown)() : null
+    return typeof v === 'string' && CAUSAS_DEL_MEDIDOR.includes(v) ? (v as CausaSync) : 'no-medida'
+  } catch {
+    return 'no-medida'
+  }
 }
 
 export default function activate(orca: OrcaWorkerApi, deps: DepsCli & { mcps?: DepsMcps } = {}): void {
@@ -259,7 +272,36 @@ export default function activate(orca: OrcaWorkerApi, deps: DepsCli & { mcps?: D
     return undefined
   })
 
+  // Uso de los agentes que no emiten `agent.tool.after` (lanzados fuera de una terminal de Orca): se lee del historial local de Claude Code
+  // al abrir el panel. Solo se conserva lo mismo que del hook (id del MCP, hora, proyecto corto); ver `historial.ts`.
+  const fuenteHistorial = dm.historial === undefined ? historialPorDefecto() : dm.historial
+  const leerHistorial = configMcps === null || fuenteHistorial === null ? null : crearLectorHistorial({ ...fuenteHistorial, ahora }, configMcps.mcps)
+  const incorporarHistorial = async (): Promise<void> => {
+    if (leerHistorial === null) return
+    let usos: Awaited<ReturnType<typeof leerHistorial>>
+    try {
+      usos = await leerHistorial()
+    } catch {
+      escribir('no se pudo leer el historial local de uso de MCP')
+      return
+    }
+    if (Object.keys(usos).length === 0) return
+    cola = cola.then(async () => {
+      try {
+        await Promise.all([usoCargado, aliasListo])
+        let registro: RegistroUso = { ...usoMcp, maquina: aliasMaquina }
+        for (const u of Object.values(usos)) registro = anotarUso(registro, u.id, u.at, u.proyecto)
+        if (JSON.stringify(registro.mcps) === JSON.stringify(usoMcp.mcps)) return
+        usoMcp = registro
+        await orca.storage.set(CLAVE_USO_MCP, usoMcp as never)
+      } catch (error) {
+        escribir(`no se pudo registrar el uso de un MCP: ${String(error)}`)
+      }
+    })
+  }
+
   orca.panels.handle('kaizen.mcps', async (): Promise<EstadoMcps> => {
+    await incorporarHistorial()
     await Promise.all([usoCargado, aliasListo, cola])
     const completo: RegistroUso = { ...usoMcp, maquina: aliasMaquina, esquema: ESQUEMA_REGISTRO }
     // Lo exportado solo lleva los MCP vigentes de la lista curada; sin lista legible no se exporta ninguno.
@@ -290,12 +332,17 @@ export default function activate(orca: OrcaWorkerApi, deps: DepsCli & { mcps?: D
     const sincronizacion: FilaSync[] = []
     for (const m of configMcps.mcps.filter((x) => x.sincronizacion)) {
       let medida = null
+      let causa: CausaSync | null = null
       if (fuenteSync !== null) {
         try {
           medida = medidaValida(await fuenteSync())
         } catch {
           medida = null
         }
+        // La causa solo sale como codigo cerrado del medidor real; una fuente inyectada sin causa queda `no-medida`.
+        if (medida === null) causa = causaDe(fuenteSync)
+      } else {
+        causa = 'no-medida'
       }
       sincronizacion.push({
         id: m.id,
@@ -306,7 +353,8 @@ export default function activate(orca: OrcaWorkerApi, deps: DepsCli & { mcps?: D
         tokenListo: medida?.tokenListo ?? null,
         enrolados: medida?.enrolados ?? null,
         ultimoSync: medida?.ultimoSync ?? null,
-        comprobadoEn: medida === null ? null : t
+        comprobadoEn: medida === null ? null : t,
+        causa: medida === null ? causa ?? 'no-medida' : null
       })
     }
     return { maquina: aliasMaquina, diasAviso: configMcps.diasAviso, filas, sincronizacion, registro: JSON.stringify(registro, null, 2), error: null }

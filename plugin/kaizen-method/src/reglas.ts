@@ -490,6 +490,18 @@ export const LITERALES_NO_ORDEN: readonly { categoria: string; valores: readonly
     valores: ["engram", "cloud", "status", "--project", "salida no reconocida", "salida", "./engramsync", "/usr/local/bin:/usr/bin:/bin", "HOME", "LANG", "LC_ALL", "ENGRAM_CLOUD_SERVER", "ENGRAM_CLOUD_TOKEN", "ENGRAM_DATA_DIR", "ENGRAM_PORT", "/usr/local/bin/engram", "/usr/bin/engram", "/opt/homebrew/bin/engram", "${}/.local/bin/engram"]
   },
   {
+    categoria: "medida de engram cloud en Windows (engramsync.ts): plataformas, variables del perfil, rutas fijas de `engram.exe` y causas de fallo como codigos cerrados",
+    valores: ["posix", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "SystemRoot", "TEMP", "TMP", "${};${}", "${}${}System32;${}", "C:", "\\", "Windows", "System32", "Program Files", "${}\\go\\bin\\engram.exe", "${}\\.local\\bin\\engram.exe", "${}\\scoop\\shims\\engram.exe", "${}\\Programs\\engram\\engram.exe", "${}\\engram\\engram.exe", "ErrorEngram", "engram tardo demasiado", "no-instalado", "plazo", "fallo", "no-medida"]
+  },
+  {
+    categoria: "expresion",
+    valores: ["[\\\\/]+$", "^(?:[A-Za-z]:[\\\\/]|\\/)"]
+  },
+  {
+    categoria: "uso de los MCP leido del historial local de Claude Code (historial.ts, mcpsio.ts, worker.ts): tipo de mensaje, tipo de bloque, extension, carpetas y modulos",
+    valores: ["assistant", "tool_use", "${}:${}", "./historial", "node:fs/promises", ".claude", "projects", ".jsonl", "ahora"]
+  },
+  {
     categoria: "expresion",
     valores: ["^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$", "^\\s*Cloud status:"]
   },

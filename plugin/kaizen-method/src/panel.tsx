@@ -1,9 +1,9 @@
 import { Badge, Box, Button, Callout, Card, CodeView, Collapsible, Grid, Heading, KeyValue, RelativeTime, Row, Select, Separator, Skeleton, Stack, Switch, Tab, Table, Tabs, Text, atom, on, plugin, read, set, shell, storage } from 'orca'
-import type { CicloVista, EstadoFlota, EstadoMcps, FilaMcp, FilaSync, EstadoNodos, EstadoPanel, EstadoRemoto, PluginRemoto } from './protocol'
+import type { CausaSync, CicloVista, EstadoFlota, EstadoMcps, FilaMcp, FilaSync, EstadoNodos, EstadoPanel, EstadoRemoto, PluginRemoto } from './protocol'
 import { ENTREGAS, VERSION_VIGENTE } from './pulso'
 import './protocol'
 
-export const VERSION_PLUGIN = '0.6.2'
+export const VERSION_PLUGIN = '0.6.3'
 export const URL_NOTAS = 'https://github.com/javalenciacai/kaizen-org/releases'
 
 // Instruccion que se pega en el chat de cualquier bot para que proponga la tarjeta "Crear bot".
@@ -443,6 +443,22 @@ function FilaDeMcp({ f, dias }: { f: FilaMcp; dias: number }) {
   )
 }
 
+/** Causa exacta de «Sin medir» y la acción que la resuelve. La causa es un código cerrado del medidor; nunca texto de la salida del CLI. */
+function causaSinMedir(causa: CausaSync | null): string {
+  switch (causa) {
+    case 'no-instalado':
+      return 'Causa: el CLI `engram` no está instalado en una de las rutas que el plugin revisa (en Windows `engram.exe` en `%USERPROFILE%\\go\\bin`, `%USERPROFILE%\\.local\\bin`, `%USERPROFILE%\\scoop\\shims`, `%LOCALAPPDATA%\\Programs\\engram` o `Program Files\\engram`; en Linux y macOS `~/.local/bin`, `/usr/local/bin`, `/usr/bin` o `/opt/homebrew/bin`). Acción: instala el CLI `engram` o cópialo a una de esas rutas y vuelve a abrir el panel.'
+    case 'plazo':
+      return 'Causa: `engram cloud status` tardó más de 5 segundos y se canceló. Acción: revisa la red y el estado de engram cloud, ejecuta `engram cloud status` a mano en una terminal y vuelve a abrir el panel.'
+    case 'salida':
+      return 'Causa: `engram` respondió algo que no es la salida de `engram cloud status`. Acción: actualiza el CLI `engram` y comprueba que `engram cloud status` funciona en una terminal.'
+    case 'fallo':
+      return 'Causa: `engram cloud status` terminó con error. Acción: ejecútalo a mano en una terminal para ver el motivo (el plugin nunca muestra su salida) y vuelve a abrir el panel.'
+    default:
+      return 'Causa: esta máquina no entregó una medida. Acción: comprueba que `engram cloud status` funciona en una terminal y vuelve a abrir el panel.'
+  }
+}
+
 const si = (v: boolean | null): string => (v === null ? '-' : v ? 'sí' : 'no')
 
 function FilaDeSync({ f }: { f: FilaSync }) {
@@ -456,7 +472,7 @@ function FilaDeSync({ f }: { f: FilaSync }) {
         </Row>
         {f.estado === 'sin-medir' ? (
           <Callout tone="warning" icon="warning" title="Sin medir en esta máquina">
-            engram cloud no es un MCP: es el destino de sincronización del engram local. No se pudo ejecutar `engram cloud status` (el CLI no está instalado, tardó demasiado o respondió otra cosa), así que no se afirma que esté sano.
+            engram cloud no es un MCP: es el destino de sincronización del engram local. {causaSinMedir(f.causa)} Mientras no se mida no se afirma que esté sano.
           </Callout>
         ) : (
           <KeyValue

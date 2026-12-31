@@ -105,7 +105,7 @@ const MAX_RUTA = 4096
  */
 export function rutaAbsolutaDe(valor: unknown, plataforma: PlataformaRuta = plataformaDeEjecucion()): string | null {
   if (typeof valor !== 'string' || valor.length > MAX_RUTA || /[\u0000-\u001f\u007f]/.test(valor)) return null
-  return (plataforma === 'win32' ? /^[A-Za-z]:[\\/]/ : /^\//).test(valor) ? valor : null
+  return (plataforma === 'win32' ? /^[A-Za-z]:[\\/]/ : /^\/(?!\/)/).test(valor) ? valor : null
 }
 
 /**
@@ -323,7 +323,7 @@ export const MAX_CUENTAS = 64
  * Una cuenta solo cuenta si su carpeta de sesiones se alcanza SIN pasar por un enlace simbolico (su `realpath` es exactamente la ruta
  * esperada bajo el `realpath` de la carpeta de cuentas); si no, se descarta. El plazo y los topes de archivos son los de un solo barrido.
  */
-export function crearHistorialCodex(fs: FsHistorial, propia: string, cuentas: string): DepsHistorialSinReloj {
+export function crearHistorialCodex(fs: FsHistorial, propia: string | null, cuentas: string | null): DepsHistorialSinReloj {
   const instancias = new Map<string, DepsHistorialSinReloj>()
   const duenos = new Map<string, DepsHistorialSinReloj>()
   const de = (raiz: string, esperada?: string): DepsHistorialSinReloj => {
@@ -338,7 +338,7 @@ export function crearHistorialCodex(fs: FsHistorial, propia: string, cuentas: st
   let cuentasRealCache: Promise<string> | null = null
   const cuentasReal = (): Promise<string> => {
     if (cuentasRealCache === null) {
-      cuentasRealCache = fs.realpath(cuentas).catch((e: unknown) => {
+      cuentasRealCache = (cuentas === null ? Promise.reject(new Error('sin carpeta de cuentas')) : fs.realpath(cuentas)).catch((e: unknown) => {
         cuentasRealCache = null
         throw e
       })
@@ -352,17 +352,17 @@ export function crearHistorialCodex(fs: FsHistorial, propia: string, cuentas: st
       const marcar = (m: 'listado' | 'tiempo'): void => {
         omisiones[m] = (omisiones[m] ?? 0) + 1
       }
-      const raices: { raiz: string; esperada?: string }[] = [{ raiz: propia }]
+      const raices: { raiz: string; esperada?: string }[] = propia === null ? [] : [{ raiz: propia }]
       try {
         const base = await cuentasReal()
         let propiaReal: string | null = null
         try {
-          propiaReal = await fs.realpath(propia)
+          propiaReal = propia === null ? null : await fs.realpath(propia)
         } catch {
           // sin carpeta propia de Codex
         }
         let n = 0
-        for (const e of await fs.readdir(cuentas)) {
+        for (const e of await fs.readdir(cuentas as string)) {
           if (!nombreSeguro(e.name) || e.enlace || !e.directorio) continue
           if (vencido()) break // el plazo se marca una sola vez, al recorrer las raices
           if (n >= MAX_CUENTAS) {
@@ -370,12 +370,12 @@ export function crearHistorialCodex(fs: FsHistorial, propia: string, cuentas: st
             break
           }
           n += 1
-          const candidata = join(cuentas, e.name, 'home', 'sessions')
+          const candidata = join(cuentas as string, e.name, 'home', 'sessions')
           const esperada = join(base, e.name, 'home', 'sessions')
           try {
             // Ni `home` ni `sessions` pueden ser enlaces, y la ruta real tiene que ser exactamente la esperada antes y despues de medir.
             const antes = await fs.realpath(candidata)
-            const home = await fs.lstat(join(cuentas, e.name, 'home'))
+            const home = await fs.lstat(join(cuentas as string, e.name, 'home'))
             const sesiones = await fs.lstat(candidata)
             if (antes !== esperada || home.enlace || sesiones.enlace || (await fs.realpath(candidata)) !== esperada) continue
             if (esperada === propiaReal) continue // la carpeta propia de Codex ya es esta cuenta: no se recorre dos veces
@@ -474,7 +474,7 @@ export function historialCodexPorDefecto(): DepsHistorialSinReloj {
   const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {}
   const propia = raizCodex(env, casaDelSistema())
   const cuentas = raizCuentasCodexOrca(env, casaDelSistema())
-  return propia === null || cuentas === null ? HISTORIAL_VACIO : crearHistorialCodex(fsReal(), propia, cuentas)
+  return propia === null && cuentas === null ? HISTORIAL_VACIO : crearHistorialCodex(fsReal(), propia, cuentas) // cada raiz valida se conserva sola
 }
 
 /**

@@ -593,3 +593,10 @@ test('agent.tool.after atribuye el proyecto segun la plataforma real del plugin 
   assert.equal(await registrarDesdeTerminal('win32', ws, enTerminal('/w/a')), 'sin proyecto')
   assert.equal(await registrarDesdeTerminal('win32', [...ws].reverse(), enTerminal('/w/a')), 'sin proyecto')
 })
+
+test('proyecto de una carpeta de trabajo: una ruta valida mas larga que el tope no da proyecto aunque su ultimo segmento sea corto', () => {
+  const larga = `/${'a'.repeat(600)}/${'b'.repeat(600)}/proyecto`
+  assert.equal(larga.length > 1024, true)
+  assert.equal(proyectoDeCwd(larga), null)
+  assert.equal(proyectoDeCwd('/a/proyecto'), 'proyecto')
+})

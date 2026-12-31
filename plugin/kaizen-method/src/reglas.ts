@@ -503,7 +503,7 @@ export const LITERALES_NO_ORDEN: readonly { categoria: string; valores: readonly
   },
   {
     categoria: "expresion",
-    valores: ["[\\\\/]+$", "^\\/", "[\\\\/\\u0000-\\u001f]"]
+    valores: ["[\\\\/]+$", "^\\/(?!\\/)", "[\\\\/\\u0000-\\u001f]"]
   },
   {
     categoria: "variables de entorno que fijan la raiz de una fuente de historial, solo si son una ruta absoluta de la plataforma (mcpsio.ts)",

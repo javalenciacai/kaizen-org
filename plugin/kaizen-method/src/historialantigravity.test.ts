@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs'
 import activar from './worker'
 import { crearLectorHistorial, ventanaDe, type ArchivoHistorial, type DepsHistorial } from './historial'
 import { analizadorAntigravity, FUENTE_ANTIGRAVITY } from './historialantigravity'
-import { crearHistorialAntigravity, crearHistorialConfinado, FORMA_ANTIGRAVITY, historialAntigravityPorDefecto, MAX_ENTRADAS, raizAntigravityOrca, raizCodex, raizCuentasCodexOrca, raizHistorial, rutaAbsolutaDe, type PlataformaRuta, type FsHistorial, type StatArchivo } from './mcpsio'
+import { FUENTE_CODEX } from './historialcodex'
+import { crearHistorialAntigravity, crearHistorialConfinado, FORMA_ANTIGRAVITY, historialAntigravityPorDefecto, historialCodexPorDefecto, historialPorDefecto, MAX_ENTRADAS, raizAntigravityOrca, raizCodex, raizCuentasCodexOrca, raizHistorial, rutaAbsolutaDe, type PlataformaRuta, type FsHistorial, type StatArchivo } from './mcpsio'
 import { anotarUso, nombreDeCwd, parsearConfig, registroValido, registroVacio } from './mcps'
 import type { EstadoMcps } from './protocol'
 
@@ -578,4 +579,164 @@ test('nombres de herramienta de Antigravity: un valor que es JSON valido pero no
   }
   assert.equal(analizar([paso('engram', { tool: '' })]).length, 0, 'una herramienta vacia no cuenta')
   assert.equal(analizar([paso('engram', { tool: 7 })]).length, 0, 'un valor que no es texto no cuenta')
+})
+
+// ---- tabla completa de resoluciones: cada raiz valida se conserva sola, y toda combinacion coincide con una especificacion declarativa -------------------
+type Valor = { clase: string; posix: string | undefined; win32: string | undefined }
+const BARRA_INV = String.fromCharCode(92)
+const VALORES: Valor[] = [
+  { clase: 'valida', posix: '/datos/cfg', win32: `${UD}/datos/cfg` },
+  { clase: 'vacia', posix: '', win32: '' },
+  { clase: 'relativa', posix: 'datos/cfg', win32: 'datos/cfg' },
+  { clase: 'otra-plataforma', posix: `${UD}/datos/cfg`, win32: '/datos/cfg' },
+  { clase: 'otra-plataforma-con-barra-invertida', posix: `${UD}${BARRA_INV}datos`, win32: `${BARRA_INV}datos` },
+  { clase: 'con-nul', posix: `/datos${String.fromCharCode(0)}/cfg`, win32: `${UD}/datos${String.fromCharCode(0)}/cfg` },
+  { clase: 'demasiado-larga', posix: `/${'a'.repeat(5000)}`, win32: `${UD}/${'a'.repeat(5000)}` },
+  { clase: 'doble-barra-inicial', posix: '//servidor/recurso', win32: `${BARRA_INV}${BARRA_INV}servidor${BARRA_INV}recurso` },
+  { clase: 'ausente', posix: undefined, win32: undefined }
+]
+const CASAS: Valor[] = VALORES.map((v) => (v.clase === 'valida' ? { clase: 'valida', posix: '/casa/persona', win32: `${UC}${BARRA_INV}Users${BARRA_INV}persona` } : v))
+/** Especificacion declarativa, escrita sin usar el codigo probado: una ruta es absoluta si es texto de a lo sumo 4096 caracteres, sin controles, y empieza como una ruta de la plataforma. */
+function especificadaAbsoluta(v: string | undefined, plataforma: PlataformaRuta): boolean {
+  if (v === undefined || v.length > 4096) return false
+  for (const c of v) if (c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127) return false
+  if (plataforma === 'posix') return v.startsWith('/') && !v.startsWith('//')
+  return /^[A-Za-z]:[\\/]/.test(v)
+}
+
+test('tabla completa de raices: para las cuatro fuentes, toda combinacion de carpeta personal y variable (valida, vacia, relativa, otra plataforma, con NUL, demasiado larga, con doble barra o ausente) en posix y win32 da la raiz especificada o ninguna', () => {
+  let casos = 0
+  for (const plataforma of ['posix', 'win32'] as const) {
+    for (const f of FUENTES) {
+      for (const casa of CASAS) {
+        for (const variable of VALORES) {
+          const entorno: Record<string, string | undefined> = {}
+          if (variable[plataforma] !== undefined) entorno[f.variable] = variable[plataforma]
+          const h = casa[plataforma] ?? ''
+          const sufijo = f.variable === 'XDG_CONFIG_HOME' ? f.respaldo.split('/').slice(1).join('/') : f.respaldo.split('/').slice(1).join('/')
+          const esperado = especificadaAbsoluta(variable[plataforma], plataforma) ? `${variable[plataforma]}/${sufijo}` : especificadaAbsoluta(h, plataforma) ? `${h}/${f.respaldo}` : null
+          const real = f.resolver(entorno, h, plataforma)
+          assert.equal(real, esperado, `${f.nombre} ${plataforma} casa=${casa.clase} variable=${variable.clase}`)
+          // Sin regresion: lo que la resolucion anterior daba con una variable o una carpeta personal validas se sigue dando (la anterior aceptaba ademas valores relativos o de otra plataforma).
+          if (plataforma === 'posix' && esperado !== null && ['valida', 'vacia', 'relativa', 'ausente'].includes(variable.clase)) {
+            const v = entorno[f.variable]
+            const base = typeof v === 'string' && /^(?:[A-Za-z]:[\\/]|\/)/.test(v) ? v : `${h}/${f.respaldo.split('/')[0]}`
+            assert.equal(real, `${base}/${f.variable === 'XDG_CONFIG_HOME' ? f.respaldo.split('/').slice(1).join('/') : f.respaldo.split('/').slice(1).join('/')}`, `${f.nombre} sin regresion`)
+          }
+          casos += 1
+        }
+      }
+    }
+  }
+  assert.equal(casos, 2 * 4 * 9 * 9)
+})
+
+test('tabla completa de raices: las variables de una fuente no invalidan la raiz ni el respaldo de otra, y toda raiz que se leia con variables validas se sigue leyendo', () => {
+  for (const plataforma of ['posix', 'win32'] as const) {
+    for (const casa of CASAS) {
+      for (const claude of VALORES) {
+        for (const codex of VALORES) {
+          for (const xdg of VALORES) {
+            const entorno: Record<string, string | undefined> = {}
+            for (const [k, v] of [['CLAUDE_CONFIG_DIR', claude], ['CODEX_HOME', codex], ['XDG_CONFIG_HOME', xdg]] as const) if (v[plataforma] !== undefined) entorno[k] = v[plataforma]
+            const h = casa[plataforma] ?? ''
+            const solas = FUENTES.map((f) => f.resolver(f.variable === 'CLAUDE_CONFIG_DIR' ? { CLAUDE_CONFIG_DIR: entorno.CLAUDE_CONFIG_DIR } : f.variable === 'CODEX_HOME' ? { CODEX_HOME: entorno.CODEX_HOME } : { XDG_CONFIG_HOME: entorno.XDG_CONFIG_HOME }, h, plataforma))
+            const juntas = FUENTES.map((f) => f.resolver(entorno, h, plataforma))
+            assert.deepEqual(juntas, solas, `${plataforma} casa=${casa.clase} claude=${claude.clase} codex=${codex.clase} xdg=${xdg.clase}`)
+            // Con variables validas la raiz es la que la variable dicta, sea cual sea la carpeta personal y el resto del entorno.
+            if (codex.clase === 'valida') assert.equal(juntas[1], `${codex[plataforma]}/sessions`)
+            if (xdg.clase === 'valida') assert.deepEqual([juntas[2], juntas[3]], [`${xdg[plataforma]}/orca/codex-accounts`, `${xdg[plataforma]}/orca/agy-sessions`])
+            if (claude.clase === 'valida') assert.equal(juntas[0], `${claude[plataforma]}/projects`)
+          }
+        }
+      }
+    }
+  }
+})
+
+// ---- disco real: cada raiz valida se lee sola aunque la otra variable y la carpeta personal esten vacias ------------------------------------------------
+const llamadaCodex = (ms: number): string => JSON.stringify({ timestamp: new Date(ms).toISOString(), type: 'event_msg', payload: { type: 'item_completed', item: { type: 'McpToolCall', server: 'engram', tool: 'mem_save', status: 'completed' } } })
+
+async function conEntorno(valores: Record<string, string | undefined>, f: (base: string) => Promise<void>): Promise<void> {
+  const proc = (globalThis as unknown as { process: { env: Record<string, string | undefined>; platform: string } }).process
+  const fsp = (await import('node:fs/promises')) as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>
+  const os = (await import('node:os')) as unknown as { tmpdir(): string }
+  const path = (await import('node:path')) as unknown as { join(...p: string[]): string }
+  const base = (await fsp.mkdtemp(path.join(os.tmpdir(), 'kz-env-'))) as string
+  const previo: Record<string, string | undefined> = {}
+  for (const k of ['HOME', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'XDG_CONFIG_HOME']) previo[k] = proc.env[k]
+  try {
+    for (const [k, v] of Object.entries(valores)) {
+      const resuelto = v?.replace('<base>', base)
+      if (resuelto === undefined) delete proc.env[k]
+      else proc.env[k] = resuelto
+    }
+    await f(base)
+  } finally {
+    for (const [k, v] of Object.entries(previo)) {
+      if (v === undefined) delete proc.env[k]
+      else proc.env[k] = v
+    }
+    await fsp.rm(base, { recursive: true, force: true })
+  }
+}
+async function escribirRollout(dir: string, texto: string): Promise<void> {
+  const fsp = (await import('node:fs/promises')) as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>
+  const path = (await import('node:path')) as unknown as { join(...p: string[]): string }
+  await fsp.mkdir(dir, { recursive: true })
+  await fsp.writeFile(path.join(dir, 'rollout-test.jsonl'), texto)
+}
+const usosDe = async (h: { listar: DepsHistorial['listar']; abrir: DepsHistorial['abrir'] }) => (await crearLectorHistorial({ ...h, ahora: () => Date.now() }, MCPS, FUENTE_CODEX)()).usos
+
+test('disco real de Codex: solo CODEX_HOME absoluto, con la carpeta personal y XDG_CONFIG_HOME vacios, lee sus sesiones', async () => {
+  const proc = (globalThis as unknown as { process: { platform: string } }).process
+  if (proc.platform === 'win32') return
+  await conEntorno({ HOME: '', CODEX_HOME: '<base>/codex', XDG_CONFIG_HOME: '' }, async (base) => {
+    await escribirRollout(`${base}/codex/sessions/2026/12/31`, llamadaCodex(Date.now() - 1000))
+    const usos = await usosDe(historialCodexPorDefecto())
+    assert.deepEqual(Object.keys(usos), ['engram-local'])
+  })
+})
+
+test('disco real de Codex: solo XDG_CONFIG_HOME absoluto, con la carpeta personal y CODEX_HOME vacios, lee las cuentas de Codex de Orca', async () => {
+  const proc = (globalThis as unknown as { process: { platform: string } }).process
+  if (proc.platform === 'win32') return
+  await conEntorno({ HOME: '', CODEX_HOME: '', XDG_CONFIG_HOME: '<base>/cfg' }, async (base) => {
+    await escribirRollout(`${base}/cfg/orca/codex-accounts/a/home/sessions/2026/12/31`, llamadaCodex(Date.now() - 1000))
+    const usos = await usosDe(historialCodexPorDefecto())
+    assert.deepEqual(Object.keys(usos), ['engram-local'])
+  })
+})
+
+test('disco real de Codex: con ambas variables relativas o de otra plataforma y sin carpeta personal no se lee nada relativo al directorio de trabajo', async () => {
+  const proc = (globalThis as unknown as { process: { platform: string; cwd(): string; chdir(d: string): void } }).process
+  if (proc.platform === 'win32') return
+  await conEntorno({ HOME: '', CODEX_HOME: 'codex', XDG_CONFIG_HOME: `${UC}/cfg` }, async (base) => {
+    await escribirRollout(`${base}/codex/sessions/2026/12/31`, llamadaCodex(Date.now() - 1000))
+    await escribirRollout(`${base}/${UC}/cfg/orca/codex-accounts/a/home/sessions/2026/12/31`, llamadaCodex(Date.now() - 1000))
+    const previo = proc.cwd()
+    proc.chdir(base)
+    try {
+      const h = historialCodexPorDefecto()
+      assert.deepEqual((await h.listar(() => false)).archivos, [])
+    } finally {
+      proc.chdir(previo)
+    }
+  })
+})
+
+test('robustez de las fuentes reales sin raiz: con la carpeta personal vacia y ninguna variable valida, ni Claude Code, ni Codex, ni Antigravity listan nada ni lanzan', async () => {
+  const proc = (globalThis as unknown as { process: { platform: string } }).process
+  if (proc.platform === 'win32') return
+  await conEntorno({ HOME: '', CLAUDE_CONFIG_DIR: '', CODEX_HOME: '', XDG_CONFIG_HOME: '' }, async () => {
+    for (const h of [historialPorDefecto(), historialCodexPorDefecto(), historialAntigravityPorDefecto()]) {
+      assert.deepEqual(await h.listar(() => false), { archivos: [], omisiones: {} })
+      assert.equal(await h.abrir('/cualquier/ruta.jsonl'), null)
+    }
+  })
+})
+
+test('proyecto en un transcript de Antigravity con directorio de trabajo valido: el transcript no aporta proyecto, siempre sin proyecto', () => {
+  const linea = JSON.stringify({ ...JSON.parse(paso('engram')), cwd: '/base/proyecto-falso', workspace: '/base/otro-falso' })
+  assert.deepEqual(analizar([linea]).map((u) => u.proyecto), ['sin proyecto'])
 })

@@ -471,11 +471,15 @@ export const LITERALES_NO_ORDEN: readonly { categoria: string; valores: readonly
   },
   {
     categoria: "candidatos del CLI de Orca (cli.ts): metodos, codigos de fin del diagnostico, variables que se limpian y nombres de ejecutables",
-    valores: ["${}${}${}", "${}${}app.asar.unpacked", "${}${}out${}cli${}index.js", "${}/MacOS/Orca", "?", "BUN_BE_BUN", "BUN_OPTIONS", "COMSPEC", "EACCES", "EINVAL", "ELECTRON_RUN_AS_NODE", "ENOENT", "EPERM", "NODE_OPTIONS", "ORCA_CLI_HANDOFF", "Orca", "Orca.exe", "bin", "bun-aot", "codigo:${}", "electron-node", "no-json", "node:os", "ok", "ok-false", "orca-ide", "runtime", "spawn-error"]
+    valores: ["${}${}${}", "${}${}app.asar.unpacked", "${}${}out${}cli${}index.js", "${}/MacOS/Orca", "?", "BUN_BE_BUN", "BUN_OPTIONS", "COMSPEC", "EACCES", "EINVAL", "ELECTRON_RUN_AS_NODE", "ENOENT", "EPERM", "NODE_OPTIONS", "ORCA_CLI_HANDOFF", "Orca", "Orca.exe", "bin", "bun-aot", "electron-node", "no-json", "node:os", "ok", "ok-false", "orca-ide", "runtime", "salida", "spawn-error"]
   },
   {
-    categoria: "saneado de motivos de error y traduccion de codigos del CLI de Orca (cli.ts): marcas de redaccion, rutas prohibidas y motivos seguros",
-    valores: ["$1[ruta]", ".", "..", "/${}", "/bin/orca", "[ruta]", "[url]", "[valor]", "acceso no autorizado", "connection_failed", "invalid_argument", "nodo no alcanzable", "runtime_unavailable", "unauthorized", "unreachable"]
+    categoria: "contrato de errores (errores.ts y sus sitios de captura): categorias cerradas, rutas de importacion y contextos fijos del registro",
+    valores: ["${}: ${}", "./errores", "accion_fallida", "acceso no autorizado", "almacenamiento_fallido", "cli_argumento", "cli_identificador", "cli_inalcanzable", "cli_lanzamiento", "cli_no_disponible", "cli_rechazado", "cli_respuesta", "cli_salida", "cli_sin_acceso", "cli_sin_respuesta", "cli_sin_runtime", "consulta_fallida", "el almacenamiento fallo", "la accion fallo", "la consulta fallo", "la lectura fallo", "lectura_fallida", "nodo no alcanzable", "project.list no respondio", "tiempo_agotado", "workspace.list no respondio"]
+  },
+  {
+    categoria: "codigos del CLI de Orca que se traducen a categorias cerradas (cli.ts) y rutas prohibidas",
+    valores: [".", "..", "/${}", "/bin/orca", "connection_failed", "invalid_argument", "runtime_unavailable", "unauthorized", "unreachable"]
   },
   {
     categoria: "variables heredadas que se quitan del entorno del lanzador del CLI de Orca (cli.ts)",

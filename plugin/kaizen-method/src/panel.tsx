@@ -1,9 +1,10 @@
 import { Badge, Box, Button, Callout, Card, CodeView, Collapsible, Grid, Heading, KeyValue, RelativeTime, Row, Select, Separator, Skeleton, Stack, Switch, Tab, Table, Tabs, Text, atom, on, plugin, read, set, shell, storage } from 'orca'
 import type { CausaSync, CicloVista, EstadoFlota, EstadoMcps, FilaMcp, FilaSync, EstadoNodos, EstadoPanel, EstadoRemoto, PluginRemoto } from './protocol'
 import { ENTREGAS, VERSION_VIGENTE } from './pulso'
+import { MENSAJES_ERROR } from './errores'
 import './protocol'
 
-export const VERSION_PLUGIN = '0.6.5'
+export const VERSION_PLUGIN = '0.6.6'
 export const URL_NOTAS = 'https://github.com/javalenciacai/kaizen-org/releases'
 
 // Instruccion que se pega en el chat de cualquier bot para que proponga la tarjeta "Crear bot".
@@ -62,8 +63,8 @@ const leerEstado = sinSolapar(async () => {
   try {
     set(estado, await plugin.request('kaizen.estado', {}))
     set(fallo, null)
-  } catch (error) {
-    set(fallo, `No se pudo leer el estado: ${String((error as Error).message ?? error)}`)
+  } catch {
+    set(fallo, `No se pudo leer el estado: ${MENSAJES_ERROR.consulta_fallida}`)
   } finally {
     set(cargando, false)
   }
@@ -73,8 +74,8 @@ const leerMcps = sinSolapar(async () => {
   try {
     set(mcps, await plugin.request('kaizen.mcps', {}))
     set(falloMcps, null)
-  } catch (error) {
-    set(falloMcps, `No se pudo leer el uso de los MCP: ${String((error as Error).message ?? error)}`)
+  } catch {
+    set(falloMcps, `No se pudo leer el uso de los MCP: ${MENSAJES_ERROR.consulta_fallida}`)
   }
 })
 
@@ -83,9 +84,9 @@ const leerFlota = sinSolapar(async () => {
   try {
     set(flota, await plugin.request('kaizen.flota', {}))
     set(falloFlota, null)
-  } catch (error) {
+  } catch {
     // Sin datos nuevos: se conserva la última lectura buena (si la hay) y el motivo se ve en Resumen y en Flota.
-    set(falloFlota, `No se pudo leer la flota: ${String((error as Error).message ?? error)}`)
+    set(falloFlota, `No se pudo leer la flota: ${MENSAJES_ERROR.consulta_fallida}`)
   } finally {
     set(leyendoFlota, false)
   }
@@ -97,8 +98,8 @@ const leerNodos = sinSolapar(async () => {
     set(nodos, lectura)
     // El nodo guardado ya no existe (servidor desemparejado): se vuelve a este Orca.
     if (read(nodo) !== LOCAL && !lectura.nodos.some((n) => n.id === read(nodo))) set(nodo, LOCAL)
-  } catch (error) {
-    set(nodos, { ...SIN_NODOS, aviso: `No se pudo listar las máquinas conectadas: ${String((error as Error).message ?? error)}` })
+  } catch {
+    set(nodos, { ...SIN_NODOS, aviso: `No se pudo listar las máquinas conectadas: ${MENSAJES_ERROR.consulta_fallida}` })
   }
 })
 
@@ -112,10 +113,10 @@ const leerRemoto = sinSolapar(async () => {
       set(remoto, lectura)
       set(falloRemoto, null)
     }
-  } catch (error) {
+  } catch {
     if (read(nodo) === id) {
       set(remoto, null)
-      set(falloRemoto, `No se pudo leer el servidor: ${String((error as Error).message ?? error)}`)
+      set(falloRemoto, `No se pudo leer el servidor: ${MENSAJES_ERROR.consulta_fallida}`)
     }
   } finally {
     set(leyendoRemoto, false)
@@ -150,8 +151,8 @@ async function activar(): Promise<void> {
   try {
     const { mensaje: texto } = await plugin.request('kaizen.activar', {})
     set(mensaje, texto)
-  } catch (error) {
-    set(mensaje, `No se pudo activar el ciclo: ${String((error as Error).message ?? error)}`)
+  } catch {
+    set(mensaje, `No se pudo activar el ciclo: ${MENSAJES_ERROR.accion_fallida}`)
   } finally {
     set(activando, false)
   }
@@ -162,8 +163,8 @@ async function abrir(workspaceId: string): Promise<void> {
   try {
     const { mensaje: texto } = await plugin.request('kaizen.abrir', { workspaceId })
     set(mensajeFlota, texto)
-  } catch (error) {
-    set(mensajeFlota, `No se pudo abrir el workspace: ${String((error as Error).message ?? error)}`)
+  } catch {
+    set(mensajeFlota, `No se pudo abrir el workspace: ${MENSAJES_ERROR.accion_fallida}`)
   }
 }
 

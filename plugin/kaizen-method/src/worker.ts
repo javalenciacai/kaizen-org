@@ -2,7 +2,8 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import { CICLO_AGENTE, CICLO_CLAVE, CICLO_HORARIO, CICLO_NOMBRE, CICLO_PREFIJO, CICLO_PROMPT, CICLO_ZONA } from './ciclo'
 import { comandosDeHerramienta, evaluar, extrasDelAjuste } from './guard'
 import { resumenDeReglas } from './reglas'
-import { crearCli, sanearMotivo, type DepsCli } from './cli'
+import { crearCli, type DepsCli } from './cli'
+import { MENSAJES_ERROR, categoriaDe, textoDeFallo } from './errores'
 import { registrarRemoto } from './remoto'
 import { hostname } from 'node:os'
 import type { CausaSync, CicloVista, EstadoFlota, EstadoMcps, EstadoPanel, FilaFlota, FilaMcp, FilaSync, VetoVista } from './protocol'
@@ -87,8 +88,8 @@ function causaDe(fuente: unknown): CausaSync {
 }
 
 export default function activate(orca: OrcaWorkerApi, deps: DepsCli & { mcps?: DepsMcps } = {}): void {
-  // Todo lo que va a orca.log pasa por `sanearMotivo`, salvo las lineas del diagnostico del CLI (ya compactas y sin datos privados).
-  const escribir = (m: string): void => orca.log(sanearMotivo(m))
+  // Registro: solo mensajes fijos del plugin (contrato de `errores.ts`); ninguna excepcion ni su texto llega aqui.
+  const escribir = (m: string): void => orca.log(m)
   const cli = crearCli({ ...deps, log: deps.log ?? ((linea) => orca.log(linea)) })
   // Los patrones extra se leen fuera del hook y se guardan en memoria: el hook decide
   // sin esperar nada, asi que un fallo al leer el ajuste nunca convierte un deniego en un paso.
@@ -97,7 +98,7 @@ export default function activate(orca: OrcaWorkerApi, deps: DepsCli & { mcps?: D
     try {
       extras = extrasDelAjuste(await orca.settings.get('patronesProhibidos'))
     } catch (error) {
-      escribir(`no se pudo leer patronesProhibidos; rige solo la lista del metodo: ${String(error)}`)
+      escribir(textoDeFallo('no se pudo leer patronesProhibidos; rige solo la lista del metodo', error, 'lectura_fallida'))
     }
   }
   void cargarExtras()
@@ -116,7 +117,7 @@ export default function activate(orca: OrcaWorkerApi, deps: DepsCli & { mcps?: D
       const previos = Array.isArray(guardado) ? guardado.filter(vetoValido) : []
       vetos = [...vetos, ...previos].slice(0, MAX_VETOS)
     } catch (error) {
-      escribir(`no se pudo leer el historial de vetos: ${String(error)}`)
+      escribir(textoDeFallo('no se pudo leer el historial de vetos', error, 'almacenamiento_fallido'))
     }
     try {
       const c = (await orca.storage.get(CLAVE_CONTADORES)) as { inspeccionados?: unknown; vetos?: unknown } | null
@@ -125,7 +126,7 @@ export default function activate(orca: OrcaWorkerApi, deps: DepsCli & { mcps?: D
         if (typeof c.vetos === 'number') vetosTotal += c.vetos
       }
     } catch (error) {
-      escribir(`no se pudieron leer los contadores: ${String(error)}`)
+      escribir(textoDeFallo('no se pudieron leer los contadores', error, 'almacenamiento_fallido'))
     }
   })()
   // Copia los contadores al almacenamiento DESPUES de decidir: el hook no espera nada y un fallo solo pierde el registro.
@@ -136,7 +137,7 @@ export default function activate(orca: OrcaWorkerApi, deps: DepsCli & { mcps?: D
       try {
         await orca.storage.set(CLAVE_CONTADORES, { inspeccionados, vetos: vetosTotal } as never)
       } catch (error) {
-        escribir(`no se pudieron guardar los contadores: ${String(error)}`)
+        escribir(textoDeFallo('no se pudieron guardar los contadores', error, 'almacenamiento_fallido'))
       }
     })
   }
@@ -153,7 +154,7 @@ export default function activate(orca: OrcaWorkerApi, deps: DepsCli & { mcps?: D
       try {
         await orca.storage.set(CLAVE_VETOS, vetos as never)
       } catch (error) {
-        escribir(`no se pudo guardar el historial de vetos: ${String(error)}`)
+        escribir(textoDeFallo('no se pudo guardar el historial de vetos', error, 'almacenamiento_fallido'))
       }
     })
   }
@@ -393,14 +394,14 @@ export default function activate(orca: OrcaWorkerApi, deps: DepsCli & { mcps?: D
         title: 'Kaizen: ciclo semanal',
         body: 'El ciclo existe desactivado. Se va a ACTIVAR (lunes 08:00 America/Bogota); si no es lo que quieres, desactivalo en Automatizaciones.'
       })
-      const { updated, reason } = await orca.host.call('automation.update', {
+      const { updated } = await orca.host.call('automation.update', {
         automationId: desactivada.id,
         enabled: true
       })
       return aviso(
         updated
           ? `Ciclo activado: corre los lunes a las 08:00 (${CICLO_ZONA}).${avisoLista}`
-          : `No se activo el ciclo (${reason ?? 'sin motivo'}); sigue desactivado. Habilitalo en Automatizaciones.${avisoLista}`
+          : `No se activo el ciclo: la accion no se pudo completar; sigue desactivado. Habilitalo en Automatizaciones.${avisoLista}`
       )
     }
     if (existentes.length > 0) {
@@ -475,18 +476,14 @@ export default function activate(orca: OrcaWorkerApi, deps: DepsCli & { mcps?: D
       orca.host.call('project.list', {})
     ])
     const avisos: string[] = []
-    const motivo = (e: unknown): string => {
-      const r = e as { message?: unknown; code?: unknown }
-      const texto = sanearMotivo(r?.message ?? e).slice(0, 120)
-      return typeof r?.code === 'string' ? `${texto} (${r.code})` : texto
-    }
+    const motivo = (e: unknown): string => MENSAJES_ERROR[categoriaDe(e, 'consulta_fallida')]
     const lecturaOk = lecturaWs.status === 'fulfilled'
     if (lecturaWs.status === 'rejected') {
-      escribir(`workspace.list no respondio: ${String(lecturaWs.reason)}`)
+      escribir(textoDeFallo('workspace.list no respondio', lecturaWs.reason, 'consulta_fallida'))
       avisos.push(`No se pudo leer workspace.list: ${motivo(lecturaWs.reason)}`)
     }
     if (lecturaPr.status === 'rejected') {
-      escribir(`project.list no respondio: ${String(lecturaPr.reason)}`)
+      escribir(textoDeFallo('project.list no respondio', lecturaPr.reason, 'consulta_fallida'))
       avisos.push(`No se pudo leer project.list: ${motivo(lecturaPr.reason)}`)
     }
     const lista = lecturaWs.status === 'fulfilled' ? lecturaWs.value : undefined
@@ -532,7 +529,7 @@ export default function activate(orca: OrcaWorkerApi, deps: DepsCli & { mcps?: D
       await orca.host.call('workspace.open', { workspaceId })
       return { mensaje: 'Workspace abierto.' }
     } catch (error) {
-      return { mensaje: `No se pudo abrir el workspace: ${String((error as Error).message ?? error)}` }
+      return { mensaje: textoDeFallo('No se pudo abrir el workspace', error, 'accion_fallida') }
     }
   })
 
@@ -541,7 +538,7 @@ export default function activate(orca: OrcaWorkerApi, deps: DepsCli & { mcps?: D
     try {
       return { mensaje: await activarCiclo() }
     } catch (error) {
-      return { mensaje: `No se pudo activar el ciclo: ${String(error)}` }
+      return { mensaje: textoDeFallo('No se pudo activar el ciclo', error, 'accion_fallida') }
     }
   })
 

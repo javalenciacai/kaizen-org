@@ -250,7 +250,8 @@ test('0.4.1: si la flota falla, Resumen muestra un aviso con el motivo y nunca u
   assert.equal(panel.find({ type: 'Skeleton' }), null, 'no queda ningún Skeleton una vez terminada la lectura')
   const t = texto(panel)
   assert.match(t, /Flota no disponible/)
-  assert.match(t, /workspace\.list: timeout/)
+  assert.match(t, /No se pudo leer la flota: la consulta fallo/)
+  assert.ok(!t.includes('workspace.list: timeout'), 'el texto de la excepción no llega al panel')
   await panel.unmount()
   panel = await montar(estadoDe([DIARIO]), undefined, { 'kaizen.flota': () => { throw new Error('boom') } }, { plugin: { 'kaizen.pestana': 'flota' } })
   assert.equal(panel.find({ type: 'Skeleton' }), null)
@@ -428,7 +429,8 @@ test('0.5.0 remoto: un servidor desconectado muestra el motivo y «Volver a este
   await panel.unmount()
   // Si la propia peticion al worker se rechaza ocurre lo mismo.
   panel = await montarNodo({ guardado: ID_VM, remoto: new Error('sin worker') })
-  assert.match(texto(panel), /sin worker/)
+  assert.match(texto(panel), /No se pudo leer el servidor: la consulta fallo/)
+  assert.ok(!texto(panel).includes('sin worker'), 'el texto de la excepción no llega al panel')
   assert.ok(panel.find({ text: 'Volver a este Orca' }) !== null)
 })
 
@@ -542,4 +544,50 @@ test('MCP obligatorios: un historial leido de forma parcial avisa que el uso pue
   panel.unmount()
   panel = await montar(estadoDe(), FLOTA, { 'kaizen.mcps': () => MCPS }, { plugin: { 'kaizen.pestana': 'mcps' } })
   assert.equal(/Uso leído de forma parcial/.test(texto(panel)), false)
+})
+
+// ---- contrato de errores: la excepcion de cualquier lectura o accion del panel no llega a la pantalla con su texto ni su codigo
+const EXC_MENSAJE = ['centinela', 'panel', 'M1n2B3'].join('-')
+const EXC_CODIGO = ['centinela', 'codigo', 'V4c5X6'].join('-')
+const EXC_RUTA = ['', 'u', 'ana', ['centinela', 'ruta', 'Z7a8S9'].join('-')].join('/')
+const excepcionDePanel = (): Error => Object.assign(new Error(`${EXC_MENSAJE} ${EXC_RUTA}`), { code: EXC_CODIGO, path: EXC_RUTA })
+const sinCentinelas = (p: TestPanel, donde: string): void => {
+  const t = texto(p)
+  for (const c of [EXC_MENSAJE, EXC_CODIGO, EXC_RUTA, 'centinela']) assert.ok(!t.includes(c), `${donde}: aparece ${c}`)
+}
+
+test('contrato de errores: una excepcion centinela en cada lectura del panel (estado, flota, MCP, maquinas y servidor) se muestra solo como mensaje fijo', async () => {
+  const falla = (): never => { throw excepcionDePanel() }
+  panel = await montar(estadoDe([DIARIO]), FLOTA, { 'kaizen.estado': falla, 'kaizen.flota': falla, 'kaizen.mcps': falla, 'kaizen.nodos': falla })
+  let t = texto(panel)
+  sinCentinelas(panel, 'lecturas locales')
+  assert.match(t, /No se pudo leer la flota: la consulta fallo/)
+  assert.match(t, /No se pudo listar las máquinas conectadas: la consulta fallo/)
+  await panel.unmount()
+  panel = await montar(estadoDe([DIARIO]), FLOTA, { 'kaizen.mcps': falla }, { plugin: { 'kaizen.pestana': 'mcps' } })
+  sinCentinelas(panel, 'mcp')
+  assert.match(texto(panel), /No se pudo leer el uso de los MCP: la consulta fallo/)
+  await panel.unmount()
+  panel = await montarNodo({ guardado: ID_VM, remoto: excepcionDePanel() })
+  sinCentinelas(panel, 'servidor remoto')
+  assert.match(texto(panel), /No se pudo leer el servidor: la consulta fallo/)
+  await panel.unmount()
+  panel = await montar(estadoDe([DIARIO]), FLOTA, { 'kaizen.estado': falla }, { plugin: { 'kaizen.pestana': 'guardia' } })
+  sinCentinelas(panel, 'estado')
+  assert.match(texto(panel), /Guardia no disponible/)
+  assert.match(texto(panel), /No se pudo leer el estado: la consulta fallo/)
+})
+
+test('contrato de errores: una excepcion centinela al activar el ciclo o abrir un workspace se muestra solo como mensaje fijo', async () => {
+  const falla = (): never => { throw excepcionDePanel() }
+  panel = await montar(estadoDe([]), FLOTA, { 'kaizen.activar': falla })
+  await panel.toggle({ text: new RegExp(CONFIG) })
+  await panel.press({ text: 'Activar ciclo semanal' })
+  sinCentinelas(panel, 'activar')
+  assert.match(texto(panel), /No se pudo activar el ciclo: la accion fallo/)
+  await panel.unmount()
+  panel = await montar(estadoDe([DIARIO]), FLOTA, { 'kaizen.abrir': falla }, { plugin: { 'kaizen.pestana': 'flota' } })
+  await panel.press({ text: 'Abrir workspace' })
+  sinCentinelas(panel, 'abrir')
+  assert.match(texto(panel), /No se pudo abrir el workspace: la accion fallo/)
 })

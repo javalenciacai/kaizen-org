@@ -1,6 +1,8 @@
 // Acceso al CLI de Orca para observar otras maquinas conectadas (solo lectura). Todo lo que toca el sistema
 // (procesos, ficheros, entorno) entra por `DepsCli`, asi que las pruebas nunca lanzan un proceso real.
 
+import { ErrorCategoria, type CategoriaError } from './errores'
+
 /** Un `environmentId` remoto solo puede llevar estos caracteres: se valida antes de lanzar nada. */
 export const ID_ENTORNO = /^[A-Za-z0-9._-]+$/
 export const TIEMPO_LOCAL_FRIO_MS = 12000
@@ -55,39 +57,24 @@ export type DepsCli = {
 export type Lanzador = { via: string; comando: string; prefijo: string[]; env: Record<string, string>; script?: string }
 type Candidato = Lanzador & { requiere: string[] }
 
-/** Fallo de una invocacion: `fin` es el codigo compacto del diagnostico (`timeout`, `codigo:N`, `no-json`, `spawn-error`, `ok-false`). */
-export class ErrorCli extends Error {
-  constructor(mensaje: string, readonly fin: string) {
-    super(sanearMotivo(mensaje))
+/**
+ * Fallo de una invocacion: la categoria cerrada fija el mensaje y `fin` es el codigo compacto del diagnostico
+ * (`timeout`, `salida`, `no-json`, `spawn-error`, `ok-false`). Ninguno de los dos sale de un texto externo.
+ */
+export class ErrorCli extends ErrorCategoria {
+  constructor(categoria: CategoriaError, readonly fin: string) {
+    super(categoria)
   }
 }
 
-/**
- * Quita de un mensaje de error todo lo que podria ser privado antes de mostrarlo o registrarlo: URLs con esquema, asignaciones
- * `CLAVE=valor` (pares de emparejamiento, variables), rutas de Windows y rutas Unix. Acota ademas la longitud.
- */
-export function sanearMotivo(texto: unknown): string {
-  const t = String(texto)
-    .replace(/\b[\p{L}_][\p{L}\p{N}_]*\s*=\s*(?:"[^"]*"|'[^']*'|[^\s;,)]+)/gu, '[valor]')
-    .replace(/"[a-z][a-z0-9+.-]*:\/\/[^"]*"|'[a-z][a-z0-9+.-]*:\/\/[^']*'|[a-z][a-z0-9+.-]*:\/\/[^\s"';,)]+/giu, '[url]')
-    .replace(/"(?:[A-Za-z]:[\\/]|\\\\|~?\/)[^"]*"|'(?:[A-Za-z]:[\\/]|\\\\|~?\/)[^']*'/gu, '[ruta]')
-    .replace(/(?:[A-Za-z]:[\\/]|\\\\[^\s\\/]+[\\/])[^\r\n"';,)]*/gu, '[ruta]')
-    .replace(/(?:^|(?<=[\s(:,[~]))~?\/(?![/\s])[^\r\n"';,)]*/gu, '[ruta]')
-    .replace(/[^\s"';,)]*\\[^\r\n"';,)]*/gu, '[ruta]')
-  let limpio = ''
-  for (const ch of t) limpio += ch.charCodeAt(0) < 32 ? ' ' : ch
-  return limpio.trim().slice(0, 160)
-}
-
-/** Motivo seguro de una respuesta `ok: false` del CLI: por su codigo, nunca por su mensaje (puede llevar rutas o secretos). */
-function motivoDeRechazo(error: { code?: unknown } | undefined): string {
-  const codigo = typeof error?.code === 'string' && /^[a-z0-9_.-]{1,48}$/i.test(error.code) ? error.code.toLowerCase() : null
-  if (codigo === null) return 'consulta rechazada por el CLI'
-  if (codigo === 'runtime_unavailable') return 'Orca no está disponible'
-  if (codigo === 'unreachable' || codigo === 'connection_failed') return 'nodo no alcanzable'
-  if (codigo === 'unauthorized') return 'acceso no autorizado'
-  if (codigo === 'invalid_argument') return 'argumento rechazado por el CLI'
-  return `consulta rechazada por el CLI (${codigo})`
+/** Categoria cerrada de una respuesta `ok: false` del CLI: por su codigo estructurado y sin repetirlo (nunca por su mensaje, ni el codigo se muestra). */
+function categoriaDeRechazo(error: { code?: unknown } | undefined): CategoriaError {
+  const codigo = typeof error?.code === 'string' ? error.code.toLowerCase() : null
+  if (codigo === 'runtime_unavailable') return 'cli_sin_runtime'
+  if (codigo === 'unreachable' || codigo === 'connection_failed') return 'cli_inalcanzable'
+  if (codigo === 'unauthorized') return 'cli_sin_acceso'
+  if (codigo === 'invalid_argument') return 'cli_argumento'
+  return 'cli_rechazado'
 }
 
 function esAbsoluta(ruta: string): boolean {
@@ -288,9 +275,9 @@ async function ejecutorReal(comando: string, args: string[], opciones: OpcionesE
       // El CLI sale con codigo distinto de cero al responder `ok: false` por stdout: esa respuesta es legitima y la lee quien llama.
       if (e.killed !== true && String(stdout).trim() !== '') return resolve(stdout)
       // Nunca el texto del error de Node ni stderr: llevan la linea de comandos y rutas del equipo.
-      if (e.killed === true) return reject(new ErrorCli('tiempo de espera agotado', 'timeout'))
-      if (typeof e.code === 'string' && ERRORES_DE_LANZAMIENTO.includes(e.code)) return reject(new ErrorCli('no se pudo lanzar el CLI de Orca', 'spawn-error'))
-      reject(new ErrorCli('el CLI de Orca terminó con error', `codigo:${typeof e.code === 'number' ? e.code : 1}`))
+      if (e.killed === true) return reject(new ErrorCli('tiempo_agotado', 'timeout'))
+      if (typeof e.code === 'string' && ERRORES_DE_LANZAMIENTO.includes(e.code)) return reject(new ErrorCli('cli_lanzamiento', 'spawn-error'))
+      reject(new ErrorCli('cli_salida', 'salida'))
     }) as { stdin?: { end(): void } | null }
     // Ningun CLI debe quedarse esperando entrada.
     try {
@@ -351,17 +338,15 @@ export function crearCli(deps: DepsCli = {}): ClienteCli {
       }
     },
     async leer(args, environmentId) {
-      if (environmentId !== undefined && (environmentId === 'local' || !ID_ENTORNO.test(environmentId))) throw new Error('identificador de servidor no válido')
+      if (environmentId !== undefined && (environmentId === 'local' || !ID_ENTORNO.test(environmentId))) throw new ErrorCategoria('cli_identificador')
       const todos = await obtener()
-      if (todos.length === 0) throw new Error('el CLI de Orca no está disponible en este equipo')
+      if (todos.length === 0) throw new ErrorCategoria('cli_no_disponible')
       const propios = [...args, ...(environmentId === undefined ? [] : ['--environment', environmentId]), '--json']
       const sub = subcomando(args)
       const orden = verificado === null ? todos : [verificado, ...todos.filter((c) => c !== verificado)]
       const timeout = propios.includes('--environment') ? TIEMPO_REMOTO_MS : verificado === null ? TIEMPO_LOCAL_FRIO_MS : TIEMPO_LOCAL_MS
-      let intentos = 0
-      let ultimo = new ErrorCli('el CLI de Orca no respondió', 'spawn-error')
+      let ultimo = new ErrorCli('cli_sin_respuesta', 'spawn-error')
       for (const l of orden) {
-        intentos++
         const inicio = Date.now()
         const cerrar = (fin: string): void => log(`cli via=${l.via} cmd=${sub} ms=${Date.now() - inicio} fin=${fin}`)
         let salida: string
@@ -370,7 +355,7 @@ export function crearCli(deps: DepsCli = {}): ClienteCli {
           const completos = guion ? [...l.prefijo, lineaDeGuion(l.script!, propios)] : [...l.prefijo, ...propios]
           salida = await ejecutar(l.comando, completos, { timeout, maxBuffer: MAX_SALIDA, env: l.env, ...(guion ? { windowsVerbatimArguments: true } : {}) })
         } catch (error) {
-          const e = error instanceof ErrorCli ? error : new ErrorCli('no se pudo lanzar el CLI de Orca', 'spawn-error')
+          const e = error instanceof ErrorCli ? error : new ErrorCli('cli_lanzamiento', 'spawn-error')
           cerrar(e.fin)
           // Un lanzador verificado que deja de arrancar (ENOENT, EINVAL) pierde la cache.
           if (e.fin === 'spawn-error' && verificado === l) verificado = null
@@ -383,16 +368,16 @@ export function crearCli(deps: DepsCli = {}): ClienteCli {
           if (datos === null || typeof datos !== 'object') throw new Error('no es un objeto')
         } catch {
           cerrar('no-json')
-          ultimo = new ErrorCli('el CLI de Orca devolvió una respuesta que no es JSON', 'no-json')
+          ultimo = new ErrorCli('cli_respuesta', 'no-json')
           continue
         }
         // Respondio JSON de Orca: este metodo funciona, y un `ok: false` es respuesta legitima (no se prueba otro binario).
         cerrar('ok')
         verificado = l
-        if (datos.ok === false) throw new ErrorCli(motivoDeRechazo(datos.error), 'ok-false')
+        if (datos.ok === false) throw new ErrorCli(categoriaDeRechazo(datos.error), 'ok-false')
         return datos.result
       }
-      throw new ErrorCli(intentos > 1 ? `${ultimo.message} (tras probar ${intentos} métodos)` : ultimo.message, ultimo.fin)
+      throw new ErrorCli(ultimo.categoria, ultimo.fin)
     }
   }
 }

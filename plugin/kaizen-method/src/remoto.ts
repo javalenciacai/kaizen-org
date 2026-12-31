@@ -1,5 +1,6 @@
 import type { OrcaWorkerApi } from 'orca/worker'
-import { ErrorCli, ID_ENTORNO, sanearMotivo, type ClienteCli } from './cli'
+import { ErrorCli, ID_ENTORNO, type ClienteCli } from './cli'
+import { MENSAJES_ERROR, categoriaDe, textoDeFallo } from './errores'
 import type { CicloVista, EstadoFlota, EstadoNodos, EstadoRemoto, FilaFlota, NodoVista, PluginRemoto } from './protocol'
 
 // Observacion de OTRAS maquinas Orca por el CLI (solo lectura). No decide vetos ni toca la guardia.
@@ -71,8 +72,8 @@ export function registrarRemoto(orca: OrcaWorkerApi, cli: ClienteCli, ayudas: Ay
       }
       return { nodos, cli: true, aviso: null }
     } catch (error) {
-      orca.log(`no se pudo listar las maquinas: ${sanearMotivo((error as Error).message ?? error)}`)
-      return { nodos: [LOCAL], cli: false, aviso: `No se pudo listar las máquinas conectadas: ${sanearMotivo((error as Error).message ?? error)}` }
+      orca.log(textoDeFallo('no se pudo listar las maquinas', error, 'consulta_fallida'))
+      return { nodos: [LOCAL], cli: false, aviso: textoDeFallo('No se pudo listar las máquinas conectadas', error, 'consulta_fallida') }
     }
   }
   orca.panels.handle('kaizen.nodos', (): Promise<EstadoNodos> => {
@@ -93,7 +94,7 @@ export function registrarRemoto(orca: OrcaWorkerApi, cli: ClienteCli, ayudas: Ay
       cli.leer(['worktree', 'ps', '--limit', String(MAX_PS_REMOTO)], environmentId),
       cli.leer(['plugin', 'list'], environmentId)
     ])
-    const motivo = (e: unknown): string => sanearMotivo((e as Error)?.message ?? e)
+    const motivo = (e: unknown): string => MENSAJES_ERROR[categoriaDe(e, 'consulta_fallida')]
     if (autos.status === 'rejected' && ps.status === 'rejected' && plugins.status === 'rejected') {
       orca.log(`servidor remoto sin respuesta: ${motivo(autos.reason)}`)
       return { ...vacio, error: `No se pudo leer el servidor: ${motivo(autos.reason)}. Puede estar desconectado.` }

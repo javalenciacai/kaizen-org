@@ -481,6 +481,7 @@ const MCPS = {
   sincronizacion: [
     { id: 'engram-cloud', nombre: 'engram cloud (sincronizacion)', importante: true, estado: 'alerta', configurado: true, tokenListo: true, enrolados: 0, ultimoSync: null, comprobadoEn: Date.UTC(2026, 11, 28, 15, 0), causa: null }
   ],
+  historialParcial: false,
   registro: '{"esquema":"kaizen.uso-mcp/1"}',
   error: null
 }
@@ -531,4 +532,12 @@ test('MCP obligatorios: engram cloud sin medir muestra la causa exacta y la acci
     assert.equal(/ENGRAM_CLOUD|https?:/.test(aviso), false, causa)
     panel.unmount()
   }
+})
+
+test('MCP obligatorios: un historial leido de forma parcial avisa que el uso puede estar incompleto', async () => {
+  panel = await montar(estadoDe(), FLOTA, { 'kaizen.mcps': () => ({ ...MCPS, historialParcial: true }) }, { plugin: { 'kaizen.pestana': 'mcps' } })
+  assert.match(texto(panel), /Uso leído de forma parcial/)
+  panel.unmount()
+  panel = await montar(estadoDe(), FLOTA, { 'kaizen.mcps': () => MCPS }, { plugin: { 'kaizen.pestana': 'mcps' } })
+  assert.equal(/Uso leído de forma parcial/.test(texto(panel)), false)
 })

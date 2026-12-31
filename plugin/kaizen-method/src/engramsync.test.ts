@@ -222,7 +222,7 @@ test('compatibilidad con Windows: con engram.exe solo en go\\bin la medida sale 
   assert.ok(win.intentos.every((i) => i.archivo.endsWith('engram.exe') && i.cwd === w('Temp') && i.env.PATH === `${w('Windows', 'System32')};${w('Windows')}`))
 })
 
-function ejecutorFalsoWin(respuesta: (archivo: string) => { error: (Error & { killed?: boolean; code?: unknown; signal?: unknown }) | null; stdout: string }) {
+function ejecutorFalsoWin(respuesta: (archivo: string) => { error: (Error & { killed?: boolean; code?: unknown; signal?: unknown }) | null; stdout: string }, entorno: Record<string, string | undefined> = ENTORNO_WIN) {
   const intentos: Intento[] = []
   const lanzar: Lanzador = (archivo, args, o, llamada) => {
     intentos.push({ archivo, args, cwd: o.cwd, env: o.env })
@@ -230,7 +230,7 @@ function ejecutorFalsoWin(respuesta: (archivo: string) => { error: (Error & { ki
     llamada(r.error, r.stdout)
     return { stdin: { end() {} } }
   }
-  return { intentos, ejecutar: crearEjecutor({ lanzar, entorno: ENTORNO_WIN, cwd: w('Temp'), plataforma: 'win32' }) }
+  return { intentos, ejecutar: crearEjecutor({ lanzar, entorno, cwd: w('Temp'), plataforma: 'win32' }) }
 }
 
 // ---- causa exacta de «Sin medir»: codigo cerrado, nunca texto de la salida --------------------------------------------------------------------------
@@ -263,6 +263,79 @@ test('causa de Sin medir en el panel: llega como codigo cerrado y ni la URL ni e
     assert.equal(contiene(e), false)
     assert.equal(contiene(await host.callsOf('storage.set')), false)
     assert.equal(contiene(worker.logs), false)
+    await worker.deactivate()
+  }
+})
+
+// ---- resolucion de rutas de Windows con entornos simulados (por nombre de variable) -----------------------------------------------------------------
+function rutasProbadas(entorno: Record<string, string | undefined>) {
+  const w = ejecutorFalsoWin(() => ({ error: falla({ code: 'ENOENT' }), stdout: '' }), entorno)
+  return w.ejecutar(['cloud', 'status']).then(
+    () => w.intentos,
+    () => w.intentos
+  )
+}
+
+test('compatibilidad con Windows: ProgramFiles, USERPROFILE y LOCALAPPDATA del entorno del worker llegan al resolvedor de rutas', async () => {
+  const otroDisco = ['D:', 'Programas'].join('\\')
+  const completo = await rutasProbadas({ ...ENTORNO_WIN, ProgramFiles: otroDisco })
+  assert.deepEqual(completo.map((i) => i.archivo), [
+    `${PERFIL}\\go\\bin\\engram.exe`, `${PERFIL}\\.local\\bin\\engram.exe`, `${PERFIL}\\scoop\\shims\\engram.exe`,
+    `${PERFIL}\\AppData\\Local\\Programs\\engram\\engram.exe`, `${otroDisco}\\engram\\engram.exe`
+  ])
+  assert.equal(completo.some((i) => 'ProgramFiles' in i.env), false, 'ProgramFiles sirve para resolver la ruta pero no se reenvia al hijo')
+  const soloProgramas = await rutasProbadas({ ProgramFiles: otroDisco })
+  assert.deepEqual(soloProgramas.map((i) => i.archivo), [`${otroDisco}\\engram\\engram.exe`])
+  const soloPerfil = await rutasProbadas({ USERPROFILE: PERFIL })
+  assert.deepEqual(soloPerfil.map((i) => i.archivo), [`${PERFIL}\\go\\bin\\engram.exe`, `${PERFIL}\\.local\\bin\\engram.exe`, `${PERFIL}\\scoop\\shims\\engram.exe`, w('Program Files', 'engram', 'engram.exe')])
+  const soloLocal = await rutasProbadas({ LOCALAPPDATA: `${PERFIL}\\AppData\\Local` })
+  assert.deepEqual(soloLocal.map((i) => i.archivo), [`${PERFIL}\\AppData\\Local\\Programs\\engram\\engram.exe`, w('Program Files', 'engram', 'engram.exe')])
+})
+
+test('compatibilidad con Windows: sin ninguna variable de entorno solo queda la ruta fija del sistema y el resultado es no instalado', async () => {
+  const w2 = ejecutorFalsoWin(() => ({ error: falla({ code: 'ENOENT' }), stdout: '' }), {})
+  await assert.rejects(w2.ejecutar(['cloud', 'status']), /no esta instalado/)
+  assert.deepEqual(w2.intentos.map((i) => i.archivo), [w('Program Files', 'engram', 'engram.exe')])
+  const roto = await rutasProbadas({ USERPROFILE: 'relativa', LOCALAPPDATA: '..\\x', ProgramFiles: 'tampoco' })
+  assert.deepEqual(roto.map((i) => i.archivo), [w('Program Files', 'engram', 'engram.exe')], 'una variable que no es una ruta absoluta se ignora')
+})
+
+// ---- credenciales del cloud: se reenvian por nombre permitido y no salen por ningun otro lado ------------------------------------------------------
+const CENTINELA_SERVIDOR = ['centinela', 'servidor', 'F1a2b3'].join('-')
+const CENTINELA_TOKEN = ['centinela', 'token', 'Z9y8x7'].join('-')
+const ENTORNO_CENTINELA = { ...ENTORNO_WIN, ENGRAM_CLOUD_SERVER: CENTINELA_SERVIDOR, ENGRAM_CLOUD_TOKEN: CENTINELA_TOKEN }
+const con = (v: unknown): boolean => JSON.stringify(v).includes(CENTINELA_SERVIDOR) || JSON.stringify(v).includes(CENTINELA_TOKEN)
+
+test('privacidad de credenciales: el servidor y el token llegan solo al entorno del hijo, nunca a los argumentos, y el entorno no se reutiliza entre llamadas', async () => {
+  const w3 = ejecutorFalsoWin(() => ({ error: null, stdout: SALIDA() }), ENTORNO_CENTINELA)
+  await w3.ejecutar(['cloud', 'status'])
+  await w3.ejecutar(['cloud', 'status', '--project', 'kaizen-org'])
+  assert.equal(w3.intentos[0]!.env.ENGRAM_CLOUD_TOKEN, CENTINELA_TOKEN, 'el CLI recibe el token para medir (decision vigente del Owner, PR 43)')
+  assert.equal(con(w3.intentos.map((i) => [i.archivo, i.args, i.cwd])), false)
+  assert.notEqual(w3.intentos[0]!.env, w3.intentos[1]!.env, 'cada llamada arma su propio entorno')
+})
+
+test('privacidad de credenciales: ni un error, ni stdout o stderr del CLI, ni el estado del panel, el almacenamiento o los registros contienen el servidor ni el token', async () => {
+  const casos: [string, () => { error: (Error & { killed?: boolean; code?: unknown; signal?: unknown }) | null; stdout: string }][] = [
+    ['ejecucion fallida con el token en el mensaje', () => ({ error: falla({ code: 1, message: `${CENTINELA_SERVIDOR} ${CENTINELA_TOKEN}` }), stdout: `${CENTINELA_SERVIDOR} ${CENTINELA_TOKEN}` })],
+    ['plazo agotado con stdout que repite las credenciales', () => ({ error: falla({ code: null, killed: true, message: CENTINELA_TOKEN }), stdout: `Cloud status: configured ${CENTINELA_TOKEN}` })],
+    ['salida distinta que las repite', () => ({ error: null, stdout: `otra cosa ${CENTINELA_SERVIDOR} ${CENTINELA_TOKEN}` })],
+    ['salida sana que trae el servidor y el token', () => ({ error: null, stdout: `Cloud status: configured (target=cloud)\nServer: ${CENTINELA_SERVIDOR}\nAuth status: ready\nToken: ${CENTINELA_TOKEN}\nProject enrollment: enrolled (kaizen-org)\n` })]
+  ]
+  for (const [nombre, respuesta] of casos) {
+    const w4 = ejecutorFalsoWin(respuesta, ENTORNO_CENTINELA)
+    const errores: string[] = []
+    try {
+      await w4.ejecutar(['cloud', 'status'])
+    } catch (e) {
+      errores.push(String((e as Error).message), String((e as Error).stack ?? '').split('\n')[0] ?? '')
+    }
+    assert.equal(con(errores), false, `${nombre}: el error no lleva credenciales`)
+    const { host, worker } = await montarWorker(w4.ejecutar)
+    const e = (await worker.request('kaizen.mcps', {})) as EstadoMcps
+    assert.equal(con(e), false, `${nombre}: estado del panel`)
+    assert.equal(con(await host.callsOf('storage.set')), false, `${nombre}: almacenamiento`)
+    assert.equal(con(worker.logs), false, `${nombre}: registros`)
     await worker.deactivate()
   }
 })

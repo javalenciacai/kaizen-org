@@ -137,6 +137,8 @@ export type EstadoMcps = {
   filas: FilaMcp[]
   /** Entradas de tipo `sincronizacion` de la lista curada (engram cloud). */
   sincronizacion: FilaSync[]
+  /** El ultimo barrido del historial local de Claude Code se corto por un tope (listado, bytes, lineas o tiempo) o solo vio la cola de un archivo grande: el uso puede estar incompleto. */
+  historialParcial: boolean
   /** Registro de esta maquina en el formato consolidable (sin contenido, sin rutas). */
   registro: string
   /** No se pudo leer o validar mcps-obligatorios.json: no hay lista y el motivo va aqui. */

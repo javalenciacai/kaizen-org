@@ -8,7 +8,7 @@ import { hostname } from 'node:os'
 import type { CausaSync, CicloVista, EstadoFlota, EstadoMcps, EstadoPanel, FilaFlota, FilaMcp, FilaSync, VetoVista } from './protocol'
 import { ESQUEMA_REGISTRO, anotarUso, estadoDeSync, estadoDeUso, idDeHerramienta, medidaValida, nombreCorto, parsearConfig, registroValido, registroVacio, soloVigentes, type ConfigMcps, type RegistroUso } from './mcps'
 import { crearMedidorSync, ejecutarEngram, nombresDeProyecto } from './engramsync'
-import { crearLectorHistorial } from './historial'
+import { crearLectorHistorial, type UsoLeido } from './historial'
 import { historialPorDefecto, leerConfigPorDefecto, servidoresPorDefecto, type DepsMcps } from './mcpsio'
 
 const PROYECTO_POR_DEFECTO = 'kaizen-org'
@@ -276,13 +276,17 @@ export default function activate(orca: OrcaWorkerApi, deps: DepsCli & { mcps?: D
   // al abrir el panel. Solo se conserva lo mismo que del hook (id del MCP, hora, proyecto corto); ver `historial.ts`.
   const fuenteHistorial = dm.historial === undefined ? historialPorDefecto() : dm.historial
   const leerHistorial = configMcps === null || fuenteHistorial === null ? null : crearLectorHistorial({ ...fuenteHistorial, ahora }, configMcps.mcps)
+  let historialParcial = false
   const incorporarHistorial = async (): Promise<void> => {
     if (leerHistorial === null) return
-    let usos: Awaited<ReturnType<typeof leerHistorial>>
+    let usos: Record<string, UsoLeido>
     try {
-      usos = await leerHistorial()
+      const r = await leerHistorial()
+      usos = r.usos
+      historialParcial = r.parcial
     } catch {
       escribir('no se pudo leer el historial local de uso de MCP')
+      historialParcial = true
       return
     }
     if (Object.keys(usos).length === 0) return
@@ -306,7 +310,7 @@ export default function activate(orca: OrcaWorkerApi, deps: DepsCli & { mcps?: D
     const completo: RegistroUso = { ...usoMcp, maquina: aliasMaquina, esquema: ESQUEMA_REGISTRO }
     // Lo exportado solo lleva los MCP vigentes de la lista curada; sin lista legible no se exporta ninguno.
     const registro = soloVigentes(completo, new Set(configMcps?.mcps.filter((m) => !m.sincronizacion).map((m) => m.id) ?? []))
-    if (configMcps === null) return { maquina: aliasMaquina, diasAviso: 7, filas: [], sincronizacion: [], registro: JSON.stringify(registro, null, 2), error: errorMcps }
+    if (configMcps === null) return { maquina: aliasMaquina, diasAviso: 7, filas: [], sincronizacion: [], historialParcial, registro: JSON.stringify(registro, null, 2), error: errorMcps }
     let servidores: ReadonlySet<string> | null = null
     try {
       servidores = (dm.servidores ?? servidoresPorDefecto)()
@@ -357,7 +361,7 @@ export default function activate(orca: OrcaWorkerApi, deps: DepsCli & { mcps?: D
         causa: medida === null ? causa ?? 'no-medida' : null
       })
     }
-    return { maquina: aliasMaquina, diasAviso: configMcps.diasAviso, filas, sincronizacion, registro: JSON.stringify(registro, null, 2), error: null }
+    return { maquina: aliasMaquina, diasAviso: configMcps.diasAviso, filas, sincronizacion, historialParcial, registro: JSON.stringify(registro, null, 2), error: null }
   })
 
   // Activacion explicita y posterior a la importacion del bot: esta via SI deja el ciclo activo.

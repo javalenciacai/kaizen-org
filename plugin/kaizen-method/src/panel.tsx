@@ -3,7 +3,7 @@ import type { CausaSync, CicloVista, EstadoFlota, EstadoMcps, FilaMcp, FilaSync,
 import { ENTREGAS, VERSION_VIGENTE } from './pulso'
 import './protocol'
 
-export const VERSION_PLUGIN = '0.6.3'
+export const VERSION_PLUGIN = '0.6.4'
 export const URL_NOTAS = 'https://github.com/javalenciacai/kaizen-org/releases'
 
 // Instruccion que se pega en el chat de cualquier bot para que proponga la tarjeta "Crear bot".
@@ -529,6 +529,11 @@ function McpObligatorios({ datos, esRemoto }: { datos: EstadoMcps | null; esRemo
       ) : (
         <Callout tone="success" icon="check" title="Todos los MCP obligatorios constan como usados" />
       )}
+      {datos.historialParcial ? (
+        <Callout tone="warning" icon="warning" title="Uso leído de forma parcial">
+          El historial local de Claude Code superó un tope de lectura (archivos, bytes, líneas o tiempo) o solo se leyó el final de un archivo grande: un MCP puede constar como sin uso aunque se haya usado antes. Se completa en las siguientes aperturas del panel.
+        </Callout>
+      ) : null}
       {datos.filas.map((f) => (
         <FilaDeMcp key={f.id} f={f} dias={datos.diasAviso} />
       ))}

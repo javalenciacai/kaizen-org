@@ -173,11 +173,15 @@ const esPlazoAgotado = (e: NonNullable<ErrorLanzamiento>): boolean => e.killed =
  */
 export function crearEjecutor(deps: DepsEjecutor): Ejecutor {
   const plataforma = deps.plataforma ?? 'posix'
-  const env = entornoDelHijo(deps.entorno, plataforma)
-  const casa = env.HOME ?? env.USERPROFILE ?? null
+  // Las rutas se resuelven con el entorno del WORKER (por nombre: HOME, USERPROFILE, LOCALAPPDATA, ProgramFiles), no con el del hijo,
+  // que no lleva `ProgramFiles`. Solo se leen directorios; ningun valor de credencial interviene.
+  const casa = deps.entorno.HOME ?? deps.entorno.USERPROFILE ?? null
+  const rutas = rutasDeEngram(casa, plataforma, deps.entorno)
   const intentar = (archivo: string, args: readonly string[]): Promise<{ salida: string } | { ausente: true }> =>
     new Promise((resolve, reject) => {
-      const hijo = deps.lanzar(archivo, [...args], { cwd: deps.cwd, env }, (error, stdout) => {
+      // El entorno del hijo (con el servidor y el token del cloud, por la lista de nombres permitidos) se arma para ESTA llamada y no se
+      // conserva: no vive mas que el lanzamiento. Nunca se registra, se devuelve ni va en un error.
+      const hijo = deps.lanzar(archivo, [...args], { cwd: deps.cwd, env: entornoDelHijo(deps.entorno, plataforma) }, (error, stdout) => {
         if (error === null) return resolve({ salida: stdout })
         if (typeof error.code === 'string' && error.code === 'ENOENT') return resolve({ ausente: true })
         reject(esPlazoAgotado(error) ? new ErrorEngram('plazo', 'engram tardo demasiado') : new ErrorEngram('fallo', 'no se pudo ejecutar engram'))
@@ -189,7 +193,7 @@ export function crearEjecutor(deps: DepsEjecutor): Ejecutor {
       }
     })
   return async (args) => {
-    for (const archivo of rutasDeEngram(casa, plataforma, env)) {
+    for (const archivo of rutas) {
       const r = await intentar(archivo, args)
       if ('salida' in r) return r.salida
     }

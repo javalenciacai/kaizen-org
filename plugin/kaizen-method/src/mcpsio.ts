@@ -1,9 +1,9 @@
 // Lectura de la maquina para los MCP obligatorios: la lista curada del repo y los servidores MCP configurados.
-import { readFileSync } from 'node:fs'
+import { constants, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, sep } from 'node:path'
 import { lstat, open, readdir, realpath } from 'node:fs/promises'
-import type { ArchivoHistorial, DepsHistorial } from './historial'
+import type { ArchivoAbierto, ArchivoHistorial, DepsHistorial, Omisiones } from './historial'
 
 export type DepsMcps = {
   /** Contenido de mcps-obligatorios.json. */
@@ -48,16 +48,27 @@ export function servidoresPorDefecto(): ReadonlySet<string> | null {
   }
 }
 
-const MAX_PROFUNDIDAD = 6
-const MAX_ARCHIVOS = 20_000
-const MAX_ENTRADAS = 100_000
+export const MAX_PROFUNDIDAD = 6
+export const MAX_ARCHIVOS = 20_000
+export const MAX_ENTRADAS = 100_000
+
+/** Metadatos de un archivo: identidad (`dev` e `ino`), tamano y si es un enlace, un archivo regular y con cuantos nombres. */
+export type StatArchivo = { size: number; mtimeMs: number; dev: number; ino: number; nlink: number; enlace: boolean; archivo: boolean }
+
+/** Descriptor ya abierto: se lee y se mide SOLO por el. */
+export type DescriptorFs = {
+  fstat: () => Promise<StatArchivo>
+  leer: (desde: number, largo: number) => Promise<Uint8Array>
+  cerrar: () => Promise<void>
+}
 
 /** Lo unico que se pide al disco para el historial; inyectable para probar el confinamiento sin tocar el sistema real. */
 export type FsHistorial = {
   readdir: (dir: string) => Promise<{ name: string; enlace: boolean; directorio: boolean; archivo: boolean }[]>
-  lstat: (ruta: string) => Promise<{ size: number; mtimeMs: number; enlace: boolean; archivo: boolean }>
+  lstat: (ruta: string) => Promise<StatArchivo>
   realpath: (ruta: string) => Promise<string>
-  leerBloque: (ruta: string, desde: number, largo: number) => Promise<Uint8Array>
+  /** Abre solo lectura SIN seguir enlaces (`O_NOFOLLOW` donde exista) y sin bloquear en archivos especiales (`O_NONBLOCK`). */
+  abrir: (ruta: string) => Promise<DescriptorFs>
 }
 
 /** Directorio de proyectos de Claude Code, de forma determinista: `CLAUDE_CONFIG_DIR/projects` si esa variable es una ruta absoluta; si no, `~/.claude/projects`. */
@@ -78,29 +89,51 @@ export function estaDentro(raizReal: string, real: string): boolean {
   return real.startsWith(raizReal.endsWith(sep) ? raizReal : `${raizReal}${sep}`)
 }
 
+/** Un archivo regular, que no es un enlace y con un solo nombre (un enlace duro podria apuntar fuera de la raiz). */
+const esArchivoLimpio = (st: StatArchivo): boolean => st.archivo && !st.enlace && st.nlink === 1
+const mismaIdentidad = (a: StatArchivo, b: StatArchivo): boolean => a.dev === b.dev && a.ino === b.ino
+
 /**
- * Lector confinado del historial: recorre `raiz` sin seguir enlaces simbolicos (ni de archivos ni de carpetas), descarta nombres con
- * separadores o `..`, exige que el `realpath` de cada archivo quede dentro del `realpath` de la raiz y solo deja leer los archivos que listo.
- * Acotado en profundidad, en entradas y en archivos; si un tope corta el listado lo marca como parcial.
+ * Lector confinado del historial. Listado: no sigue enlaces simbolicos, descarta nombres con separadores o `..`, exige archivos regulares
+ * de un solo nombre cuyo `realpath` quede dentro del `realpath` de la raiz (resuelto UNA vez) y anota la identidad de cada uno.
+ * Apertura (`abrir`): solo archivos del listado; `lstat` limpio y de la misma identidad, apertura con `O_NOFOLLOW`, `fstat` del descriptor
+ * (archivo regular, un solo nombre, misma identidad y mismo tamano que el `lstat`), `lstat` de nuevo despues y `realpath` dentro de la raiz.
+ * Si algo no coincide se descarta el archivo (`null`) sin ningun mensaje con contenido. La lectura es solo por el descriptor abierto.
  */
-export function crearHistorialConfinado(fs: FsHistorial, raiz: string): Omit<DepsHistorial, 'ahora'> {
-  const aprobados = new Set<string>()
+export function crearHistorialConfinado(fs: FsHistorial, raiz: string): DepsHistorialSinReloj {
+  const aprobados = new Map<string, StatArchivo>()
+  let raizRealCache: Promise<string> | null = null
+  const raizReal = (): Promise<string> => {
+    if (raizRealCache === null) {
+      raizRealCache = fs.realpath(raiz).catch((e: unknown) => {
+        raizRealCache = null // una raiz que aun no existe se reintenta; una que existe se resuelve una sola vez
+        throw e
+      })
+    }
+    return raizRealCache
+  }
   return {
-    listar: async () => {
+    listar: async (vencido) => {
       aprobados.clear()
       const salida: ArchivoHistorial[] = []
-      let parcial = false
-      let entradas = 0
-      let raizReal: string
-      try {
-        raizReal = await fs.realpath(raiz)
-      } catch {
-        return { archivos: [], parcial: false }
+      const omisiones: Omisiones = {}
+      const marcar = (m: 'listado' | 'tiempo'): void => {
+        omisiones[m] = (omisiones[m] ?? 0) + 1
       }
+      let entradas = 0
+      let real: string
+      try {
+        real = await raizReal()
+      } catch {
+        return { archivos: [], omisiones }
+      }
+      let detenido = false
       const recorrer = async (dir: string, nivel: number): Promise<void> => {
-        if (nivel > MAX_PROFUNDIDAD) {
-          parcial = true
-          return
+        if (detenido) return
+        if (nivel > MAX_PROFUNDIDAD) return marcar('listado')
+        if (vencido()) {
+          detenido = true
+          return marcar('tiempo')
         }
         let lista
         try {
@@ -109,9 +142,14 @@ export function crearHistorialConfinado(fs: FsHistorial, raiz: string): Omit<Dep
           return
         }
         for (const e of lista) {
+          if (detenido) return
           if (salida.length >= MAX_ARCHIVOS || entradas >= MAX_ENTRADAS) {
-            parcial = true
-            return
+            detenido = true
+            return marcar('listado')
+          }
+          if (vencido()) {
+            detenido = true
+            return marcar('tiempo')
           }
           entradas += 1
           if (!nombreSeguro(e.name) || e.enlace) continue
@@ -121,9 +159,9 @@ export function crearHistorialConfinado(fs: FsHistorial, raiz: string): Omit<Dep
           } else if (e.archivo && e.name.endsWith('.jsonl')) {
             try {
               const st = await fs.lstat(ruta)
-              if (st.enlace || !st.archivo) continue
-              if (!estaDentro(raizReal, await fs.realpath(ruta))) continue
-              aprobados.add(ruta)
+              if (!esArchivoLimpio(st)) continue
+              if (!estaDentro(real, await fs.realpath(ruta))) continue
+              aprobados.set(ruta, st)
               salida.push({ ruta, tamano: st.size, modificado: st.mtimeMs })
             } catch {
               // archivo que desaparecio entre el listado y la lectura
@@ -132,39 +170,74 @@ export function crearHistorialConfinado(fs: FsHistorial, raiz: string): Omit<Dep
         }
       }
       await recorrer(raiz, 0)
-      return { archivos: salida, parcial }
+      return { archivos: salida, omisiones }
     },
-    leerBloque: async (ruta, desde, largo) => {
-      if (!aprobados.has(ruta)) throw new Error('archivo no listado')
-      return fs.leerBloque(ruta, desde, largo)
+    abrir: async (ruta): Promise<ArchivoAbierto | null> => {
+      const listado = aprobados.get(ruta)
+      if (listado === undefined) return null
+      let descriptor: DescriptorFs | null = null
+      try {
+        const real = await raizReal()
+        // Un archivo que crece entre el `lstat` y el `fstat` da un tamano distinto: se vuelve a medir, con un tope de intentos fijo.
+        for (let intento = 0; intento < 3; intento++) {
+          const antes = await fs.lstat(ruta)
+          if (!esArchivoLimpio(antes) || !mismaIdentidad(antes, listado)) return null
+          if (!estaDentro(real, await fs.realpath(ruta))) return null
+          descriptor = await fs.abrir(ruta)
+          const abierto = await descriptor.fstat()
+          const despues = await fs.lstat(ruta)
+          if (!esArchivoLimpio(abierto) || !mismaIdentidad(abierto, antes) || !esArchivoLimpio(despues) || !mismaIdentidad(despues, antes)) break
+          if (abierto.size !== antes.size) {
+            await descriptor.cerrar()
+            descriptor = null
+            continue
+          }
+          const d = descriptor
+          return { tamano: abierto.size, leer: (desde, largo) => d.leer(desde, largo), cerrar: () => d.cerrar() }
+        }
+      } catch {
+        // cualquier fallo: el archivo se descarta, sin mensaje (podria llevar una ruta)
+      }
+      if (descriptor !== null) {
+        try {
+          await descriptor.cerrar()
+        } catch {
+          // ya cerrado
+        }
+      }
+      return null
     }
   }
 }
 
-/** Acceso real al disco para el historial: `readdir` con tipos (un enlace no es ni archivo ni carpeta), `lstat`, `realpath` y lectura por bloques. */
+type DepsHistorialSinReloj = Omit<DepsHistorial, 'ahora'>
+
+/** Acceso real al disco para el historial: `readdir` con tipos (un enlace no es ni archivo ni carpeta), `lstat`, `realpath` y apertura sin seguir enlaces. */
 function fsReal(): FsHistorial {
+  const aStat = (st: { size: number; mtimeMs: number; dev: number; ino: number; nlink: number; isSymbolicLink(): boolean; isFile(): boolean }): StatArchivo => ({ size: st.size, mtimeMs: st.mtimeMs, dev: st.dev, ino: st.ino, nlink: st.nlink, enlace: st.isSymbolicLink(), archivo: st.isFile() })
   return {
     readdir: async (dir) => (await readdir(dir, { withFileTypes: true })).map((e) => ({ name: e.name, enlace: e.isSymbolicLink(), directorio: e.isDirectory(), archivo: e.isFile() })),
-    lstat: async (ruta) => {
-      const st = await lstat(ruta)
-      return { size: st.size, mtimeMs: st.mtimeMs, enlace: st.isSymbolicLink(), archivo: st.isFile() }
-    },
+    lstat: async (ruta) => aStat(await lstat(ruta)),
     realpath: (ruta) => realpath(ruta),
-    leerBloque: async (ruta, desde, largo) => {
-      const fh = await open(ruta, 'r')
-      try {
-        const buffer = new Uint8Array(largo)
-        const { bytesRead } = await fh.read(buffer, 0, largo, desde)
-        return buffer.subarray(0, bytesRead)
-      } finally {
-        await fh.close()
+    abrir: async (ruta) => {
+      // `O_NOFOLLOW` no existe en Windows: ahi la proteccion es el `lstat` sin enlaces ni reparse points antes y despues de abrir.
+      const banderas = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)
+      const fh = await open(ruta, banderas)
+      return {
+        fstat: async () => aStat(await fh.stat()),
+        leer: async (desde, largo) => {
+          const buffer = new Uint8Array(largo)
+          const { bytesRead } = await fh.read(buffer, 0, largo, desde)
+          return buffer.subarray(0, bytesRead)
+        },
+        cerrar: () => fh.close()
       }
     }
   }
 }
 
 /** Lector real del historial de Claude Code de esta maquina. */
-export function historialPorDefecto(): Omit<DepsHistorial, 'ahora'> {
+export function historialPorDefecto(): DepsHistorialSinReloj {
   const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {}
   return crearHistorialConfinado(fsReal(), raizHistorial(env, homedir()))
 }

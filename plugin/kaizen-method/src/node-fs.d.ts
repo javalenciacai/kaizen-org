@@ -7,6 +7,7 @@ declare module 'node:fs' {
   export function readFileSync(ruta: URL | string, codificacion: 'utf8'): string
   export function readdirSync(ruta: URL | string, opciones: { withFileTypes: true }): Dirent[]
   export function existsSync(ruta: string): boolean
+  export const constants: { O_RDONLY: number; O_NOFOLLOW?: number; O_NONBLOCK?: number }
 }
 
 // Solo lo que usa `cli.ts`: `execFile` (sin shell), con tiempo maximo y buffer acotado.
@@ -40,8 +41,17 @@ declare module 'node:fs/promises' {
     isFile(): boolean
     isSymbolicLink(): boolean
   }
+  export interface StatNode {
+    size: number
+    mtimeMs: number
+    dev: number
+    ino: number
+    nlink: number
+    isSymbolicLink(): boolean
+    isFile(): boolean
+  }
   export function readdir(ruta: string, opciones: { withFileTypes: true }): Promise<DirentAsync[]>
-  export function lstat(ruta: string): Promise<{ size: number; mtimeMs: number; isSymbolicLink(): boolean; isFile(): boolean }>
+  export function lstat(ruta: string): Promise<StatNode>
   export function realpath(ruta: string): Promise<string>
-  export function open(ruta: string, banderas: 'r'): Promise<{ read(buffer: Uint8Array, desplazamiento: number, largo: number, posicion: number): Promise<{ bytesRead: number }>; close(): Promise<void> }>
+  export function open(ruta: string, banderas: number): Promise<{ stat(): Promise<StatNode>; read(buffer: Uint8Array, desplazamiento: number, largo: number, posicion: number): Promise<{ bytesRead: number }>; close(): Promise<void> }>
 }

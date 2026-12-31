@@ -499,7 +499,7 @@ export const LITERALES_NO_ORDEN: readonly { categoria: string; valores: readonly
   },
   {
     categoria: "uso de los MCP leido del historial local de Claude Code (historial.ts, mcpsio.ts, worker.ts): tipo de mensaje, tipo de bloque, extension, carpetas y modulos",
-    valores: ["assistant", "tool_use", "${}:${}", "./historial", "node:fs/promises", ".claude", "projects", ".jsonl", "ahora", "${}${}", "archivo no listado", "r", "."]
+    valores: ["assistant", "tool_use", "${}:${}", "./historial", "node:fs/promises", ".claude", "projects", ".jsonl", "ahora", "${}${}", "r", ".", "tope_bytes_archivo", "tope_bytes_total", "tope_lineas", "linea_larga", "tiempo", "listado", "identidad", "ilegible", "historialParcial", "historialOmisiones"]
   },
   {
     categoria: "expresion",

@@ -29,15 +29,35 @@ export type UsoLeido = { id: string; at: number; proyecto: string }
 
 export type ArchivoHistorial = { ruta: string; tamano: number; modificado: number }
 
-/** Resultado de un barrido: `parcial` es verdadero si un tope (listado, bytes, lineas, tiempo) dejo algo sin leer. Nunca lleva contenido. */
-export type ResultadoHistorial = { usos: Record<string, UsoLeido>; parcial: boolean }
+/**
+ * Por que algo no se leyo, solo como categoria (nunca contenido ni rutas):
+ * `tope_bytes_archivo` (de un archivo mayor que el tope solo se lee su cola), `tope_bytes_total` (se agoto el presupuesto del barrido),
+ * `tope_lineas`, `linea_larga` (una linea mayor que el tope se descarta), `tiempo` (se agoto el plazo, listado incluido), `listado`
+ * (tope de entradas, archivos o profundidad al listar), `identidad` (el archivo abierto no es el listado, o no es un archivo regular
+ * sin enlaces) e `ilegible` (error al leer).
+ */
+export type MotivoOmision = 'tope_bytes_archivo' | 'tope_bytes_total' | 'tope_lineas' | 'linea_larga' | 'tiempo' | 'listado' | 'identidad' | 'ilegible'
+export const MOTIVOS_OMISION: readonly MotivoOmision[] = ['tope_bytes_archivo', 'tope_bytes_total', 'tope_lineas', 'linea_larga', 'tiempo', 'listado', 'identidad', 'ilegible']
+/** Cantidad de omisiones por categoria (archivos o lineas segun la categoria). */
+export type Omisiones = Partial<Record<MotivoOmision, number>>
 
-/** Acceso al disco, inyectable. Solo nombres de archivo y metadatos; el contenido se pide por bloques de bytes y solo vive en memoria. */
+/** Resultado de un barrido. `parcial` es verdadero si hay alguna omision y es MONOTONO: una omision de un archivo ya leido se recuerda mientras el archivo siga en el listado. */
+export type ResultadoHistorial = { usos: Record<string, UsoLeido>; omisiones: Omisiones; parcial: boolean }
+
+/** Un archivo abierto sin seguir enlaces y ya comprobado: se lee SOLO por este descriptor. `tamano` es el del propio descriptor. */
+export type ArchivoAbierto = {
+  tamano: number
+  /** Hasta `largo` bytes desde `desde`, por el descriptor abierto. */
+  leer: (desde: number, largo: number) => Promise<Uint8Array>
+  cerrar: () => Promise<void>
+}
+
+/** Acceso al disco, inyectable. Solo nombres de archivo y metadatos; el contenido se lee por bloques de bytes y solo vive en memoria. */
 export type DepsHistorial = {
-  /** Archivos `.jsonl` bajo la raiz del historial, confinados a ella. `parcial`: el listado se corto por un tope. Vacio si la raiz no existe. */
-  listar: () => Promise<{ archivos: ArchivoHistorial[]; parcial: boolean }>
-  /** Hasta `largo` bytes de un archivo previamente listado, desde `desde`. */
-  leerBloque: (ruta: string, desde: number, largo: number) => Promise<Uint8Array>
+  /** Archivos `.jsonl` bajo la raiz, confinados a ella. `vencido` dice si el plazo del barrido (que cubre el listado) se agoto. */
+  listar: (vencido: () => boolean) => Promise<{ archivos: ArchivoHistorial[]; omisiones: Omisiones }>
+  /** Abre un archivo previamente listado comprobando su identidad; `null` si no coincide con lo listado o no es un archivo regular sin enlaces. */
+  abrir: (ruta: string) => Promise<ArchivoAbierto | null>
   ahora: () => number
 }
 
@@ -77,69 +97,102 @@ const unir = (a: Uint8Array, b: Uint8Array): Uint8Array => {
   return u
 }
 
+const sumar = (total: Omisiones, otras: Omisiones): void => {
+  for (const m of MOTIVOS_OMISION) if ((otras[m] ?? 0) > 0) total[m] = (total[m] ?? 0) + (otras[m] ?? 0)
+}
+
 /**
  * Crea el lector del historial: cada llamada devuelve el uso mas reciente por MCP de los archivos nuevos o cambiados desde la llamada
- * anterior (en memoria, por ruta, tamano y fecha de modificacion; nada de eso se guarda). Lee cada archivo por bloques desde su cola, con
- * topes de bytes (por archivo y total), de lineas, de longitud de linea y de tiempo; al excederse devuelve lo leido marcado como parcial.
+ * anterior (en memoria, por ruta, tamano y fecha de modificacion; nada de eso se guarda). Lee cada archivo por bloques desde su cola, SOLO
+ * por el descriptor que `abrir` comprobo, con topes de bytes (por archivo y total), de lineas, de longitud de linea y de tiempo (un unico
+ * reloj para el listado y las lecturas). Todo lo que no se lee se cuenta por categoria; las omisiones de un archivo ya leido se recuerdan
+ * mientras siga en el listado, asi que el resultado parcial no vuelve a falso al reabrir sin haber recuperado lo omitido.
  */
 export function crearLectorHistorial(deps: DepsHistorial, mcps: readonly McpDef[]): () => Promise<ResultadoHistorial> {
-  const vistos = new Map<string, string>()
+  const leidos = new Map<string, { marca: string; omisiones: Omisiones }>()
   let enCurso: Promise<ResultadoHistorial> | null = null
   const Decodificador = (globalThis as { TextDecoder?: new () => { decode(b: Uint8Array): string } }).TextDecoder
   const barrer = async (): Promise<ResultadoHistorial> => {
     const inicio = deps.ahora()
     const ventana = ventanaDe(inicio)
     const mejores: Record<string, UsoLeido> = {}
-    let parcial = false
-    if (Decodificador === undefined) return { usos: mejores, parcial: true }
+    const omisiones: Omisiones = {}
+    const cerrar = (): ResultadoHistorial => ({ usos: mejores, omisiones, parcial: MOTIVOS_OMISION.some((m) => (omisiones[m] ?? 0) > 0) })
+    if (Decodificador === undefined) {
+      omisiones.ilegible = 1
+      return cerrar()
+    }
     const decodificador = new Decodificador()
     const vencido = (): boolean => deps.ahora() - inicio > PLAZO_BARRIDO_MS
-    const listado = await deps.listar()
-    parcial = listado.parcial
+    const listado = await deps.listar(vencido)
+    sumar(omisiones, listado.omisiones)
     const archivos = listado.archivos.filter((a) => a.modificado >= ventana.desde).sort((a, b) => b.modificado - a.modificado)
+    const presentes = new Set(listado.archivos.map((a) => a.ruta))
+    for (const ruta of [...leidos.keys()]) if (!presentes.has(ruta)) leidos.delete(ruta)
+    // El plazo cubre listado y lecturas: si el listado ya lo agoto, se marca aunque no quede nada por leer.
+    if (vencido()) omisiones.tiempo = (omisiones.tiempo ?? 0) + 1
     let bytesTotal = 0
+    let cortado = vencido()
     for (const a of archivos) {
       const marca = `${a.tamano}:${a.modificado}`
-      if (vistos.get(a.ruta) === marca) continue
-      if (vencido() || bytesTotal >= MAX_TOTAL) {
-        parcial = true
-        break
+      const previo = leidos.get(a.ruta)
+      if (previo !== undefined && previo.marca === marca) {
+        sumar(omisiones, previo.omisiones)
+        continue
       }
-      const presupuesto = Math.min(MAX_ARCHIVO, MAX_TOTAL - bytesTotal)
-      const desde = Math.max(0, a.tamano - presupuesto)
-      let posicion = desde
-      let resto: Uint8Array = new Uint8Array(0)
-      let saltando = desde > 0 // empieza a mitad de una linea: se descarta hasta el primer salto
-      let lineas = 0
+      if (cortado || vencido() || bytesTotal >= MAX_TOTAL) {
+        cortado = true
+        const motivo: MotivoOmision = bytesTotal >= MAX_TOTAL ? 'tope_bytes_total' : 'tiempo'
+        omisiones[motivo] = (omisiones[motivo] ?? 0) + 1
+        continue
+      }
+      const locales: Omisiones = {}
       let completo = true
-      const procesar = (bytes: Uint8Array): void => {
-        lineas += 1
-        const linea = decodificador.decode(bytes)
-        // Descarte barato antes de analizar el JSON: el nombre de una herramienta MCP lleva siempre el prefijo `mcp__` en el texto de la linea.
-        if (!linea.includes('mcp__')) return
-        for (const u of usosDeLinea(linea, mcps, ventana)) {
-          const p = mejores[u.id]
-          if (p === undefined || u.at >= p.at) mejores[u.id] = u
-        }
-      }
+      let abierto: ArchivoAbierto | null = null
       try {
-        while (posicion < a.tamano) {
+        abierto = await deps.abrir(a.ruta)
+        if (abierto === null) {
+          omisiones.identidad = (omisiones.identidad ?? 0) + 1
+          continue
+        }
+        const presupuesto = Math.min(MAX_ARCHIVO, MAX_TOTAL - bytesTotal)
+        const desde = Math.max(0, abierto.tamano - presupuesto)
+        if (desde > 0) {
+          const motivo: MotivoOmision = presupuesto < MAX_ARCHIVO ? 'tope_bytes_total' : 'tope_bytes_archivo'
+          locales[motivo] = 1
+        }
+        let posicion = desde
+        let resto: Uint8Array = new Uint8Array(0)
+        let saltando = desde > 0 // empieza a mitad de una linea: se descarta hasta el primer salto
+        let lineas = 0
+        const procesar = (bytes: Uint8Array): void => {
+          lineas += 1
+          const linea = decodificador.decode(bytes)
+          // Descarte barato antes de analizar el JSON: el nombre de una herramienta MCP lleva siempre el prefijo `mcp__` en el texto de la linea.
+          if (!linea.includes('mcp__')) return
+          for (const u of usosDeLinea(linea, mcps, ventana)) {
+            const p = mejores[u.id]
+            if (p === undefined || u.at >= p.at) mejores[u.id] = u
+          }
+        }
+        while (posicion < abierto.tamano) {
           if (vencido()) {
             completo = false
             break
           }
-          const bloque = await deps.leerBloque(a.ruta, posicion, Math.min(BLOQUE, a.tamano - posicion))
+          const bloque = await abierto.leer(posicion, Math.min(BLOQUE, abierto.tamano - posicion))
           if (bloque.length === 0) break
           posicion += bloque.length
           bytesTotal += bloque.length
           let i = 0
-          while (i < bloque.length) {
+          while (i < bloque.length && lineas < MAX_LINEAS_ARCHIVO) {
             const salto = bloque.indexOf(10, i)
             const fin = salto === -1 ? bloque.length : salto
             const trozo = bloque.subarray(i, fin)
             if (saltando) {
               if (salto !== -1) saltando = false
             } else if (resto.length + trozo.length > MAX_LINEA) {
+              locales.linea_larga = (locales.linea_larga ?? 0) + 1
               resto = new Uint8Array(0)
               saltando = salto === -1 // la linea demasiado larga se descarta; si ya termino, se sigue con la proxima
             } else if (salto === -1) {
@@ -148,25 +201,36 @@ export function crearLectorHistorial(deps: DepsHistorial, mcps: readonly McpDef[
               procesar(resto.length === 0 ? trozo : unir(resto, trozo))
               resto = new Uint8Array(0)
             }
-            if (lineas >= MAX_LINEAS_ARCHIVO) break
             i = fin + 1
           }
           if (lineas >= MAX_LINEAS_ARCHIVO) {
-            parcial = true
+            locales.tope_lineas = 1
             break
           }
         }
         if (completo && !saltando && resto.length > 0 && lineas < MAX_LINEAS_ARCHIVO) procesar(resto)
-        if (desde > 0 || lineas >= MAX_LINEAS_ARCHIVO) parcial = true
-        if (completo) vistos.set(a.ruta, marca)
-        else parcial = true
       } catch {
         // Un archivo ilegible se salta sin mensaje (el error podria llevar su ruta) y se reintenta en el siguiente barrido.
-        parcial = true
+        locales.ilegible = 1
+        completo = false
+      } finally {
+        if (abierto !== null) {
+          try {
+            await abierto.cerrar()
+          } catch {
+            // cerrar no puede cambiar el resultado
+          }
+        }
       }
-      if (!completo) break
+      sumar(omisiones, locales)
+      if (!completo) {
+        cortado = true
+        if (locales.ilegible === undefined) omisiones.tiempo = (omisiones.tiempo ?? 0) + 1
+        continue
+      }
+      leidos.set(a.ruta, { marca, omisiones: locales })
     }
-    return { usos: mejores, parcial }
+    return cerrar()
   }
   return () => {
     if (enCurso === null) enCurso = barrer().finally(() => (enCurso = null))

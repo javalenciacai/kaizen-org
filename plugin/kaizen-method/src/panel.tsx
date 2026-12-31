@@ -3,7 +3,7 @@ import type { CausaSync, CicloVista, EstadoFlota, EstadoMcps, FilaMcp, FilaSync,
 import { ENTREGAS, VERSION_VIGENTE } from './pulso'
 import './protocol'
 
-export const VERSION_PLUGIN = '0.6.4'
+export const VERSION_PLUGIN = '0.6.5'
 export const URL_NOTAS = 'https://github.com/javalenciacai/kaizen-org/releases'
 
 // Instruccion que se pega en el chat de cualquier bot para que proponga la tarjeta "Crear bot".
@@ -443,6 +443,18 @@ function FilaDeMcp({ f, dias }: { f: FilaMcp; dias: number }) {
   )
 }
 
+/** Categorías de omisión del historial (solo categoría, nunca contenido ni rutas). */
+const MOTIVO_HISTORIAL: Record<string, string> = {
+  tope_bytes_archivo: 'solo se leyó el final de un archivo grande',
+  tope_bytes_total: 'tope de bytes del barrido',
+  tope_lineas: 'tope de líneas de un archivo',
+  linea_larga: 'líneas demasiado largas descartadas',
+  tiempo: 'plazo agotado',
+  listado: 'tope del listado de archivos',
+  identidad: 'archivos descartados por no coincidir con lo listado',
+  ilegible: 'archivos ilegibles'
+}
+
 /** Causa exacta de «Sin medir» y la acción que la resuelve. La causa es un código cerrado del medidor; nunca texto de la salida del CLI. */
 function causaSinMedir(causa: CausaSync | null): string {
   switch (causa) {
@@ -531,7 +543,7 @@ function McpObligatorios({ datos, esRemoto }: { datos: EstadoMcps | null; esRemo
       )}
       {datos.historialParcial ? (
         <Callout tone="warning" icon="warning" title="Uso leído de forma parcial">
-          El historial local de Claude Code superó un tope de lectura (archivos, bytes, líneas o tiempo) o solo se leyó el final de un archivo grande: un MCP puede constar como sin uso aunque se haya usado antes. Se completa en las siguientes aperturas del panel.
+          {`El historial local de Claude Code no se leyó entero: un MCP puede constar como sin uso aunque se haya usado antes. Omitido por categoría: ${datos.historialOmisiones.map((o) => `${MOTIVO_HISTORIAL[o.motivo] ?? o.motivo} (${o.cantidad})`).join(', ')}.`}
         </Callout>
       ) : null}
       {datos.filas.map((f) => (

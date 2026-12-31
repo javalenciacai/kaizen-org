@@ -8,7 +8,7 @@ import { hostname } from 'node:os'
 import type { CausaSync, CicloVista, EstadoFlota, EstadoMcps, EstadoPanel, FilaFlota, FilaMcp, FilaSync, VetoVista } from './protocol'
 import { ESQUEMA_REGISTRO, anotarUso, estadoDeSync, estadoDeUso, idDeHerramienta, medidaValida, nombreCorto, parsearConfig, registroValido, registroVacio, soloVigentes, type ConfigMcps, type RegistroUso } from './mcps'
 import { crearMedidorSync, ejecutarEngram, nombresDeProyecto } from './engramsync'
-import { crearLectorHistorial, type UsoLeido } from './historial'
+import { crearLectorHistorial, MOTIVOS_OMISION, type Omisiones, type UsoLeido } from './historial'
 import { historialPorDefecto, leerConfigPorDefecto, servidoresPorDefecto, type DepsMcps } from './mcpsio'
 
 const PROYECTO_POR_DEFECTO = 'kaizen-org'
@@ -190,8 +190,9 @@ export default function activate(orca: OrcaWorkerApi, deps: DepsCli & { mcps?: D
   let errorMcps: string | null = null
   try {
     configMcps = parsearConfig((dm.leerConfig ?? leerConfigPorDefecto)())
-  } catch (error) {
-    errorMcps = `No se pudo leer la lista de MCP obligatorios: ${sanearMotivo(String((error as Error)?.message ?? error)).slice(0, 160)}`
+  } catch {
+    // Mensaje fijo: el texto de la excepcion (que puede traer contenido del archivo) no se interpola ni se muestra.
+    errorMcps = 'No se pudo leer la lista de MCP obligatorios: revisa que mcps-obligatorios.json exista y cumpla el formato documentado en el README.'
     escribir(errorMcps)
   }
   // engram cloud: medidor real (solo `engram cloud status [--project <nombre>]`); los nombres de proyecto salen de `project.list`.
@@ -228,8 +229,8 @@ export default function activate(orca: OrcaWorkerApi, deps: DepsCli & { mcps?: D
     try {
       const guardado = registroValido(await orca.storage.get(CLAVE_USO_MCP))
       if (guardado !== null) usoMcp = { ...usoMcp, mcps: { ...guardado.mcps, ...usoMcp.mcps } }
-    } catch (error) {
-      escribir(`no se pudo leer el registro de uso de MCP: ${String(error)}`)
+    } catch {
+      escribir('error de almacenamiento (uso-mcp): lectura del registro')
     }
   })()
   let cola: Promise<void> = Promise.resolve()
@@ -261,8 +262,8 @@ export default function activate(orca: OrcaWorkerApi, deps: DepsCli & { mcps?: D
         const proyecto = await proyectoDe(workspaceId)
         usoMcp = anotarUso({ ...usoMcp, maquina: aliasMaquina }, id, cuando, proyecto)
         await orca.storage.set(CLAVE_USO_MCP, usoMcp as never)
-      } catch (error) {
-        escribir(`no se pudo registrar el uso de un MCP: ${String(error)}`)
+      } catch {
+        escribir('error de almacenamiento (uso-mcp): escritura del registro desde el hook')
       }
     })
   }
@@ -276,17 +277,17 @@ export default function activate(orca: OrcaWorkerApi, deps: DepsCli & { mcps?: D
   // al abrir el panel. Solo se conserva lo mismo que del hook (id del MCP, hora, proyecto corto); ver `historial.ts`.
   const fuenteHistorial = dm.historial === undefined ? historialPorDefecto() : dm.historial
   const leerHistorial = configMcps === null || fuenteHistorial === null ? null : crearLectorHistorial({ ...fuenteHistorial, ahora }, configMcps.mcps)
-  let historialParcial = false
+  let historialOmisiones: Omisiones = {}
   const incorporarHistorial = async (): Promise<void> => {
     if (leerHistorial === null) return
     let usos: Record<string, UsoLeido>
     try {
       const r = await leerHistorial()
       usos = r.usos
-      historialParcial = r.parcial
+      historialOmisiones = r.omisiones
     } catch {
-      escribir('no se pudo leer el historial local de uso de MCP')
-      historialParcial = true
+      escribir('error de lectura (historial): el barrido del historial fallo')
+      historialOmisiones = { ilegible: 1 }
       return
     }
     if (Object.keys(usos).length === 0) return
@@ -298,10 +299,15 @@ export default function activate(orca: OrcaWorkerApi, deps: DepsCli & { mcps?: D
         if (JSON.stringify(registro.mcps) === JSON.stringify(usoMcp.mcps)) return
         usoMcp = registro
         await orca.storage.set(CLAVE_USO_MCP, usoMcp as never)
-      } catch (error) {
-        escribir(`no se pudo registrar el uso de un MCP: ${String(error)}`)
+      } catch {
+        escribir('error de almacenamiento (uso-mcp): escritura del registro desde el historial')
       }
     })
+  }
+
+  const estadoHistorial = (): Pick<EstadoMcps, 'historialParcial' | 'historialOmisiones'> => {
+    const historialOmisionesVista = MOTIVOS_OMISION.filter((m) => (historialOmisiones[m] ?? 0) > 0).map((m) => ({ motivo: m as string, cantidad: historialOmisiones[m] ?? 0 }))
+    return { historialParcial: historialOmisionesVista.length > 0, historialOmisiones: historialOmisionesVista }
   }
 
   orca.panels.handle('kaizen.mcps', async (): Promise<EstadoMcps> => {
@@ -310,7 +316,7 @@ export default function activate(orca: OrcaWorkerApi, deps: DepsCli & { mcps?: D
     const completo: RegistroUso = { ...usoMcp, maquina: aliasMaquina, esquema: ESQUEMA_REGISTRO }
     // Lo exportado solo lleva los MCP vigentes de la lista curada; sin lista legible no se exporta ninguno.
     const registro = soloVigentes(completo, new Set(configMcps?.mcps.filter((m) => !m.sincronizacion).map((m) => m.id) ?? []))
-    if (configMcps === null) return { maquina: aliasMaquina, diasAviso: 7, filas: [], sincronizacion: [], historialParcial, registro: JSON.stringify(registro, null, 2), error: errorMcps }
+    if (configMcps === null) return { maquina: aliasMaquina, diasAviso: 7, filas: [], sincronizacion: [], ...estadoHistorial(), registro: JSON.stringify(registro, null, 2), error: errorMcps }
     let servidores: ReadonlySet<string> | null = null
     try {
       servidores = (dm.servidores ?? servidoresPorDefecto)()
@@ -361,7 +367,7 @@ export default function activate(orca: OrcaWorkerApi, deps: DepsCli & { mcps?: D
         causa: medida === null ? causa ?? 'no-medida' : null
       })
     }
-    return { maquina: aliasMaquina, diasAviso: configMcps.diasAviso, filas, sincronizacion, historialParcial, registro: JSON.stringify(registro, null, 2), error: null }
+    return { maquina: aliasMaquina, diasAviso: configMcps.diasAviso, filas, sincronizacion, ...estadoHistorial(), registro: JSON.stringify(registro, null, 2), error: null }
   })
 
   // Activacion explicita y posterior a la importacion del bot: esta via SI deja el ciclo activo.

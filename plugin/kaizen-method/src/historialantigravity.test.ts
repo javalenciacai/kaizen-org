@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import activar from './worker'
 import { crearLectorHistorial, ventanaDe, type ArchivoHistorial, type DepsHistorial } from './historial'
 import { analizadorAntigravity, FUENTE_ANTIGRAVITY } from './historialantigravity'
-import { crearHistorialAntigravity, crearHistorialConfinado, FORMA_ANTIGRAVITY, MAX_ENTRADAS, raizAntigravityOrca, type FsHistorial, type StatArchivo } from './mcpsio'
+import { crearHistorialAntigravity, crearHistorialConfinado, FORMA_ANTIGRAVITY, historialAntigravityPorDefecto, MAX_ENTRADAS, raizAntigravityOrca, raizCodex, raizCuentasCodexOrca, raizHistorial, rutaAbsolutaDe, type PlataformaRuta, type FsHistorial, type StatArchivo } from './mcpsio'
 import { anotarUso, nombreDeCwd, parsearConfig, registroValido, registroVacio } from './mcps'
 import type { EstadoMcps } from './protocol'
 
@@ -494,4 +494,88 @@ test('errores cerrados de Antigravity: una excepcion con centinela en cualquier 
     const r = await crearLectorHistorial({ ...h, ahora: () => T0 }, MCPS, FUENTE_ANTIGRAVITY)()
     assert.equal(JSON.stringify(r).includes(CENTINELA), false, op)
   }
+})
+
+// ---- resolucion de la raiz de cada fuente: una sola funcion, con la gramatica de la plataforma en ejecucion --------------------------------------
+const DOSP = ':'
+const UC = `C${DOSP}`
+const UD = `D${DOSP}`
+const CASA_POSIX = '/casa/persona'
+const CASA_WIN = `C:${String.fromCharCode(92)}Users${String.fromCharCode(92)}persona`
+const FUENTES: { nombre: string; variable: string; resolver: (e: Record<string, string | undefined>, casa: string, p: PlataformaRuta) => string | null; respaldo: string }[] = [
+  { nombre: 'historial de Claude Code', variable: 'CLAUDE_CONFIG_DIR', resolver: raizHistorial, respaldo: '.claude/projects' },
+  { nombre: 'sesiones de Codex', variable: 'CODEX_HOME', resolver: raizCodex, respaldo: '.codex/sessions' },
+  { nombre: 'cuentas de Codex de Orca', variable: 'XDG_CONFIG_HOME', resolver: raizCuentasCodexOrca, respaldo: '.config/orca/codex-accounts' },
+  { nombre: 'sesiones de Antigravity de Orca', variable: 'XDG_CONFIG_HOME', resolver: raizAntigravityOrca, respaldo: '.config/orca/agy-sessions' }
+]
+
+test('robustez de la raiz de cada fuente: una variable relativa, vacia, con formato de otra plataforma, con NUL o con control cae al respaldo documentado y nunca se resuelve contra el directorio de trabajo', () => {
+  const invalidosPosix = ['config/relativa', './config', '../config', '', ' ', `${UC}/config`, `${UC}${String.fromCharCode(92)}config`, `${UC}config`, `/config${String.fromCharCode(0)}/x`, '/config\nx', `/config${String.fromCharCode(27)}`, 'x'.repeat(5000), `/${'a'.repeat(5000)}`]
+  const invalidosWin = ['config/relativa', '', ' ', '/config', '//servidor/recurso', `${UC}config`, `${UC}${String.fromCharCode(0)}/x`, `${UC}/config\nx`]
+  for (const f of FUENTES) {
+    for (const v of invalidosPosix) {
+      const r = f.resolver({ [f.variable]: v }, CASA_POSIX, 'posix')
+      assert.equal(r, `${CASA_POSIX}/${f.respaldo}`, `${f.nombre} posix ${JSON.stringify(v).slice(0, 30)}`)
+    }
+    for (const v of invalidosWin) {
+      const r = f.resolver({ [f.variable]: v }, CASA_WIN, 'win32')
+      assert.ok(r !== null && r.startsWith(CASA_WIN) && r.includes(f.respaldo.split('/').at(-1)!), `${f.nombre} win32 ${JSON.stringify(v).slice(0, 30)}`)
+    }
+    assert.equal(f.resolver({}, CASA_POSIX, 'posix'), `${CASA_POSIX}/${f.respaldo}`, 'sin variable')
+    assert.equal(f.resolver({ [f.variable]: undefined }, CASA_POSIX, 'posix'), `${CASA_POSIX}/${f.respaldo}`)
+  }
+})
+
+test('robustez de la raiz de cada fuente: una variable que es ruta absoluta de la plataforma se usa, y sin carpeta personal absoluta ni variable valida la fuente no tiene raiz', () => {
+  for (const f of FUENTES) {
+    const sufijo = f.respaldo.split('/').slice(f.variable === 'XDG_CONFIG_HOME' ? 1 : 1).join('/')
+    assert.equal(f.resolver({ [f.variable]: '/datos/cfg' }, CASA_POSIX, 'posix'), `/datos/cfg/${sufijo}`, f.nombre)
+    const w = f.resolver({ [f.variable]: `${UD}/datos/cfg` }, CASA_WIN, 'win32')
+    assert.ok(w !== null && w.startsWith(`${UD}/datos/cfg`) && w.includes(f.respaldo.split('/').at(-1)!), f.nombre)
+    assert.equal(f.resolver({}, '', 'posix'), null, 'sin carpeta personal')
+    assert.equal(f.resolver({}, 'casa/relativa', 'posix'), null, 'carpeta personal relativa')
+    assert.equal(f.resolver({ [f.variable]: '/datos/cfg' }, '', 'posix') !== null, true, 'una variable valida basta sin carpeta personal')
+  }
+  assert.equal(rutaAbsolutaDe('/a', 'posix'), '/a')
+  assert.equal(rutaAbsolutaDe(`${UC}/a`, 'win32'), `${UC}/a`)
+  assert.equal(rutaAbsolutaDe(`c${DOSP}${String.fromCharCode(92)}a`, 'win32'), `c${DOSP}${String.fromCharCode(92)}a`)
+  for (const v of [undefined, null, 5, {}, ['/a']]) assert.equal(rutaAbsolutaDe(v, 'posix'), null)
+})
+
+test('confinamiento de la raiz de Antigravity en Linux y macOS: con XDG_CONFIG_HOME de formato Windows no se lee nada relativo al directorio de trabajo', async () => {
+  const proc = (globalThis as unknown as { process: { env: Record<string, string | undefined>; platform: string; cwd(): string; chdir(d: string): void } }).process
+  if (proc.platform === 'win32') return
+  const fsp = (await import('node:fs/promises')) as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>
+  const os = (await import('node:os')) as unknown as { tmpdir(): string }
+  const path = (await import('node:path')) as unknown as { join(...p: string[]): string }
+  const base = (await fsp.mkdtemp(path.join(os.tmpdir(), 'kz-cfg-'))) as string
+  const cwdPrevio = proc.cwd()
+  const previo = proc.env.XDG_CONFIG_HOME
+  try {
+    const señuelo = path.join(base, UC, 'config', 'orca', 'agy-sessions', 'a', 'brain', 'b', '.system_generated', 'logs')
+    await fsp.mkdir(señuelo, { recursive: true })
+    await fsp.writeFile(path.join(señuelo, 'transcript.jsonl'), paso('engram'))
+    proc.chdir(base)
+    for (const valor of [`${UC}/config`, 'config', '']) {
+      proc.env.XDG_CONFIG_HOME = valor
+      const h = historialAntigravityPorDefecto()
+      const l = await h.listar(() => false)
+      assert.equal(l.archivos.some((a) => a.ruta.includes(base) || !a.ruta.startsWith('/')), false, `listado con ${JSON.stringify(valor)}`)
+      assert.equal(await h.abrir(path.join(señuelo, 'transcript.jsonl')), null, 'lo que el listado no aprobo no se abre')
+    }
+  } finally {
+    proc.chdir(cwdPrevio)
+    if (previo === undefined) delete proc.env.XDG_CONFIG_HOME
+    else proc.env.XDG_CONFIG_HOME = previo
+    await fsp.rm(base, { recursive: true, force: true })
+  }
+})
+
+test('nombres de herramienta de Antigravity: un valor que es JSON valido pero no es texto (numero, booleano, nulo) se toma tal cual y cuenta', () => {
+  for (const crudo of ['123', 'true', 'null', '1.5']) {
+    const r = analizar([paso('engram', { tool: crudo })])
+    assert.equal(r.length, 1, crudo)
+  }
+  assert.equal(analizar([paso('engram', { tool: '' })]).length, 0, 'una herramienta vacia no cuenta')
+  assert.equal(analizar([paso('engram', { tool: 7 })]).length, 0, 'un valor que no es texto no cuenta')
 })

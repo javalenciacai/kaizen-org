@@ -91,32 +91,53 @@ export type FsHistorial = {
   abrir: (ruta: string) => Promise<DescriptorFs>
 }
 
-/** Directorio de proyectos de Claude Code, de forma determinista: `CLAUDE_CONFIG_DIR/projects` si esa variable es una ruta absoluta; si no, `~/.claude/projects`. */
-export function raizHistorial(entorno: Readonly<Record<string, string | undefined>>, casa: string): string {
-  const configurado = entorno.CLAUDE_CONFIG_DIR
-  const base = typeof configurado === 'string' && /^(?:[A-Za-z]:[\\/]|\/)/.test(configurado) ? configurado : join(casa, '.claude')
-  return join(base, 'projects')
+/** Gramatica de rutas de una plataforma: la que decide si un valor del entorno es una ruta absoluta. */
+export type PlataformaRuta = 'posix' | 'win32'
+/** Plataforma EN EJECUCION: `win32` en Windows y `posix` en Linux y macOS. Es la unica gramatica con la que se decide si una ruta es absoluta. */
+export const plataformaDeEjecucion = (): PlataformaRuta => ((globalThis as { process?: { platform?: string } }).process?.platform === 'win32' ? 'win32' : 'posix')
+/** Tope de largo de una ruta del entorno: algo mas largo no es una carpeta de configuracion. */
+const MAX_RUTA = 4096
+
+/**
+ * La unica comprobacion de ruta absoluta: el valor es texto de a lo sumo `MAX_RUTA`, sin caracteres de control (NUL incluido) y absoluto SEGUN LA
+ * GRAMATICA DE LA PLATAFORMA en ejecucion (`/...` en posix; `X:\...` o `X:/...` en Windows). Una ruta relativa, vacia o con formato de otra plataforma
+ * es `null`: nunca se resuelve contra el directorio de trabajo.
+ */
+export function rutaAbsolutaDe(valor: unknown, plataforma: PlataformaRuta = plataformaDeEjecucion()): string | null {
+  if (typeof valor !== 'string' || valor.length > MAX_RUTA || /[\u0000-\u001f\u007f]/.test(valor)) return null
+  return (plataforma === 'win32' ? /^[A-Za-z]:[\\/]/ : /^\//).test(valor) ? valor : null
 }
 
-/** Carpeta de sesiones de Codex, de forma determinista: `CODEX_HOME/sessions` si esa variable es una ruta absoluta; si no, `~/.codex/sessions`. */
-export function raizCodex(entorno: Readonly<Record<string, string | undefined>>, casa: string): string {
-  const configurado = entorno.CODEX_HOME
-  const base = typeof configurado === 'string' && /^(?:[A-Za-z]:[\\/]|\/)/.test(configurado) ? configurado : join(casa, '.codex')
-  return join(base, 'sessions')
+/**
+ * La unica resolucion de raiz de una fuente: la carpeta que da la variable de entorno SI es una ruta absoluta de la plataforma; si no (ausente, vacia,
+ * relativa, con NUL o de otra plataforma), el fallback documentado bajo la carpeta personal `casa`, que tambien debe ser absoluta. Sin ninguna de las
+ * dos es `null` y la fuente no lee nada.
+ */
+function resolverRaiz(entorno: Readonly<Record<string, string | undefined>>, variable: string, casa: string, respaldo: string, resto: readonly string[], plataforma: PlataformaRuta): string | null {
+  const base = rutaAbsolutaDe(entorno[variable], plataforma) ?? (rutaAbsolutaDe(casa, plataforma) === null ? null : join(casa, respaldo))
+  return base === null ? null : join(base, ...resto)
+}
+
+type Entorno = Readonly<Record<string, string | undefined>>
+
+/** Directorio de proyectos de Claude Code: `CLAUDE_CONFIG_DIR/projects` si esa variable es una ruta absoluta; si no, `~/.claude/projects`. */
+export function raizHistorial(entorno: Entorno, casa: string, plataforma: PlataformaRuta = plataformaDeEjecucion()): string | null {
+  return resolverRaiz(entorno, 'CLAUDE_CONFIG_DIR', casa, '.claude', ['projects'], plataforma)
+}
+
+/** Carpeta de sesiones de Codex: `CODEX_HOME/sessions` si esa variable es una ruta absoluta; si no, `~/.codex/sessions`. */
+export function raizCodex(entorno: Entorno, casa: string, plataforma: PlataformaRuta = plataformaDeEjecucion()): string | null {
+  return resolverRaiz(entorno, 'CODEX_HOME', casa, '.codex', ['sessions'], plataforma)
 }
 
 /** Carpeta de las cuentas de Codex de Orca (`<config>/orca/codex-accounts`): `XDG_CONFIG_HOME` si es una ruta absoluta; si no, `~/.config`. */
-export function raizCuentasCodexOrca(entorno: Readonly<Record<string, string | undefined>>, casa: string): string {
-  const configurado = entorno.XDG_CONFIG_HOME
-  const base = typeof configurado === 'string' && /^(?:[A-Za-z]:[\\/]|\/)/.test(configurado) ? configurado : join(casa, '.config')
-  return join(base, 'orca', 'codex-accounts')
+export function raizCuentasCodexOrca(entorno: Entorno, casa: string, plataforma: PlataformaRuta = plataformaDeEjecucion()): string | null {
+  return resolverRaiz(entorno, 'XDG_CONFIG_HOME', casa, '.config', ['orca', 'codex-accounts'], plataforma)
 }
 
 /** Carpeta de las sesiones de los agy (Antigravity) que lanza Orca (`<config>/orca/agy-sessions`): `XDG_CONFIG_HOME` si es una ruta absoluta; si no, `~/.config`. */
-export function raizAntigravityOrca(entorno: Readonly<Record<string, string | undefined>>, casa: string): string {
-  const configurado = entorno.XDG_CONFIG_HOME
-  const base = typeof configurado === 'string' && /^(?:[A-Za-z]:[\\/]|\/)/.test(configurado) ? configurado : join(casa, '.config')
-  return join(base, 'orca', 'agy-sessions')
+export function raizAntigravityOrca(entorno: Entorno, casa: string, plataforma: PlataformaRuta = plataformaDeEjecucion()): string | null {
+  return resolverRaiz(entorno, 'XDG_CONFIG_HOME', casa, '.config', ['orca', 'agy-sessions'], plataforma)
 }
 
 /** Forma del historial de Antigravity: `<agente>/brain/<conversacion>/.system_generated/logs/transcript.jsonl`; nada mas se recorre. */
@@ -429,16 +450,31 @@ export function fsReal(): FsHistorial {
   }
 }
 
+/** Carpeta personal del sistema; si no se puede saber es vacia y ninguna fuente que dependa de ella lee nada. */
+const casaDelSistema = (): string => {
+  try {
+    return homedir()
+  } catch {
+    return ''
+  }
+}
+
+/** Fuente sin raiz utilizable (carpeta personal desconocida o no absoluta): no lista nada ni abre nada. */
+const HISTORIAL_VACIO: DepsHistorialSinReloj = { listar: async () => ({ archivos: [], omisiones: {} }), abrir: async () => null }
+
 /** Lector real del historial de Claude Code de esta maquina. */
 export function historialPorDefecto(): DepsHistorialSinReloj {
   const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {}
-  return crearHistorialConfinado(fsReal(), raizHistorial(env, homedir()))
+  const raiz = raizHistorial(env, casaDelSistema())
+  return raiz === null ? HISTORIAL_VACIO : crearHistorialConfinado(fsReal(), raiz)
 }
 
 /** Lector real del historial de Codex de esta maquina (carpeta propia y cuentas de Codex de Orca). */
 export function historialCodexPorDefecto(): DepsHistorialSinReloj {
   const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {}
-  return crearHistorialCodex(fsReal(), raizCodex(env, homedir()), raizCuentasCodexOrca(env, homedir()))
+  const propia = raizCodex(env, casaDelSistema())
+  const cuentas = raizCuentasCodexOrca(env, casaDelSistema())
+  return propia === null || cuentas === null ? HISTORIAL_VACIO : crearHistorialCodex(fsReal(), propia, cuentas)
 }
 
 /**
@@ -482,5 +518,6 @@ export function crearHistorialAntigravity(fs: FsHistorial, raiz: string): DepsHi
 /** Lector real del historial de Antigravity lanzado por Orca (solo el `transcript.jsonl` de cada conversacion). */
 export function historialAntigravityPorDefecto(): DepsHistorialSinReloj {
   const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {}
-  return crearHistorialAntigravity(fsReal(), raizAntigravityOrca(env, homedir()))
+  const raiz = raizAntigravityOrca(env, casaDelSistema())
+  return raiz === null ? HISTORIAL_VACIO : crearHistorialAntigravity(fsReal(), raiz)
 }

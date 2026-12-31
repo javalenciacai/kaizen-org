@@ -3,8 +3,8 @@ import { readFileSync } from 'node:fs'
 import activar from './worker'
 import { crearLectorHistorial, usosDeLinea, ventanaDe, type ArchivoHistorial, type DepsHistorial } from './historial'
 import { analizadorCodex, FUENTE_CODEX } from './historialcodex'
-import { crearHistorialCodex, MAX_ARCHIVOS, MAX_CUENTAS, raizCodex, raizCuentasCodexOrca, type FsHistorial, type StatArchivo } from './mcpsio'
-import { anotarUso, idDeServidor, nombreCorto, nombreDeProyectoValido, parsearConfig, registroValido, registroVacio } from './mcps'
+import { crearHistorialCodex, crearHistorialConfinado, fsReal, MAX_ARCHIVOS, MAX_CUENTAS, raizCodex, raizCuentasCodexOrca, type FsHistorial, type StatArchivo } from './mcpsio'
+import { anotarUso, esReservado, idDeServidor, nombreDeCwd, nombreDeProyectoValido, parsearConfig, proyectoDeCwd, registroValido, registroVacio } from './mcps'
 import type { EstadoMcps } from './protocol'
 
 const T0 = Date.UTC(2026, 11, 31, 12, 0)
@@ -364,89 +364,176 @@ test('sistema de archivos real de Codex: carpeta propia y cuentas de Orca cuenta
   }
 })
 
-// ---- privacidad del nombre de proyecto: una sola lista blanca para todo texto derivado de una sesion ------------------------------------------------
-const CENTINELA_TOKEN = ['SENTINEL', 'TOK', 'q7Z2'].join('_')
-const CENTINELA_USUARIO = ['SENTINEL', 'USUARIO', 'k3P9'].join('_')
+// ---- privacidad del proyecto: una sola gramatica positiva sobre la entrada completa, para Codex, Claude Code y el panel -------------------------------
 const UNIDAD = ['C', ':'].join('')
 const BARRA = String.fromCharCode(92)
+const ARROBA = String.fromCharCode(64)
+const NUL = String.fromCharCode(0)
+const ESC = String.fromCharCode(27)
+const CENTINELA = ['SENTINEL', 'TOK', 'q7Z2'].join('_')
+/** Entradas hostiles; cada una lleva el centinela en el tramo que antes se filtraba (segmento final, consulta, fragmento, tras un control...). */
 const CWD_HOSTILES = [
-  `https://usuario:${CENTINELA_TOKEN}@servidor.invalido`,
-  `${CENTINELA_USUARIO}@correo.invalido`,
-  `/base/${CENTINELA_USUARIO}@correo.invalido`,
-  `/base/privado/..`,
-  '/base/privado/.',
-  '/base/...',
-  `/base/proyecto?token=${CENTINELA_TOKEN}`,
-  `/base/proyecto#${CENTINELA_TOKEN}`,
-  `/base/clave=${CENTINELA_TOKEN}`,
-  `/base/a:${CENTINELA_TOKEN}`,
-  `/base/"${CENTINELA_TOKEN}"`,
-  `/base/<${CENTINELA_TOKEN}>`,
-  '/base/\u001b[31mproyecto',
-  '/base/linea\nsiguiente',
-  '/base/tab\taqui',
-  '/base/nulo\u0000',
-  `/base/${'x'.repeat(39)}\u202e`,
-  `/base/${'y'.repeat(200)}@z`,
-  `${UNIDAD}${BARRA}Users${BARRA}${CENTINELA_USUARIO}@x`,
+  `https://usuario:${CENTINELA}@api.invalido/v1/${CENTINELA}`,
+  `https://hooks.invalido/services/T00/B00/${CENTINELA}`,
+  `file:///etc/${CENTINELA}`,
+  `/base/proj?redirect=https://evil.invalido/${CENTINELA}`,
+  `/base/proj#sec/${CENTINELA}`,
+  `/base/a\nb/${CENTINELA}`,
+  `/base/a${NUL}b/${CENTINELA}`,
+  `/base/${ESC}[31mred/${CENTINELA}`,
+  `/base/a\tb/${CENTINELA}`,
+  `git${ARROBA}github.invalido:org/${CENTINELA}`,
+  `usuario${ARROBA}corp.invalido/${CENTINELA}`,
+  `ssh://git${ARROBA}host.invalido/org/${CENTINELA}`,
+  `${CENTINELA}${ARROBA}correo.invalido`,
+  `sk-proj-${CENTINELA}`,
+  CENTINELA,
+  `eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJTRV9TRUNSRVQifQ.${CENTINELA}`,
+  `Prompt privado ${CENTINELA} con mas de cuarenta caracteres`,
+  `/base/${CENTINELA}%2Fx`,
+  `/base/${CENTINELA}:x`,
+  `/base//${CENTINELA}`,
+  `//servidor/${CENTINELA}`,
+  `/base/con espacio/${CENTINELA}`,
+  `/base/..${'/'}${CENTINELA}x/..`,
+  `/base/${CENTINELA}/..`,
+  `/base/${'z'.repeat(60)}${CENTINELA}`,
+  `/base/${CENTINELA}${NUL}`,
+  `/base/${CENTINELA}\u202e`,
+  `${UNIDAD}${BARRA}Users${BARRA}${CENTINELA}@x`,
+  `${UNIDAD}${BARRA}Ana Perez${BARRA}${CENTINELA}`,
+  `${UNIDAD}${BARRA}base${BARRA}${CENTINELA}?q=1`,
+  `\\\\servidor${BARRA}${CENTINELA}`,
+  `ñandú-${CENTINELA}`,
+  '/base/niño',
+  '..',
+  '.',
   '   ',
   ''
 ]
 
-test('nombre de proyecto de una sesion: solo pasa un nombre de la lista blanca y todo lo demas es sin proyecto', () => {
+test('proyecto de una carpeta de trabajo: solo una ruta absoluta de charset estricto da nombre y todo lo demas es sin proyecto sin recortar nada', () => {
   for (const hostil of CWD_HOSTILES) {
-    assert.equal(nombreCorto(hostil), 'sin proyecto', JSON.stringify(hostil))
+    assert.equal(proyectoDeCwd(hostil), null, JSON.stringify(hostil))
+    assert.equal(nombreDeCwd(hostil), 'sin proyecto')
   }
-  for (const valor of [null, undefined, 7, {}, [], ['a/b']]) assert.equal(nombreCorto(valor), 'sin proyecto')
-  for (const [cwd, esperado] of [['/base/mi-proyecto', 'mi-proyecto'], ['/base/Mi Proyecto (2)', 'Mi Proyecto (2)'], ['/base/proyecto_1.2+x', 'proyecto_1.2+x'], ['/base/niño-café', 'niño-café'], [`${UNIDAD}${BARRA}src${BARRA}reportia`, 'reportia'], ['/base/proyecto/', 'proyecto']] as const) assert.equal(nombreCorto(cwd), esperado)
-  assert.equal(nombreCorto('/base/' + 'a'.repeat(100)).length, 40, 'un nombre valido largo se acota')
-  for (const hostil of ['a@b', 'a:b', '..', '.', 'a/b', 'a\nb', `x${CENTINELA_TOKEN}=`, '']) assert.equal(nombreDeProyectoValido(hostil), null, JSON.stringify(hostil))
-  assert.equal(nombreDeProyectoValido('a'.repeat(41)), null)
-  assert.equal(nombreDeProyectoValido('a'.repeat(40)), 'a'.repeat(40))
+  for (const valor of [null, undefined, 7, {}, [], ['/a/b'], true]) assert.equal(nombreDeCwd(valor), 'sin proyecto')
+  const validos: [string, string][] = [['/base/mi-proyecto', 'mi-proyecto'], ['/base/proyecto_1.2', 'proyecto_1.2'], ['/mi-app', 'mi-app'], ['/base/proyecto/', 'proyecto'], [`${UNIDAD}${BARRA}src${BARRA}reportia`, 'reportia'], [`${UNIDAD}/src/reportia/`, 'reportia'], [`d:${BARRA}src/mixto`, 'mixto'], ['/base/' + 'a'.repeat(40), 'a'.repeat(40)]]
+  for (const [cwd, esperado] of validos) assert.equal(proyectoDeCwd(cwd), esperado, cwd)
+  assert.equal(proyectoDeCwd('/base/' + 'a'.repeat(41)), null, 'un nombre largo se rechaza y no se corta')
+  assert.equal(proyectoDeCwd('/base/' + 'a'.repeat(2000)), null)
 })
 
-test('nombre de proyecto en cada punto de entrada y de persistencia: sesiones de Claude Code y Codex, anotacion y registro externo lo pasan por la misma lista blanca', () => {
+test('proyecto de una carpeta de trabajo: las cuentas del sistema y los nombres extra no son proyecto, sin distinguir mayusculas tambien en Linux', () => {
+  for (const reservado of ['root', 'Administrator', 'USERS', 'Public', 'home', 'ubuntu', 'Default']) {
+    assert.equal(proyectoDeCwd(`/base/${reservado}`), null, reservado)
+    assert.equal(proyectoDeCwd(`${UNIDAD}${BARRA}${reservado}`), null, reservado)
+  }
+  assert.equal(proyectoDeCwd('/base/PersonaFalsa', ['personafalsa']), null)
+  assert.equal(proyectoDeCwd('/base/personafalsa', ['PERSONAFALSA']), null)
+  assert.equal(proyectoDeCwd('/base/otra', ['personafalsa']), 'otra')
+  assert.equal(esReservado('ROOT'), true)
+  assert.equal(esReservado('mi-proyecto'), false)
+  assert.equal(esReservado('x', ['X']), true)
+})
+
+test('proyecto de una carpeta de trabajo: para cualquier cadena de entrada la salida es sin proyecto o cumple el charset estricto', () => {
+  let semilla = 20_260_101
+  const azar = (n: number): number => {
+    semilla = (Math.imul(semilla, 1_103_515_245) + 12_345) >>> 0
+    return semilla % n
+  }
+  const alfabeto = ['a', 'Z', '0', '9', '.', '_', '-', '/', '/', '/', BARRA, BARRA, ':', '@', '?', '#', '%', ' ', '\n', '\t', NUL, ESC, '=', '"', "'", '<', '>', '&', ';', '~', 'ñ', 'é', '\u202e', '\u200b', 'C:', 'http://', '..', '//']
+  const esperado = /^[A-Za-z0-9._-]{1,40}$/
+  for (let i = 0; i < 20_000; i++) {
+    const largo = azar(30)
+    let entrada = ''
+    for (let j = 0; j < largo; j++) entrada += alfabeto[azar(alfabeto.length)]
+    if (i % 3 === 0) entrada = (i % 2 === 0 ? '/' : `${UNIDAD}${BARRA}`) + entrada
+    const salida = nombreDeCwd(entrada)
+    assert.ok(salida === 'sin proyecto' || esperado.test(salida), JSON.stringify([entrada, salida]))
+    assert.ok(salida === 'sin proyecto' || !/^[.]+$/.test(salida), JSON.stringify(entrada))
+  }
+})
+
+test('privacidad del proyecto en cada punto de entrada y de persistencia: sesiones de Claude Code y Codex, anotacion y registro externo', () => {
   for (const hostil of CWD_HOSTILES) {
     const claude = JSON.stringify({ type: 'assistant', timestamp: new Date(T0 - DIA).toISOString(), cwd: hostil, message: { content: [{ type: 'tool_use', name: 'mcp__engram__mem_save' }] } })
     assert.deepEqual(usosDeLinea(claude, MCPS, VENTANA).map((u) => u.proyecto), ['sin proyecto'], JSON.stringify(hostil))
     for (const tipo of ['session_meta', 'turn_context'] as const) assert.deepEqual(analizar([contexto(tipo, hostil), llamada('engram')]).map((u) => u.proyecto), ['sin proyecto'], JSON.stringify(hostil))
+  }
+  // Un nombre ya derivado que se vuelve a guardar o se recibe de otra maquina: lo que sale del charset de nombres (URL, correo, ruta, control...) no pasa.
+  for (const hostil of CWD_HOSTILES.filter((h) => !/^[\p{L}\p{M}\p{N} ._+()-]+$/u.test(h))) {
     assert.equal(anotarUso(registroVacio('equipo'), 'engram-local', T0, hostil).mcps['engram-local']!.proyecto, 'sin proyecto')
     const externo = registroValido({ esquema: 'kaizen.uso-mcp/1', maquina: hostil, mcps: { 'engram-local': { at: T0, proyecto: hostil } } })!
     assert.deepEqual([externo.maquina, externo.mcps['engram-local']!.proyecto], ['maquina', 'sin proyecto'])
   }
+  for (const valido of ['/base/mi-proyecto']) {
+    assert.deepEqual(analizar([contexto('turn_context', valido), llamada('engram')]).map((u) => u.proyecto), ['mi-proyecto'])
+  }
+  assert.equal(nombreDeProyectoValido('nombre largo con espacios ok'), 'nombre largo con espacios ok', 'un nombre ya derivado y legitimo se vuelve a guardar')
+  assert.equal(nombreDeProyectoValido(`a${NUL}b`), null)
 })
 
-test('privacidad de una sesion de Codex hostil: ni el directorio de trabajo, ni la herramienta, ni los argumentos, ni los campos sueltos llegan al almacen, al estado, al registro ni al registro de eventos', async () => {
+test('privacidad de una sesion hostil de punta a punta: el directorio de trabajo, la herramienta y los argumentos no llegan al almacen, al estado, al registro exportado ni al registro de eventos', async () => {
   const lineas: string[] = []
   for (const hostil of CWD_HOSTILES) lineas.push(contexto('turn_context', hostil), llamada('engram', { at: T0 - DIA }))
-  const centinelas = [CENTINELA_TOKEN, CENTINELA_USUARIO, 'servidor.invalido', 'correo.invalido', 'hilo-falso']
-  // Cada campo de la llamada lleva un centinela distinto: ninguno debe salir, aunque el servidor si cuente.
   const l = JSON.parse(llamada('engram')) as { payload: { thread_id: string; item: { id: string; tool: string; arguments: unknown; result: unknown } } }
-  l.payload.thread_id = `hilo-${CENTINELA_TOKEN}`
-  l.payload.item.id = `id-${CENTINELA_TOKEN}`
-  l.payload.item.tool = `herramienta-${CENTINELA_USUARIO}`
-  l.payload.item.arguments = { cmd: CENTINELA_TOKEN, url: `https://x:${CENTINELA_TOKEN}@y.invalido` }
-  l.payload.item.result = { content: [{ text: CENTINELA_USUARIO }] }
+  l.payload.thread_id = `hilo-${CENTINELA}`
+  l.payload.item.id = `id-${CENTINELA}`
+  l.payload.item.tool = `herramienta-${CENTINELA}`
+  l.payload.item.arguments = { cmd: CENTINELA, url: `https://x:${CENTINELA}@y.invalido` }
+  l.payload.item.result = { content: [{ text: CENTINELA }] }
   lineas.push(JSON.stringify(l))
-  const { host, worker } = await montarWorker(null, { s: { texto: lineas.join('\n') } })
+  const claude = CWD_HOSTILES.map((cwd) => JSON.stringify({ type: 'assistant', timestamp: new Date(T0 - DIA).toISOString(), cwd, message: { content: [{ type: 'tool_use', name: 'mcp__codebase-memory-mcp__search_graph' }] } }))
+  const { host, worker } = await montarWorker({ c: { texto: claude.join('\n') } }, { s: { texto: lineas.join('\n') } })
   const e = (await worker.request('kaizen.mcps', {})) as EstadoMcps
-  assert.equal(e.filas.find((f) => f.id === 'engram-local')!.proyecto, 'sin proyecto')
-  const todo = JSON.stringify([await host.callsOf('storage.set'), e, worker.logs])
-  for (const c of centinelas) assert.equal(todo.includes(c), false, c)
+  assert.deepEqual(e.filas.filter((f) => f.estado !== 'sin-uso').map((f) => [f.id, f.proyecto]).sort(), [['codebase', 'sin proyecto'], ['engram-local', 'sin proyecto']])
+  const todo = JSON.stringify([await host.callsOf('storage.set'), e, e.registro, worker.logs])
+  for (const c of [CENTINELA, 'hilo-', 'servidor', 'invalido', 'api.', 'niño']) assert.equal(todo.includes(c), false, c)
   await worker.deactivate()
 })
 
-test('proyecto de una sesion abierta en la carpeta personal: el nombre del usuario no cuenta como proyecto', async () => {
+/** Worker con la carpeta personal y la plataforma inyectadas: la sesion de Codex y la de Claude Code trabajan en `cwd`. */
+async function montarConCasa(casa: () => string, plataforma: string, cwd: string) {
   const host = mockHost({
     capabilities: ['workspace:read', 'storage:own', 'settings:own'] as never,
     results: { 'workspace.list': { workspaces: [], truncated: false }, 'project.list': { projects: [], truncated: false } } as never
   })
-  const d = disco({ s: { texto: [contexto('turn_context', ['', 'base', 'persona-falsa'].join('/')), llamada('engram')].join('\n') } })
-  const mcps = { leerConfig: () => CONFIG, servidores: () => new Set<string>(), equipo: () => 'equipo-uno', ahora: () => T0, sincronizacion: null, historial: null, historialCodex: { listar: d.listar, abrir: d.abrir }, casa: () => ['', 'base', 'persona-falsa'].join('/') }
+  const d = disco({ s: { texto: [contexto('turn_context', cwd), llamada('engram')].join('\n') } })
+  const mcps = { leerConfig: () => CONFIG, servidores: () => new Set<string>(), equipo: () => 'equipo-uno', ahora: () => T0, sincronizacion: null, historial: null, historialCodex: { listar: d.listar, abrir: d.abrir }, casa, plataforma: () => plataforma }
   const worker = await mountWorker({ default: (orca: Parameters<typeof activar>[0]) => activar(orca, { mcps }) }, { host, hooks: [{ event: 'agent.tool.after' }] })
+  return { host, worker }
+}
+
+test('privacidad de la carpeta personal: una sesion abierta en ella no deja el nombre del usuario como proyecto, con cualquier combinacion de mayusculas y en Windows y Linux', async () => {
+  const usuario = ['persona', 'falsa'].join('')
+  const casos: [() => string, string, string][] = [
+    [() => `${UNIDAD}${BARRA}Users${BARRA}${usuario}`, 'win32', `${UNIDAD.toLowerCase()}${BARRA}users${BARRA}${usuario}`],
+    [() => `${UNIDAD}${BARRA}Users${BARRA}${usuario.toUpperCase()}`, 'win32', `${UNIDAD}${BARRA}Users${BARRA}${usuario}`],
+    [() => `/base/${usuario}`, 'linux', `/base/${usuario.toUpperCase()}`],
+    [() => `/base/${usuario}/`, 'linux', `/otra/${usuario}`]
+  ]
+  for (const [casa, plataforma, cwd] of casos) {
+    const { host, worker } = await montarConCasa(casa, plataforma, cwd)
+    const e = (await worker.request('kaizen.mcps', {})) as EstadoMcps
+    assert.equal(e.filas.find((f) => f.id === 'engram-local')!.proyecto, 'sin proyecto', cwd)
+    const todo = JSON.stringify([e, await host.callsOf('storage.set'), worker.logs])
+    assert.equal(todo.toLowerCase().includes(usuario), false, cwd)
+    await worker.deactivate()
+  }
+  const { worker } = await montarConCasa(() => '/base/otra-persona', 'linux', '/base/mi-proyecto')
   const e = (await worker.request('kaizen.mcps', {})) as EstadoMcps
-  assert.equal(e.filas.find((f) => f.id === 'engram-local')!.proyecto, 'sin proyecto')
-  assert.equal(JSON.stringify([e, await host.callsOf('storage.set')]).includes('persona-falsa'), false)
+  assert.equal(e.filas.find((f) => f.id === 'engram-local')!.proyecto, 'mi-proyecto', 'un proyecto legitimo se conserva')
+  await worker.deactivate()
+})
+
+test('robustez de la carpeta personal: si no se puede conocer, el panel arranca y cuenta el uso', async () => {
+  const { worker } = await montarConCasa(() => {
+    throw new Error('sin carpeta personal')
+  }, 'linux', '/base/mi-proyecto')
+  const e = (await worker.request('kaizen.mcps', {})) as EstadoMcps
+  assert.equal(e.filas.find((f) => f.id === 'engram-local')!.proyecto, 'mi-proyecto')
   await worker.deactivate()
 })
 
@@ -570,7 +657,7 @@ test('nombres con que Codex expone los MCP: dos MCP que solo difieren en guiones
 test('errores cerrados de Codex: una excepcion con valores centinela en cualquier operacion del disco no llega al estado, al registro de eventos ni al almacen', async () => {
   const operaciones = ['readdir', 'lstat', 'realpath', 'abrir', 'fstat', 'leer', 'cerrar', 'rutaReal'] as const
   for (const op of operaciones) {
-    const centinela = `${CENTINELA_TOKEN}-${op}-${CARPETA}`
+    const centinela = `${CENTINELA}-${op}-${CARPETA}`
     const nodos = new Map<string, Nodo>([[dia(PROPIA, 'rollout-p'), archivo([contexto('session_meta'), llamada('engram')].join('\n'), 1)], [dia(`${CUENTAS}/a/${PERFIL}/sessions`, 'rollout-a'), archivo(llamada('codebase-memory-mcp'), 2)]])
     const base = fsFalso(nodos)
     const falla = (): never => {
@@ -595,7 +682,76 @@ test('errores cerrados de Codex: una excepcion con valores centinela en cualquie
     const worker = await mountWorker({ default: (orca: Parameters<typeof activar>[0]) => activar(orca, { mcps }) }, { host, hooks: [{ event: 'agent.tool.after' }] })
     const e = (await worker.request('kaizen.mcps', {})) as EstadoMcps
     const todo = JSON.stringify([e, worker.logs, await host.callsOf('storage.set')])
-    for (const privado of [CENTINELA_TOKEN, 'privado', 'ana']) assert.equal(todo.includes(privado), false, `${op}: ${privado}`)
+    for (const privado of [CENTINELA, 'privado', 'ana']) assert.equal(todo.includes(privado), false, `${op}: ${privado}`)
     await worker.deactivate()
+  }
+})
+
+// ---- el ancla de las raices de Codex falla en cada comprobacion por separado: cada una la prueba SOLA, con las demas satisfechas -------------------------
+test('cuentas de Codex: una carpeta home o sessions que es un enlace no se recorre aunque su ruta real sea la esperada', async () => {
+  const cuenta = `${CUENTAS}/a`
+  for (const enlace of [`${cuenta}/${PERFIL}`, `${cuenta}/${PERFIL}/sessions`]) {
+    const nodos = new Map<string, Nodo>([[dia(`${cuenta}/${PERFIL}/sessions`, 'rollout-a'), archivo(llamada('engram'), 1)]])
+    const base = fsFalso(nodos)
+    const fs: FsHistorial = { ...base, lstat: async (r) => (r === enlace ? { ...(await base.lstat(r)), enlace: true, archivo: false } : base.lstat(r)) }
+    const l = await crearHistorialCodex(fs, PROPIA, CUENTAS).listar(() => false)
+    assert.deepEqual(l.archivos, [], enlace)
+  }
+})
+
+test('cuentas de Codex: si la ruta real de la raiz de una cuenta cambia justo entre las dos mediciones del barrido, la cuenta no se lee', async () => {
+  const candidata = `${CUENTAS}/a/${PERFIL}/sessions`
+  const nodos = new Map<string, Nodo>([[dia(candidata, 'rollout-a'), archivo(llamada('engram'), 1)]])
+  const base = fsFalso(nodos)
+  let medidas = 0
+  const fs: FsHistorial = {
+    ...base,
+    realpath: async (r) => {
+      if (r !== candidata) return base.realpath(r)
+      medidas += 1
+      return medidas === 2 ? '/fuera/secreto/sessions' : base.realpath(r) // solo la segunda medicion del barrido; las demas ven la esperada
+    }
+  }
+  const l = await crearHistorialCodex(fs, PROPIA, CUENTAS).listar(() => false)
+  assert.deepEqual(l.archivos, [])
+  assert.ok(medidas >= 2)
+})
+
+test('raiz anclada: una raiz que es un enlace, o cuya ruta real cambia entre mediciones, no se acepta aunque la primera medicion sea la esperada', async () => {
+  const nodos = new Map<string, Nodo>([[dia(PROPIA, 'rollout-p'), archivo(llamada('engram'), 1)]])
+  const base = fsFalso(nodos)
+  const normal = await crearHistorialConfinado(base, PROPIA, PROPIA).listar(() => false)
+  assert.equal(normal.archivos.length, 1, 'control: la raiz sana se lee')
+  const enlace: FsHistorial = { ...base, lstat: async (r) => (r === PROPIA ? { ...(await base.lstat(r)), enlace: true, archivo: false } : base.lstat(r)) }
+  assert.deepEqual((await crearHistorialConfinado(enlace, PROPIA, PROPIA).listar(() => false)).archivos, [])
+  let medidas = 0
+  const cambia: FsHistorial = {
+    ...base,
+    realpath: async (r) => {
+      if (r !== PROPIA) return base.realpath(r)
+      medidas += 1
+      return medidas === 2 ? '/fuera/secreto/sessions' : base.realpath(r)
+    }
+  }
+  assert.deepEqual((await crearHistorialConfinado(cambia, PROPIA, PROPIA).listar(() => false)).archivos, [])
+  assert.deepEqual((await crearHistorialConfinado(base, PROPIA, '/otra/raiz').listar(() => false)).archivos, [], 'una raiz distinta de la esperada no se lee')
+})
+
+test('apertura sin seguir enlaces: el acceso real al disco rechaza una hoja que es un enlace simbolico, sin depender de las comprobaciones previas', async () => {
+  const { constants } = await import('node:fs')
+  if (constants.O_NOFOLLOW === undefined) return // Windows: ahi la hoja se protege con el lstat previo a abrir
+  const fsp = (await import('node:fs/promises')) as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>
+  const os = (await import('node:os')) as unknown as { tmpdir: () => string }
+  const path = (await import('node:path')) as unknown as { join: (...p: string[]) => string }
+  const base = (await fsp.mkdtemp(path.join(os.tmpdir(), 'kz-nofollow-'))) as string
+  try {
+    await fsp.writeFile(path.join(base, 'real.jsonl'), 'contenido sintetico')
+    await fsp.symlink(path.join(base, 'real.jsonl'), path.join(base, 'enlace.jsonl'))
+    const fs = fsReal()
+    const d = await fs.abrir(path.join(base, 'real.jsonl'))
+    await d.cerrar()
+    await assert.rejects(() => fs.abrir(path.join(base, 'enlace.jsonl')))
+  } finally {
+    await fsp.rm(base, { recursive: true, force: true })
   }
 })

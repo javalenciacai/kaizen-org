@@ -1580,7 +1580,7 @@ test('0.5.0 CLI: el error de un proceso no filtra la linea de comandos y la sali
   await w2.deactivate()
 })
 
-test('0.5.0: el manifiesto conserva capabilities, hooks, commands y panels de la 0.4.1', () => {
+test('el manifiesto conserva las capacidades, los hooks, los comandos y los paneles declarados y la version del plugin', () => {
   const m = JSON.parse(LEER('../orca-plugin.json')) as { version: string; capabilities: unknown; contributes: { hooks: unknown; commands: unknown; panels: unknown } }
   assert.equal(m.version, '0.6.9')
   assert.deepEqual((m.capabilities as { kind: string }[]).map((c) => c.kind), ['workspace:read', 'workspace:write', 'agent:read', 'automation:read', 'automation:write', 'settings:own', 'notifications:show', 'storage:own'])

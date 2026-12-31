@@ -515,7 +515,11 @@ export const LITERALES_NO_ORDEN: readonly { categoria: string; valores: readonly
   },
   {
     categoria: "expresion",
-    valores: ["^[\\p{L}\\p{M}\\p{N} ._+()-]+$"]
+    valores: ["^[\\p{L}\\p{M}\\p{N} ._+()-]+$", "^(?:\\/[A-Za-z0-9._-]+)+\\/?$", "^[A-Za-z]:(?:[\\\\/][A-Za-z0-9._-]+)+[\\\\/]?$", "^[A-Za-z]:"]
+  },
+  {
+    categoria: "nombres que nunca son un proyecto: cuentas y carpetas del sistema (mcps.ts, proyectoDeCwd)",
+    valores: ["root", "admin", "administrator", "user", "users", "guest", "default", "public", "system", "nobody", "daemon", "ubuntu"]
   },
   {
     categoria: "expresion",

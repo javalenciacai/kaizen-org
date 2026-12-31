@@ -6,7 +6,7 @@
 // El directorio de trabajo viene en `session_meta` (primera linea) y en `turn_context` (una por turno). De todo ello se extraen SOLO el
 // nombre del servidor (para resolver el id canonico), la hora de la linea y el ultimo segmento del directorio de trabajo; `tool`,
 // `arguments`, `result`, prompts y rutas se descartan en el acto. Es un analisis estructurado (JSON), no una busqueda de patrones.
-import { idDeServidor, nombreCorto, type McpDef } from './mcps'
+import { idDeServidor, nombreDeCwd, SIN_PROYECTO, type McpDef } from './mcps'
 import type { FuenteLineas, UsoLeido, VentanaTiempo } from './historial'
 
 type Linea = { type?: unknown; timestamp?: unknown; payload?: { type?: unknown; cwd?: unknown; item?: { type?: unknown; server?: unknown; status?: unknown } | null } | null }
@@ -17,7 +17,7 @@ type Linea = { type?: unknown; timestamp?: unknown; payload?: { type?: unknown; 
  * Si la lectura empezo a mitad del archivo y aun no se vio ningun contexto, el proyecto es «sin proyecto».
  */
 export function analizadorCodex(mcps: readonly McpDef[], ventana: VentanaTiempo): (linea: string) => UsoLeido[] {
-  let proyecto = nombreCorto(undefined)
+  let proyecto = SIN_PROYECTO
   return (texto) => {
     let o: unknown
     try {
@@ -30,7 +30,7 @@ export function analizadorCodex(mcps: readonly McpDef[], ventana: VentanaTiempo)
     const p = r.payload
     if (p === null || p === undefined || typeof p !== 'object') return []
     if (r.type === 'session_meta' || r.type === 'turn_context') {
-      if (typeof p.cwd === 'string') proyecto = nombreCorto(p.cwd)
+      if (typeof p.cwd === 'string') proyecto = nombreDeCwd(p.cwd)
       return []
     }
     if (r.type !== 'event_msg' || p.type !== 'item_completed' || typeof r.timestamp !== 'string') return []

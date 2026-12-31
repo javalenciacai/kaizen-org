@@ -6,7 +6,7 @@
 // El resto de la linea se descarta en el acto: no se guarda, no se muestra, no se registra y ningun error lleva texto del archivo.
 // Es un analisis estructurado (JSON), no una busqueda de patrones: una linea cuenta si y solo si es un mensaje del asistente con un
 // bloque `tool_use` cuyo `name` es `mcp__<servidor>__<herramienta>` de un servidor de la lista curada.
-import { idDeHerramienta, nombreCorto, type McpDef } from './mcps'
+import { idDeHerramienta, nombreDeCwd, type McpDef } from './mcps'
 
 /** Cuanto hacia atras se mira: un evento anterior a esta ventana no cuenta, este en el archivo que este. Un uso mas antiguo sale como «Sin uso registrado». */
 export const VENTANA_DIAS = 30
@@ -94,7 +94,7 @@ export function usosDeLinea(linea: string, mcps: readonly McpDef[], ventana: Ven
     const b = bloque as { type?: unknown; name?: unknown } | null
     if (b === null || typeof b !== 'object' || b.type !== 'tool_use') continue
     const id = idDeHerramienta(b.name, mcps)
-    if (id !== null) salida.push({ id, at, proyecto: nombreCorto(r.cwd) })
+    if (id !== null) salida.push({ id, at, proyecto: nombreDeCwd(r.cwd) })
   }
   return salida
 }

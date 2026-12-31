@@ -113,17 +113,46 @@ export function idDeServidor(servidor: unknown, mcps: readonly McpDef[]): string
   return candidatos.length === 1 ? candidatos[0].id : null
 }
 
+/** Ruta absoluta POSIX: solo segmentos de `SEGMENTO_RE`, sin `//`, sin esquema, sin nada fuera del charset. */
+const RUTA_POSIX_RE = /^(?:\/[A-Za-z0-9._-]+)+\/?$/
+/** Ruta absoluta de Windows (`X:\a\b` o `X:/a/b`): mismos segmentos. */
+const RUTA_WINDOWS_RE = /^[A-Za-z]:(?:[\\/][A-Za-z0-9._-]+)+[\\/]?$/
+/** Tope de la entrada completa que se examina: algo mas largo no es una ruta de trabajo y da «sin proyecto». */
+export const MAX_CWD = 1024
+/** Nombres que nunca son un proyecto: cuentas y carpetas del sistema (se comparan sin distinguir mayusculas, tambien en Linux). */
+export const NOMBRES_RESERVADOS: readonly string[] = ['root', 'admin', 'administrator', 'user', 'users', 'guest', 'default', 'public', 'system', 'nobody', 'daemon', 'home', 'ubuntu']
+
+/** `true` si el nombre es de `NOMBRES_RESERVADOS` o de `extras`, sin distinguir mayusculas. */
+export function esReservado(nombre: string, extras: readonly string[] = []): boolean {
+  const clave = nombre.toLowerCase()
+  return NOMBRES_RESERVADOS.includes(clave) || extras.some((x) => x.toLowerCase() === clave)
+}
+
 /**
- * Nombre corto y sin rutas: el ultimo segmento si parece una ruta, acotado a `MAX_NOMBRE`, y SOLO si es un nombre valido (`nombreDeProyectoValido`);
- * si no, `vacio`. Es el unico camino por el que un texto derivado del contenido de una sesion (el directorio de trabajo) o de un registro externo
- * llega a lo que se guarda, se muestra o se exporta.
+ * Nombre del ultimo segmento de una carpeta de trabajo, o `null`. Gramatica POSITIVA sobre la ENTRADA COMPLETA: solo una ruta absoluta POSIX
+ * (`/seg/seg`) o de Windows (`X:\seg\seg`, `X:/seg/seg`) cuyos segmentos cumplan `[A-Za-z0-9._-]`; lo demas (URL, correo, token, JWT, prompt,
+ * control, NUL, `:` `@` `?` `#` `%`, espacios, `//`, o cualquier segmento invalido) es `null` sin recortar ni truncar nada. El nombre es el ultimo
+ * segmento, de a lo sumo `MAX_NOMBRE` (uno mas largo se rechaza, no se corta), no puede ser solo puntos ni coincidir, sin distinguir
+ * mayusculas, con un nombre de `NOMBRES_RESERVADOS` ni de `extras` (carpeta personal, usuario).
  */
-export function nombreCorto(valor: unknown, vacio = SIN_PROYECTO): string {
-  if (typeof valor !== 'string') return vacio
-  const segmentos = valor.split(/[\\/]+/).filter((s) => s.trim() !== '')
-  const ultimo = (segmentos.at(-1) ?? '').replace(/^[A-Za-z]:$/, '').trim()
-  if (!NOMBRE_PERMITIDO_RE.test(ultimo)) return vacio // se valida completo: acotar antes dejaria pasar lo que hay despues del corte
-  return nombreDeProyectoValido(ultimo.slice(0, MAX_NOMBRE)) ?? vacio
+export function proyectoDeCwd(cwd: unknown, extras: readonly string[] = []): string | null {
+  if (typeof cwd !== 'string' || cwd.length > MAX_CWD) return null
+  if (!RUTA_POSIX_RE.test(cwd) && !RUTA_WINDOWS_RE.test(cwd)) return null
+  const segmentos = cwd.replace(/^[A-Za-z]:/, '').split(/[\\/]+/).filter((x) => x !== '')
+  if (segmentos.some((x) => [...x].every((c) => c === '.'))) return null
+  const ultimo = segmentos.at(-1)
+  if (ultimo === undefined || ultimo.length > MAX_NOMBRE) return null
+  return esReservado(ultimo, extras) ? null : ultimo
+}
+
+/** Proyecto de una carpeta de trabajo para guardar o mostrar: `proyectoDeCwd` o «sin proyecto». Es el unico camino desde el contenido de una sesion. */
+export function nombreDeCwd(cwd: unknown, extras: readonly string[] = []): string {
+  return proyectoDeCwd(cwd, extras) ?? SIN_PROYECTO
+}
+
+/** Un nombre ya derivado (guardado, recibido o de Orca) que se vuelve a guardar o exportar: pasa por `nombreDeProyectoValido` o es `vacio`. */
+export function nombrePersistible(valor: unknown, vacio = SIN_PROYECTO): string {
+  return nombreDeProyectoValido(valor) ?? vacio
 }
 
 type FilaWorkspace = { id?: unknown; path?: unknown; project?: unknown; projectId?: unknown }
@@ -199,7 +228,7 @@ export type UsoMcp = { at: number; proyecto: string }
 export type RegistroUso = { esquema: typeof ESQUEMA_REGISTRO; maquina: string; mcps: Record<string, UsoMcp> }
 
 export function registroVacio(maquina: string): RegistroUso {
-  return { esquema: ESQUEMA_REGISTRO, maquina: nombreCorto(maquina, 'maquina'), mcps: {} }
+  return { esquema: ESQUEMA_REGISTRO, maquina: nombrePersistible(maquina, 'maquina'), mcps: {} }
 }
 
 /** Lee un registro guardado o recibido de otra maquina; lo que no cumple el esquema se descarta campo a campo. */
@@ -211,16 +240,16 @@ export function registroValido(v: unknown): RegistroUso | null {
   for (const [id, u] of Object.entries(o.mcps as Record<string, unknown>)) {
     const x = u as { at?: unknown; proyecto?: unknown } | null
     if (!ID_RE.test(id) || x === null || typeof x !== 'object' || typeof x.at !== 'number' || !Number.isFinite(x.at)) continue
-    mcps[id] = { at: x.at, proyecto: nombreCorto(x.proyecto) }
+    mcps[id] = { at: x.at, proyecto: nombrePersistible(x.proyecto) }
   }
-  return { esquema: ESQUEMA_REGISTRO, maquina: nombreCorto(o.maquina, 'maquina'), mcps }
+  return { esquema: ESQUEMA_REGISTRO, maquina: nombrePersistible(o.maquina, 'maquina'), mcps }
 }
 
 /** Anota un uso: sustituye fecha y proyecto solo si es mas reciente (o igual). No muta la entrada. */
 export function anotarUso(reg: RegistroUso, id: string, at: number, proyecto: string): RegistroUso {
   const previo = reg.mcps[id]
   if (previo !== undefined && previo.at > at) return reg
-  return { ...reg, mcps: { ...reg.mcps, [id]: { at, proyecto: nombreCorto(proyecto) } } }
+  return { ...reg, mcps: { ...reg.mcps, [id]: { at, proyecto: nombrePersistible(proyecto) } } }
 }
 
 export type UsoConsolidado = UsoMcp & { maquina: string }

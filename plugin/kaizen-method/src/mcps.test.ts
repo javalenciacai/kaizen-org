@@ -2,7 +2,7 @@ import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { readFileSync } from 'node:fs'
 import activar from './worker'
 import type { DepsMcps } from './mcpsio'
-import { anotarUso, consolidar, estadoDeSync, estadoDeUso, idDeHerramienta, medidaDeLecturas, medidaValida, nombreCorto, parsearConfig, nombreDeProyectoValido, parsearSalidaStatus, proyectoDeWorkspace, registroValido, registroVacio, servidorDeHerramienta, soloVigentes } from './mcps'
+import { anotarUso, consolidar, estadoDeSync, estadoDeUso, idDeHerramienta, medidaDeLecturas, medidaValida, nombreDeCwd, proyectoDeCwd, parsearConfig, nombreDeProyectoValido, parsearSalidaStatus, proyectoDeWorkspace, registroValido, registroVacio, servidorDeHerramienta, soloVigentes } from './mcps'
 import type { EstadoMcps } from './protocol'
 
 // Las rutas privadas de prueba se arman por partes: el repo no puede contener ninguna literal.
@@ -93,12 +93,16 @@ test('servidorDeHerramienta: el texto entre mcp__ y el siguiente __', () => {
   assert.equal(servidorDeHerramienta(7), null)
 })
 
-test('nombreCorto nunca deja una ruta ni caracteres de control', () => {
-  assert.equal(nombreCorto(`${RAIZ}/kaizen-org`), 'kaizen-org')
-  assert.equal(nombreCorto(WIN), 'reportia')
-  assert.equal(nombreCorto('  '), 'sin proyecto')
-  assert.equal(nombreCorto(42), 'sin proyecto')
-  assert.equal(nombreCorto('a'.repeat(100)).length, 40)
+test('proyecto de una carpeta de trabajo: el ultimo segmento de una ruta absoluta valida y nada mas', () => {
+  assert.equal(proyectoDeCwd(`${RAIZ}/kaizen-org`), 'kaizen-org')
+  assert.equal(proyectoDeCwd(['C:', 'src', 'reportia'].join('\\')), 'reportia')
+  assert.equal(proyectoDeCwd(['C:', 'src', 'reportia'].join('/')), 'reportia')
+  assert.equal(proyectoDeCwd(WIN), null, 'un segmento con espacio invalida la ruta entera')
+  for (const v of ['  ', '', '/', 42, null, undefined, {}, ['/a/b']]) assert.equal(proyectoDeCwd(v), null)
+  assert.equal(proyectoDeCwd(`/base/${'a'.repeat(40)}`), 'a'.repeat(40))
+  assert.equal(proyectoDeCwd(`/base/${'a'.repeat(41)}`), null, 'un nombre largo se rechaza, no se corta')
+  assert.equal(nombreDeCwd('x'), 'sin proyecto')
+  assert.equal(nombreDeCwd('/base/mi-app'), 'mi-app')
 })
 
 test('anotarUso y consolidar: gana el uso mas reciente, solo hay cuatro datos y no se muta la entrada', () => {
@@ -116,9 +120,10 @@ test('anotarUso y consolidar: gana el uso mas reciente, solo hay cuatro datos y 
 test('registroValido descarta lo ajeno al esquema y limpia los nombres', () => {
   assert.equal(registroValido({ esquema: 'otro', mcps: {} }), null)
   const r = registroValido({ esquema: 'kaizen.uso-mcp/1', maquina: ['', 'home', 'x', 'pc'].join('/'), mcps: { codebase: { at: 5, proyecto: '/a/b/proy', usos: 3, extra: 'x' }, 'MAL ID': { at: 1 }, roto: { at: 'x' } } })!
-  assert.equal(r.maquina, 'pc')
+  assert.equal(r.maquina, 'maquina', 'un alias con forma de ruta no es un nombre: se descarta entero')
   assert.deepEqual(Object.keys(r.mcps), ['codebase'])
-  assert.deepEqual(r.mcps.codebase, { at: 5, proyecto: 'proy' }, 'solo at y proyecto: lo demas se descarta')
+  assert.deepEqual(r.mcps.codebase, { at: 5, proyecto: 'sin proyecto' }, 'solo at y proyecto: lo demas se descarta y una ruta no es un nombre')
+  assert.equal(registroValido({ esquema: 'kaizen.uso-mcp/1', maquina: 'pc', mcps: { codebase: { at: 5, proyecto: 'proy' } } })!.mcps.codebase!.proyecto, 'proy')
 })
 
 test('estadoDeUso: sin dato es sin-uso; pasado el plazo es antiguo', () => {
@@ -200,10 +205,16 @@ test('la disponibilidad reconoce el servidor configurado con un alias nuevo (eng
   await otro.worker.deactivate()
 })
 
-test('el alias de la maquina del ajuste manda sobre el nombre del equipo y se limpia de rutas', async () => {
-  const { worker } = await montar({ settings: { maquina: ['', 'home', 'ana', 'portatil-ana'].join('/') } })
+test('el alias de la maquina del ajuste manda sobre el nombre del equipo y uno con forma de ruta, URL o correo no se acepta', async () => {
+  const { worker } = await montar({ settings: { maquina: 'portatil-ana' } })
   assert.equal((await leer(worker)).maquina, 'portatil-ana')
   await worker.deactivate()
+  for (const hostil of [['', 'home', 'ana', 'portatil-ana'].join('/'), 'https://x.invalido/portatil-ana', ['ana', 'corp.invalido'].join(String.fromCharCode(64))]) {
+    const w = await montar({ settings: { maquina: hostil } })
+    const m = (await leer(w.worker)).maquina
+    assert.equal(m.includes('portatil-ana') || m.includes('@') || m.includes('/'), false, hostil)
+    await w.worker.deactivate()
+  }
 })
 
 test('un workspace desconocido o sin workspace da proyecto "sin proyecto" y el uso se registra igual', async () => {
@@ -304,7 +315,7 @@ test('consolidar normaliza los registros externos: descarta basura, campos extra
     ],
     new Set(['codebase'])
   )
-  assert.deepEqual(c, { codebase: { at: 10, proyecto: 'proy', maquina: 'pc-a' } })
+  assert.deepEqual(c, { codebase: { at: 10, proyecto: 'sin proyecto', maquina: 'pc-a' } })
   assert.equal(JSON.stringify(c).includes('SECRETO'), false)
 })
 

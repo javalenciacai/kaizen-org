@@ -376,7 +376,7 @@ type DepsHistorialSinReloj = Omit<DepsHistorial, 'ahora'>
 export const aStatArchivo = (st: StatNodeBig): StatArchivo => ({ size: Number(st.size), mtimeMs: Number(st.mtimeMs), dev: st.dev, ino: st.ino, nlink: Number(st.nlink), enlace: st.isSymbolicLink(), archivo: st.isFile() })
 
 /** Acceso real al disco para el historial: `readdir` con tipos (un enlace no es ni archivo ni carpeta), `lstat`, `realpath` y apertura sin seguir enlaces. */
-function fsReal(): FsHistorial {
+export function fsReal(): FsHistorial {
   const aStat = aStatArchivo
   return {
     readdir: async (dir) => (await readdir(dir, { withFileTypes: true })).map((e) => ({ name: e.name, enlace: e.isSymbolicLink(), directorio: e.isDirectory(), archivo: e.isFile() })),

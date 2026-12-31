@@ -180,12 +180,11 @@ test('lectura acotada: una linea valida de 3 MB se descarta, marca parcial por l
 })
 
 test('lectura acotada: lineas en el borde del tope, sin salto final y con caracteres multibyte partidos entre bloques', async () => {
-  const cwdAcentuado = 'ñandú-ü'
-  const base = linea('mcp__engram__mem_save', { cwd: cwdAcentuado })
+  const base = JSON.stringify({ ...JSON.parse(linea('mcp__engram__mem_save')), nota: 'ñandú-ü' })
   const relleno = BLOQUE - codificar(base).length - 3 // el caracter multibyte cae justo en la frontera de bloques
   const texto = `${'z'.repeat(Math.max(0, relleno))}\n${base}`
   const r = await crearLectorHistorial(disco({ a: { texto } }).deps, MCPS)()
-  assert.equal(r.usos['engram-local']?.proyecto, cwdAcentuado)
+  assert.equal(r.usos['engram-local']?.proyecto, 'mi-proyecto')
   assert.equal(r.parcial, false)
   const exacta = 'y'.repeat(MAX_LINEA)
   const ok = await crearLectorHistorial(disco({ a: { texto: `${exacta}\n${linea('mcp__engram__mem_save')}` } }).deps, MCPS)()

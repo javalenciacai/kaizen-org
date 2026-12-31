@@ -5,9 +5,9 @@ import { resumenDeReglas } from './reglas'
 import { crearCli, type DepsCli } from './cli'
 import { MENSAJES_ERROR, categoriaDe, textoDeFallo } from './errores'
 import { registrarRemoto } from './remoto'
-import { homedir, hostname } from 'node:os'
+import { homedir, hostname, userInfo } from 'node:os'
 import type { CausaSync, CicloVista, EstadoFlota, EstadoMcps, EstadoPanel, FilaFlota, FilaMcp, FilaSync, VetoVista } from './protocol'
-import { ESQUEMA_REGISTRO, SIN_PROYECTO, anotarUso, estadoDeSync, estadoDeUso, idDeHerramienta, medidaValida, nombreCorto, parsearConfig, proyectoDeWorkspace, registroValido, registroVacio, soloVigentes, type ConfigMcps, type RegistroUso } from './mcps'
+import { ESQUEMA_REGISTRO, SIN_PROYECTO, anotarUso, estadoDeSync, estadoDeUso, idDeHerramienta, esReservado, medidaValida, nombrePersistible, parsearConfig, proyectoDeWorkspace, registroValido, registroVacio, soloVigentes, type ConfigMcps, type RegistroUso } from './mcps'
 import { crearMedidorSync, ejecutarEngram, nombresDeProyecto } from './engramsync'
 import { crearLectorHistorial, FUENTE_CLAUDE, MOTIVOS_OMISION, type Omisiones, type UsoLeido } from './historial'
 import { FUENTE_CODEX } from './historialcodex'
@@ -211,13 +211,13 @@ export default function activate(orca: OrcaWorkerApi, deps: DepsCli & { mcps?: D
   const cargarAlias = async (): Promise<void> => {
     let alias = ''
     try {
-      alias = nombreCorto(await orca.settings.get('maquina'), '')
+      alias = nombrePersistible(await orca.settings.get('maquina'), '')
     } catch {
       alias = ''
     }
     if (alias === '') {
       try {
-        alias = nombreCorto((dm.equipo ?? hostname)().split('.')[0], 'maquina')
+        alias = nombrePersistible((dm.equipo ?? hostname)().split('.')[0], 'maquina')
       } catch {
         alias = 'maquina'
       }
@@ -244,7 +244,7 @@ export default function activate(orca: OrcaWorkerApi, deps: DepsCli & { mcps?: D
     }
   }
   const proyectoDe = async (workspaceId: string | null): Promise<string> => {
-    if (workspaceId === null) return nombreCorto(undefined)
+    if (workspaceId === null) return SIN_PROYECTO
     try {
       const { workspaces } = await orca.host.call('workspace.list', {})
       let proyectos: unknown[] = []
@@ -254,9 +254,9 @@ export default function activate(orca: OrcaWorkerApi, deps: DepsCli & { mcps?: D
         // sin lista de proyectos: solo cuenta el nombre que traiga la fila del workspace
       }
       // Sin nombre de proyecto no se usa el titulo del workspace (texto libre) ni la ruta: queda el literal.
-      return proyectoDeWorkspace(workspaceId, Array.isArray(workspaces) ? workspaces : [], Array.isArray(proyectos) ? proyectos : [], { windows: plataformaPlugin() === 'win32' }) ?? nombreCorto(undefined)
+      return proyectoDeWorkspace(workspaceId, Array.isArray(workspaces) ? workspaces : [], Array.isArray(proyectos) ? proyectos : [], { windows: plataformaPlugin() === 'win32' }) ?? SIN_PROYECTO
     } catch {
-      return nombreCorto(undefined)
+      return SIN_PROYECTO
     }
   }
   const registrarUsoMcp = (id: string, workspaceId: string | null): void => {
@@ -289,7 +289,19 @@ export default function activate(orca: OrcaWorkerApi, deps: DepsCli & { mcps?: D
       { fuente: 'codex', deps: fuenteCodex, lineas: FUENTE_CODEX }
     ] as const
   ).flatMap((f) => (configMcps === null || f.deps === null ? [] : [{ fuente: f.fuente, leer: crearLectorHistorial({ ...f.deps, ahora }, configMcps.mcps, f.lineas), omisiones: {} as Omisiones }]))
-  const nombreCasa = nombreCorto((dm.casa ?? homedir)())
+  // Nombres que no son un proyecto: la carpeta personal y el usuario del sistema (se comparan sin distinguir mayusculas).
+  const reservados: string[] = []
+  try {
+    const ultimo = (dm.casa ?? homedir)().split(/[\\/]+/).filter((x) => x !== '').at(-1)
+    if (ultimo !== undefined) reservados.push(ultimo.toLowerCase())
+  } catch {
+    // sin carpeta personal conocida: solo rigen los nombres reservados fijos
+  }
+  try {
+    reservados.push(userInfo().username.toLowerCase())
+  } catch {
+    // sin usuario conocido
+  }
   const incorporarHistorial = async (): Promise<void> => {
     if (fuentes.length === 0) return
     const todos: Record<string, UsoLeido> = {}
@@ -312,7 +324,7 @@ export default function activate(orca: OrcaWorkerApi, deps: DepsCli & { mcps?: D
         await Promise.all([usoCargado, aliasListo])
         let registro: RegistroUso = { ...usoMcp, maquina: aliasMaquina }
         // Una sesion abierta directamente en la carpeta personal dejaria el nombre del usuario como proyecto: no es un proyecto.
-        for (const u of Object.values(todos)) registro = anotarUso(registro, u.id, u.at, u.proyecto === nombreCasa ? SIN_PROYECTO : u.proyecto)
+        for (const u of Object.values(todos)) registro = anotarUso(registro, u.id, u.at, esReservado(u.proyecto, reservados) ? SIN_PROYECTO : u.proyecto)
         if (JSON.stringify(registro.mcps) === JSON.stringify(usoMcp.mcps)) return
         usoMcp = registro
         await orca.storage.set(CLAVE_USO_MCP, usoMcp as never)

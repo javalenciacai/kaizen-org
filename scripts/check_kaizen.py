@@ -649,6 +649,16 @@ REGLAS_TEMPORALES = (
         "umbral de zombis y escalado a Bloque C",
         ("Umbral de zombis", "**20 o m\u00e1s**", "**escala a Bloque C**", "reinicio controlado y programado"),
     ),
+    (
+        "cadencia_limpieza",
+        "cadencia de limpieza acotada por el TTL",
+        (
+            "Cadencia de limpieza acotada por el TTL",
+            "**menor o igual**",
+            "**incumplimiento de cadencia**",
+            "**pasada ligera diaria**",
+        ),
+    ),
 )
 
 
@@ -969,6 +979,10 @@ def run_in_memory_tests() -> int:
         "umbral_zombis": [
             "**Umbral de zombis:** **20 o m\u00e1s** son alerta",
             "se **escala a Bloque C** para un reinicio controlado y programado",
+        ],
+        "cadencia_limpieza": [
+            "**Cadencia de limpieza acotada por el TTL:** debe ser **menor o igual** que el TTL de la clase m\u00e1s corta",
+            "una semanal con TTL de 2 d\u00edas es **incumplimiento de cadencia**; se a\u00f1ade una **pasada ligera diaria**",
         ],
     }
     flujo_ok = "\n".join(l for ls in cuerpos.values() for l in ls)

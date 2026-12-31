@@ -9,8 +9,9 @@ import { hostname } from 'node:os'
 import type { CausaSync, CicloVista, EstadoFlota, EstadoMcps, EstadoPanel, FilaFlota, FilaMcp, FilaSync, VetoVista } from './protocol'
 import { ESQUEMA_REGISTRO, anotarUso, estadoDeSync, estadoDeUso, idDeHerramienta, medidaValida, nombreCorto, parsearConfig, proyectoDeWorkspace, registroValido, registroVacio, soloVigentes, type ConfigMcps, type RegistroUso } from './mcps'
 import { crearMedidorSync, ejecutarEngram, nombresDeProyecto } from './engramsync'
-import { crearLectorHistorial, MOTIVOS_OMISION, type Omisiones, type UsoLeido } from './historial'
-import { historialPorDefecto, leerConfigPorDefecto, servidoresPorDefecto, type DepsMcps } from './mcpsio'
+import { crearLectorHistorial, FUENTE_CLAUDE, MOTIVOS_OMISION, type Omisiones, type UsoLeido } from './historial'
+import { FUENTE_CODEX } from './historialcodex'
+import { historialCodexPorDefecto, historialPorDefecto, leerConfigPorDefecto, servidoresPorDefecto, type DepsMcps } from './mcpsio'
 
 const PROYECTO_POR_DEFECTO = 'kaizen-org'
 
@@ -280,26 +281,36 @@ export default function activate(orca: OrcaWorkerApi, deps: DepsCli & { mcps?: D
   // Uso de los agentes que no emiten `agent.tool.after` (lanzados fuera de una terminal de Orca): se lee del historial local de Claude Code
   // al abrir el panel. Solo se conserva lo mismo que del hook (id del MCP, hora, proyecto corto); ver `historial.ts`.
   const fuenteHistorial = dm.historial === undefined ? historialPorDefecto() : dm.historial
-  const leerHistorial = configMcps === null || fuenteHistorial === null ? null : crearLectorHistorial({ ...fuenteHistorial, ahora }, configMcps.mcps)
-  let historialOmisiones: Omisiones = {}
+  // Codex: el real solo si no se inyecto el de Claude Code (las pruebas que lo inyectan no leen el disco de Codex).
+  const fuenteCodex = dm.historialCodex === undefined ? (dm.historial === undefined ? historialCodexPorDefecto() : null) : dm.historialCodex
+  const fuentes = (
+    [
+      { fuente: 'claude-code', deps: fuenteHistorial, lineas: FUENTE_CLAUDE },
+      { fuente: 'codex', deps: fuenteCodex, lineas: FUENTE_CODEX }
+    ] as const
+  ).flatMap((f) => (configMcps === null || f.deps === null ? [] : [{ fuente: f.fuente, leer: crearLectorHistorial({ ...f.deps, ahora }, configMcps.mcps, f.lineas), omisiones: {} as Omisiones }]))
   const incorporarHistorial = async (): Promise<void> => {
-    if (leerHistorial === null) return
-    let usos: Record<string, UsoLeido>
-    try {
-      const r = await leerHistorial()
-      usos = r.usos
-      historialOmisiones = r.omisiones
-    } catch {
-      escribir('error de lectura (historial): el barrido del historial fallo')
-      historialOmisiones = { ilegible: 1 }
-      return
+    if (fuentes.length === 0) return
+    const todos: Record<string, UsoLeido> = {}
+    for (const f of fuentes) {
+      try {
+        const r = await f.leer()
+        f.omisiones = r.omisiones
+        for (const u of Object.values(r.usos)) {
+          const p = todos[u.id]
+          if (p === undefined || u.at >= p.at) todos[u.id] = u
+        }
+      } catch {
+        escribir(`error de lectura (historial ${f.fuente}): el barrido del historial fallo`)
+        f.omisiones = { ilegible: 1 }
+      }
     }
-    if (Object.keys(usos).length === 0) return
+    if (Object.keys(todos).length === 0) return
     cola = cola.then(async () => {
       try {
         await Promise.all([usoCargado, aliasListo])
         let registro: RegistroUso = { ...usoMcp, maquina: aliasMaquina }
-        for (const u of Object.values(usos)) registro = anotarUso(registro, u.id, u.at, u.proyecto)
+        for (const u of Object.values(todos)) registro = anotarUso(registro, u.id, u.at, u.proyecto)
         if (JSON.stringify(registro.mcps) === JSON.stringify(usoMcp.mcps)) return
         usoMcp = registro
         await orca.storage.set(CLAVE_USO_MCP, usoMcp as never)
@@ -309,9 +320,13 @@ export default function activate(orca: OrcaWorkerApi, deps: DepsCli & { mcps?: D
     })
   }
 
-  const estadoHistorial = (): Pick<EstadoMcps, 'historialParcial' | 'historialOmisiones'> => {
-    const historialOmisionesVista = MOTIVOS_OMISION.filter((m) => (historialOmisiones[m] ?? 0) > 0).map((m) => ({ motivo: m as string, cantidad: historialOmisiones[m] ?? 0 }))
-    return { historialParcial: historialOmisionesVista.length > 0, historialOmisiones: historialOmisionesVista }
+  const vistaOmisiones = (o: Omisiones): { motivo: string; cantidad: number }[] => MOTIVOS_OMISION.filter((m) => (o[m] ?? 0) > 0).map((m) => ({ motivo: m as string, cantidad: o[m] ?? 0 }))
+  const estadoHistorial = (): Pick<EstadoMcps, 'historialParcial' | 'historialOmisiones' | 'fuentesHistorial'> => {
+    const porFuente = fuentes.map((f) => ({ fuente: f.fuente, omisiones: vistaOmisiones(f.omisiones) }))
+    const total: Omisiones = {}
+    for (const f of fuentes) for (const m of MOTIVOS_OMISION) if ((f.omisiones[m] ?? 0) > 0) total[m] = (total[m] ?? 0) + (f.omisiones[m] ?? 0)
+    const vista = vistaOmisiones(total)
+    return { historialParcial: vista.length > 0, historialOmisiones: vista, fuentesHistorial: porFuente }
   }
 
   orca.panels.handle('kaizen.mcps', async (): Promise<EstadoMcps> => {

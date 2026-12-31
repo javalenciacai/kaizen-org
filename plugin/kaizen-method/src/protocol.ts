@@ -137,7 +137,9 @@ export type EstadoMcps = {
   filas: FilaMcp[]
   /** Entradas de tipo `sincronizacion` de la lista curada (engram cloud). */
   sincronizacion: FilaSync[]
-  /** El ultimo barrido del historial local de Claude Code se corto por un tope (listado, bytes, lineas o tiempo) o solo vio la cola de un archivo grande: el uso puede estar incompleto. */
+  /** Fuentes de historial local que se leen en esta maquina (ademas del hook de Orca), cada una con lo que su ultimo barrido dejo sin leer (solo categoria y cantidad). */
+  fuentesHistorial: { fuente: 'claude-code' | 'codex'; omisiones: { motivo: string; cantidad: number }[] }[]
+  /** Algun barrido del historial local (Claude Code o Codex) se corto por un tope (listado, bytes, lineas o tiempo) o solo vio la cola de un archivo grande: el uso puede estar incompleto. */
   historialParcial: boolean
   /** Por que quedo algo sin leer: solo categoria y cantidad, nunca contenido ni rutas. Vacio si `historialParcial` es falso. */
   historialOmisiones: { motivo: string; cantidad: number }[]

@@ -483,6 +483,7 @@ const MCPS = {
   sincronizacion: [
     { id: 'engram-cloud', nombre: 'engram cloud (sincronizacion)', importante: true, estado: 'alerta', configurado: true, tokenListo: true, enrolados: 0, ultimoSync: null, comprobadoEn: Date.UTC(2026, 11, 28, 15, 0), causa: null }
   ],
+  fuentesHistorial: [{ fuente: 'claude-code' as const, omisiones: [] as { motivo: string; cantidad: number }[] }, { fuente: 'codex' as const, omisiones: [] as { motivo: string; cantidad: number }[] }],
   historialParcial: false,
   historialOmisiones: [] as { motivo: string; cantidad: number }[],
   registro: '{"esquema":"kaizen.uso-mcp/1"}',
@@ -538,9 +539,10 @@ test('MCP obligatorios: engram cloud sin medir muestra la causa exacta y la acci
 })
 
 test('MCP obligatorios: un historial leido de forma parcial avisa que el uso puede estar incompleto', async () => {
-  panel = await montar(estadoDe(), FLOTA, { 'kaizen.mcps': () => ({ ...MCPS, historialParcial: true, historialOmisiones: [{ motivo: 'linea_larga', cantidad: 2 }, { motivo: 'tiempo', cantidad: 1 }] }) }, { plugin: { 'kaizen.pestana': 'mcps' } })
+  panel = await montar(estadoDe(), FLOTA, { 'kaizen.mcps': () => ({ ...MCPS, historialParcial: true, historialOmisiones: [{ motivo: 'linea_larga', cantidad: 3 }, { motivo: 'tiempo', cantidad: 1 }], fuentesHistorial: [{ fuente: 'claude-code' as const, omisiones: [{ motivo: 'linea_larga', cantidad: 2 }, { motivo: 'tiempo', cantidad: 1 }] }, { fuente: 'codex' as const, omisiones: [{ motivo: 'linea_larga', cantidad: 1 }] }] }) }, { plugin: { 'kaizen.pestana': 'mcps' } })
   assert.match(texto(panel), /Uso leído de forma parcial/)
-  assert.match(texto(panel), /líneas demasiado largas descartadas \(2\), plazo agotado \(1\)/)
+  assert.match(texto(panel), /Claude Code: líneas demasiado largas descartadas \(2\), plazo agotado \(1\); Codex: líneas demasiado largas descartadas \(1\)/)
+  assert.match(texto(panel), /Fuentes de uso: el hook de Orca .* historial local de Claude Code .* historial local de Codex\. Gemini/)
   panel.unmount()
   panel = await montar(estadoDe(), FLOTA, { 'kaizen.mcps': () => MCPS }, { plugin: { 'kaizen.pestana': 'mcps' } })
   assert.equal(/Uso leído de forma parcial/.test(texto(panel)), false)

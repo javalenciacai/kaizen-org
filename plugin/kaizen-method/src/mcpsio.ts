@@ -21,6 +21,12 @@ export type DepsMcps = {
    * Sin valor (`undefined`) se usa el real (`~/.claude/projects`); `null` lo desactiva (las pruebas lo usan para no leer el disco). Ver el README.
    */
   historial?: Omit<DepsHistorial, 'ahora'> | null
+  /**
+   * Acceso al historial local de Codex (`~/.codex/sessions` y las cuentas de Codex de Orca), de donde se lee el uso de Codex fuera de Orca (ver `historialcodex.ts`).
+   * Sin valor (`undefined`) se usa el real, SALVO que se haya inyectado `historial` (las pruebas que inyectan el de Claude Code no leen el disco de Codex);
+   * `null` lo desactiva.
+   */
+  historialCodex?: Omit<DepsHistorial, 'ahora'> | null
   /** Nombre del equipo, como respaldo del alias. */
   equipo?: () => string
   /** Plataforma del plugin (`process.platform`); decide si las rutas de los workspaces se comparan sin distinguir mayusculas (solo `win32`). */
@@ -83,6 +89,20 @@ export function raizHistorial(entorno: Readonly<Record<string, string | undefine
   const configurado = entorno.CLAUDE_CONFIG_DIR
   const base = typeof configurado === 'string' && /^(?:[A-Za-z]:[\\/]|\/)/.test(configurado) ? configurado : join(casa, '.claude')
   return join(base, 'projects')
+}
+
+/** Carpeta de sesiones de Codex, de forma determinista: `CODEX_HOME/sessions` si esa variable es una ruta absoluta; si no, `~/.codex/sessions`. */
+export function raizCodex(entorno: Readonly<Record<string, string | undefined>>, casa: string): string {
+  const configurado = entorno.CODEX_HOME
+  const base = typeof configurado === 'string' && /^(?:[A-Za-z]:[\\/]|\/)/.test(configurado) ? configurado : join(casa, '.codex')
+  return join(base, 'sessions')
+}
+
+/** Carpeta de las cuentas de Codex de Orca (`<config>/orca/codex-accounts`): `XDG_CONFIG_HOME` si es una ruta absoluta; si no, `~/.config`. */
+export function raizCuentasCodexOrca(entorno: Readonly<Record<string, string | undefined>>, casa: string): string {
+  const configurado = entorno.XDG_CONFIG_HOME
+  const base = typeof configurado === 'string' && /^(?:[A-Za-z]:[\\/]|\/)/.test(configurado) ? configurado : join(casa, '.config')
+  return join(base, 'orca', 'codex-accounts')
 }
 
 /** Un nombre de entrada valido es un solo segmento: sin separadores, sin `.` ni `..` y sin caracteres de control. */
@@ -236,6 +256,79 @@ export function crearHistorialConfinado(fs: FsHistorial, raiz: string): DepsHist
   }
 }
 
+/** Tope de cuentas de Codex de Orca que se recorren; las demas se cuentan como omision del listado. */
+export const MAX_CUENTAS = 64
+
+/**
+ * Historial de Codex: la carpeta de sesiones propia mas la de cada cuenta de Codex de Orca (la subcarpeta `sessions` de la carpeta `home` de cada cuenta).
+ * Cada carpeta es una raiz confinada con `crearHistorialConfinado` (mismos contratos: sin enlaces, identidad del descriptor, topes).
+ * Una cuenta solo cuenta si su carpeta de sesiones se alcanza SIN pasar por un enlace simbolico (su `realpath` es exactamente la ruta
+ * esperada bajo el `realpath` de la carpeta de cuentas); si no, se descarta. El plazo y los topes de archivos son los de un solo barrido.
+ */
+export function crearHistorialCodex(fs: FsHistorial, propia: string, cuentas: string): DepsHistorialSinReloj {
+  const instancias = new Map<string, DepsHistorialSinReloj>()
+  const duenos = new Map<string, DepsHistorialSinReloj>()
+  const de = (raiz: string): DepsHistorialSinReloj => {
+    let i = instancias.get(raiz)
+    if (i === undefined) {
+      i = crearHistorialConfinado(fs, raiz)
+      instancias.set(raiz, i)
+    }
+    return i
+  }
+  return {
+    listar: async (vencido) => {
+      duenos.clear()
+      const omisiones: Omisiones = {}
+      const marcar = (m: 'listado' | 'tiempo'): void => {
+        omisiones[m] = (omisiones[m] ?? 0) + 1
+      }
+      const raices = [propia]
+      try {
+        const cuentasReal = await fs.realpath(cuentas)
+        let n = 0
+        for (const e of await fs.readdir(cuentas)) {
+          if (!nombreSeguro(e.name) || e.enlace || !e.directorio) continue
+          if (n >= MAX_CUENTAS) {
+            marcar('listado')
+            break
+          }
+          n += 1
+          const candidata = join(cuentas, e.name, 'home', 'sessions')
+          try {
+            if ((await fs.realpath(candidata)) === join(cuentasReal, e.name, 'home', 'sessions')) raices.push(candidata)
+          } catch {
+            // una cuenta sin carpeta de sesiones no aporta nada
+          }
+        }
+      } catch {
+        // sin carpeta de cuentas de Orca: solo la carpeta propia de Codex
+      }
+      const archivos: ArchivoHistorial[] = []
+      for (const raiz of raices) {
+        if (vencido()) {
+          marcar('tiempo')
+          break
+        }
+        const i = de(raiz)
+        const r = await i.listar(vencido)
+        for (const m of Object.keys(r.omisiones) as (keyof Omisiones)[]) omisiones[m] = (omisiones[m] ?? 0) + (r.omisiones[m] ?? 0)
+        for (const a of r.archivos) {
+          duenos.set(a.ruta, i)
+          archivos.push(a)
+        }
+      }
+      if (archivos.length > MAX_ARCHIVOS) {
+        archivos.sort((a, b) => b.modificado - a.modificado)
+        for (const a of archivos.splice(MAX_ARCHIVOS)) duenos.delete(a.ruta)
+        marcar('listado')
+      }
+      return { archivos, omisiones }
+    },
+    abrir: async (ruta) => duenos.get(ruta)?.abrir(ruta) ?? null
+  }
+}
+
 type DepsHistorialSinReloj = Omit<DepsHistorial, 'ahora'>
 
 /** Con `bigint: true` el `dev` y el `ino` llegan sin redondeo (un `ino` de NTFS o ReFS puede superar los 53 bits de un `number`) y asi se conservan. */
@@ -273,4 +366,10 @@ function fsReal(): FsHistorial {
 export function historialPorDefecto(): DepsHistorialSinReloj {
   const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {}
   return crearHistorialConfinado(fsReal(), raizHistorial(env, homedir()))
+}
+
+/** Lector real del historial de Codex de esta maquina (carpeta propia y cuentas de Codex de Orca). */
+export function historialCodexPorDefecto(): DepsHistorialSinReloj {
+  const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {}
+  return crearHistorialCodex(fsReal(), raizCodex(env, homedir()), raizCuentasCodexOrca(env, homedir()))
 }

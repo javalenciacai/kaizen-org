@@ -96,6 +96,23 @@ export function idDeHerramienta(tool: unknown, mcps: readonly McpDef[]): string 
   return mcps.find((m) => !m.sincronizacion && m.servidores.includes(servidor))?.id ?? null
 }
 
+/** Forma con la que Codex normaliza un nombre de servidor al exponerlo como herramienta (`mcp__codebase_memory_mcp__...`): los guiones pasan a guion bajo. */
+const sinGuiones = (nombre: string): string => nombre.replaceAll('-', '_')
+
+/**
+ * Id canonico del MCP al que pertenece un NOMBRE DE SERVIDOR tal como lo anota Codex (el campo `server` de la llamada, sin prefijo `mcp__`), o `null`.
+ * Coincidencia exacta con un alias de la lista y, si no, exacta tras igualar guiones y guiones bajos en ambos lados (los nombres con que Codex
+ * expone los MCP); nunca por prefijo parcial. Si dos MCP coincidieran por la segunda regla no se atribuye a ninguno.
+ */
+export function idDeServidor(servidor: unknown, mcps: readonly McpDef[]): string | null {
+  if (typeof servidor !== 'string' || servidor === '') return null
+  const exacto = mcps.find((m) => !m.sincronizacion && m.servidores.includes(servidor))
+  if (exacto !== undefined) return exacto.id
+  const normal = sinGuiones(servidor)
+  const candidatos = mcps.filter((m) => !m.sincronizacion && m.servidores.some((s) => sinGuiones(s) === normal))
+  return candidatos.length === 1 ? candidatos[0].id : null
+}
+
 /** Nombre corto y sin rutas: el ultimo segmento si parece una ruta, sin caracteres de control y acotado. */
 export function nombreCorto(valor: unknown, vacio = SIN_PROYECTO): string {
   if (typeof valor !== 'string') return vacio

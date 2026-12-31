@@ -4,7 +4,7 @@ import { ENTREGAS, VERSION_VIGENTE } from './pulso'
 import { MENSAJES_ERROR } from './errores'
 import './protocol'
 
-export const VERSION_PLUGIN = '0.6.8'
+export const VERSION_PLUGIN = '0.6.9'
 export const URL_NOTAS = 'https://github.com/javalenciacai/kaizen-org/releases'
 
 // Instruccion que se pega en el chat de cualquier bot para que proponga la tarjeta "Crear bot".
@@ -456,6 +456,9 @@ const MOTIVO_HISTORIAL: Record<string, string> = {
   ilegible: 'archivos ilegibles'
 }
 
+/** Nombre legible de cada fuente de historial local. */
+const NOMBRE_FUENTE: Record<string, string> = { 'claude-code': 'Claude Code', codex: 'Codex' }
+
 /** Causa exacta de «Sin medir» y la acción que la resuelve. La causa es un código cerrado del medidor; nunca texto de la salida del CLI. */
 function causaSinMedir(causa: CausaSync | null): string {
   switch (causa) {
@@ -542,9 +545,15 @@ function McpObligatorios({ datos, esRemoto }: { datos: EstadoMcps | null; esRemo
       ) : (
         <Callout tone="success" icon="check" title="Todos los MCP obligatorios constan como usados" />
       )}
+      <Text size="sm" muted>
+        {`Fuentes de uso: el hook de Orca (agentes lanzados por Orca)${datos.fuentesHistorial.map((f) => ` y el historial local de ${NOMBRE_FUENTE[f.fuente] ?? f.fuente}`).join('')}. Gemini y otros agentes fuera de Orca no se leen.`}
+      </Text>
       {datos.historialParcial ? (
         <Callout tone="warning" icon="warning" title="Uso leído de forma parcial">
-          {`El historial local de Claude Code no se leyó entero: un MCP puede constar como sin uso aunque se haya usado antes. Omitido por categoría: ${datos.historialOmisiones.map((o) => `${MOTIVO_HISTORIAL[o.motivo] ?? o.motivo} (${o.cantidad})`).join(', ')}.`}
+          {`El historial local no se leyó entero: un MCP puede constar como sin uso aunque se haya usado antes. Omitido por categoría: ${datos.fuentesHistorial
+            .filter((f) => f.omisiones.length > 0)
+            .map((f) => `${NOMBRE_FUENTE[f.fuente] ?? f.fuente}: ${f.omisiones.map((o) => `${MOTIVO_HISTORIAL[o.motivo] ?? o.motivo} (${o.cantidad})`).join(', ')}`)
+            .join('; ')}.`}
         </Callout>
       ) : null}
       {datos.filas.map((f) => (

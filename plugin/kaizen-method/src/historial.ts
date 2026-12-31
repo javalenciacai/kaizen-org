@@ -63,6 +63,15 @@ export type DepsHistorial = {
 
 export type VentanaTiempo = { desde: number; hasta: number }
 
+/**
+ * Forma de las lineas de un agente: `prefiltros` descarta barato (sin analizar JSON) toda linea que no lleve ninguno de esos textos y
+ * `analizador` crea, por cada archivo, la funcion que extrae los usos de una linea (puede recordar el directorio de trabajo del archivo).
+ */
+export type FuenteLineas = {
+  prefiltros: readonly string[]
+  analizador: (mcps: readonly McpDef[], ventana: VentanaTiempo) => (linea: string) => UsoLeido[]
+}
+
 /** Ventana valida de un evento respecto de «ahora»: desde hace `VENTANA_DIAS` hasta «ahora» mas la tolerancia del reloj. */
 export const ventanaDe = (ahora: number): VentanaTiempo => ({ desde: ahora - VENTANA_DIAS * 86_400_000, hasta: ahora + TOLERANCIA_RELOJ_MS })
 
@@ -90,6 +99,13 @@ export function usosDeLinea(linea: string, mcps: readonly McpDef[], ventana: Ven
   return salida
 }
 
+/** Fuente del historial de Claude Code (`~/.claude/projects`): mensajes del asistente con un bloque `tool_use` de un MCP. */
+export const FUENTE_CLAUDE: FuenteLineas = {
+  // El nombre de una herramienta MCP lleva siempre el prefijo `mcp__` en el texto de la linea.
+  prefiltros: ['mcp__'],
+  analizador: (mcps, ventana) => (linea) => usosDeLinea(linea, mcps, ventana)
+}
+
 const unir = (a: Uint8Array, b: Uint8Array): Uint8Array => {
   const u = new Uint8Array(a.length + b.length)
   u.set(a)
@@ -108,7 +124,7 @@ const sumar = (total: Omisiones, otras: Omisiones): void => {
  * reloj para el listado y las lecturas). Todo lo que no se lee se cuenta por categoria; las omisiones de un archivo ya leido se recuerdan
  * mientras siga en el listado, asi que el resultado parcial no vuelve a falso al reabrir sin haber recuperado lo omitido.
  */
-export function crearLectorHistorial(deps: DepsHistorial, mcps: readonly McpDef[]): () => Promise<ResultadoHistorial> {
+export function crearLectorHistorial(deps: DepsHistorial, mcps: readonly McpDef[], fuente: FuenteLineas = FUENTE_CLAUDE): () => Promise<ResultadoHistorial> {
   const leidos = new Map<string, { marca: string; omisiones: Omisiones }>()
   let enCurso: Promise<ResultadoHistorial> | null = null
   const Decodificador = (globalThis as { TextDecoder?: new () => { decode(b: Uint8Array): string } }).TextDecoder
@@ -165,12 +181,13 @@ export function crearLectorHistorial(deps: DepsHistorial, mcps: readonly McpDef[
         let resto: Uint8Array = new Uint8Array(0)
         let saltando = desde > 0 // empieza a mitad de una linea: se descarta hasta el primer salto
         let lineas = 0
+        const analizar = fuente.analizador(mcps, ventana)
         const procesar = (bytes: Uint8Array): void => {
           lineas += 1
           const linea = decodificador.decode(bytes)
-          // Descarte barato antes de analizar el JSON: el nombre de una herramienta MCP lleva siempre el prefijo `mcp__` en el texto de la linea.
-          if (!linea.includes('mcp__')) return
-          for (const u of usosDeLinea(linea, mcps, ventana)) {
+          // Descarte barato antes de analizar el JSON.
+          if (!fuente.prefiltros.some((f) => linea.includes(f))) return
+          for (const u of analizar(linea)) {
             const p = mejores[u.id]
             if (p === undefined || u.at >= p.at) mejores[u.id] = u
           }

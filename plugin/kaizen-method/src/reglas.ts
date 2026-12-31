@@ -510,6 +510,10 @@ export const LITERALES_NO_ORDEN: readonly { categoria: string; valores: readonly
     valores: ["assistant", "tool_use", "${}:${}", "./historial", "node:fs/promises", ".claude", "projects", ".jsonl", "ahora", "${}${}", "r", ".", "tope_bytes_archivo", "tope_bytes_total", "tope_lineas", "linea_larga", "tiempo", "listado", "identidad", "ilegible", "historialParcial", "historialOmisiones"]
   },
   {
+    categoria: "uso de los MCP leido del historial local de Codex (historialcodex.ts, mcps.ts, mcpsio.ts, protocol.ts, worker.ts): tipos de linea de la sesion, tipo y estado de la llamada, carpetas de sesiones, fuentes y modulo",
+    valores: ["session_meta", "turn_context", "event_msg", "item_completed", "McpToolCall", "completed", "\"McpToolCall\"", "\"turn_context\"", "\"session_meta\"", "-", "_", ".codex", ".config", "codex-accounts", "home", "sessions", "claude-code", "codex", "fuentesHistorial", "./historialcodex"]
+  },
+  {
     categoria: "expresion",
     valores: ["^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$", "^\\s*Cloud status:"]
   },

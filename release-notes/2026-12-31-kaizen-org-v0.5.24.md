@@ -8,7 +8,7 @@ Una limpieza periódica del directorio temporal corría semanalmente y aplicaba 
 
 La frecuencia de una limpieza periódica debe ser menor o igual que el TTL de la clase más corta que borra. Una limpieza semanal con una clase de 2 días de TTL es un incumplimiento de cadencia.
 
-Si la tasa de crecimiento medida entre ciclos proyecta superar el umbral de disco antes de la próxima corrida, el diagnóstico diario lo reporta como incumplimiento de cadencia y lo escala a Bloque C: ajustar la frecuencia o añadir una pasada ligera diaria solo de la clase de QA. Nunca se resuelve con un borrado ciego. El worker revisor o juez que clona para verificar ya estaba cubierto por la regla general de temporales propios (subdirectorio con prefijo propio, borrado al emitir el veredicto).
+Todo incumplimiento de cadencia se reporta en el diagnóstico diario y se escala a Bloque C, aunque el disco esté estable: ajustar la frecuencia o añadir una pasada ligera diaria solo de la clase de QA. Nunca se resuelve con un borrado ciego. Que la tasa de crecimiento medida entre ciclos proyecte superar el umbral de disco antes de la próxima corrida solo agrava la urgencia; no es condición para escalar. El worker revisor o juez que clona para verificar ya estaba cubierto por la regla general de temporales propios (subdirectorio con prefijo propio, borrado al emitir el veredicto).
 
 `python3 scripts/check_kaizen.py` verifica ahora que esta regla exista en `FLUJO-Y-COMPUERTAS.md`.
 

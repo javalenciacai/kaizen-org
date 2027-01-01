@@ -712,7 +712,7 @@ ELEMENTOS_USO_MCP = (
     ("FLUJO-Y-COMPUERTAS.md", SECCION_USO_MCP, "indisponibilidad", "**MCP no disponible:**",
      ("declara", "motivo", "fricci\u00f3n", "**Bloque C**")),
     ("FLUJO-Y-COMPUERTAS.md", SECCION_USO_MCP, "bot_con_brecha", "**Bot con brecha:**",
-     ("scripts/medir_uso_bots.py", "**primer paso**", "`mem_context`", "`index_repository`", "plantillas/arranque-bot.md", "**Bloque C**")),
+     ("scripts/medir_uso_bots.py", "**primer paso**", "`mem_context`", "`index_repository`", "plantillas/arranque-bot.md", "**no sustituye**", "**Bloque C**")),
     ("ROLES.md", SECCION_ROLES_USO, "roles", "Usan siempre engram y codebase",
      ("`index_repository`", "`mem_context`", "`search_graph`", "`trace_path`", "antes de explorar con `grep`", "`mem_save`", "`worker_done`", "**no aplica con motivo**",
       "no est\u00e1 disponible")),

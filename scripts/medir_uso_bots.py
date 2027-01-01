@@ -10,34 +10,49 @@ Una herramienta `mcp__<servidor>__<herramienta>` cuenta como uso si `<servidor>`
 coincide EXACTAMENTE con un alias de `plugin/kaizen-method/mcps-obligatorios.json`
 (mismas reglas que el plugin `kaizen-method`), nunca por prefijo parcial.
 
-Un bot tiene **brecha** en un MCP cuando su conteo en la ventana es 0. `codebase` solo
-se exige si la carpeta del bot contiene codigo indexable; sin codigo es `no aplica`.
-Un bot sin historial legible en esta maquina sale `sin_historial` (no se da por sano).
-Si la lectura fue parcial y no hay uso, la brecha no es concluyente y sale `parcial`.
+Ventana: un evento cuenta si su propia hora cae entre `ahora - horas` y `ahora` mas una
+tolerancia de reloj. La hora del archivo (`mtime`) solo sirve de cota de archivo: se omite
+un archivo si su `mtime` es anterior a la ventana menos `MARGEN_MTIME_S` (siete dias;
+un evento no puede ser posterior al ultimo cambio del archivo que lo contiene), y la
+cantidad de archivos omitidos por antiguedad se informa. Es un limite declarado: un
+`mtime` alterado a mano por mas de ese margen oculta los eventos de ese archivo.
 
-Contrato de lectura de contenido ajeno (mismo que el panel del plugin):
-  * confinamiento sin enlaces: las dos raices, la carpeta de cada bot y cada archivo se
-    comprueban con `lstat` (nunca enlace simbolico), el archivo se abre con `O_NOFOLLOW`
-    cuando existe y se compara el `fstat` del descriptor con el `lstat` previo (archivo
-    regular, un solo nombre, mismo `dev` e `ino`); la heuristica de carpeta con codigo
-    tampoco sigue enlaces;
-  * limites ANTES de leer o parsear: presupuesto de bytes, tope de archivos y de
-    entradas enumeradas, tope de longitud de linea (la linea que lo excede se descarta
-    completa hasta su salto de linea), profundidad de anidado acotada antes de `json`
-    y un plazo total;
-  * determinismo: la enumeracion se ordena y los topes se aplican sobre el conjunto
-    ordenado; si una carpeta excede el tope de entradas el resultado es `parcial` y no
-    cuenta nada, de modo que no depende del orden del sistema de archivos;
-  * errores cerrados: toda excepcion (incluidas `RecursionError` y `MemoryError`) se
-    traduce a un codigo fijo; nunca se imprime mensaje, traceback ni ruta.
+Brecha: un bot tiene brecha en un MCP cuando su conteo en la ventana es 0. `codebase` solo
+se exige si la carpeta del bot contiene codigo indexable; sin codigo es `no aplica`; si la
+busqueda de codigo no pudo concluir (topes) el codigo es `desconocido` y se exige igual.
 
-Nombre de bot: gramatica positiva `[a-z0-9][a-z0-9-]{0,63}` sobre el nombre completo.
-Una raiz de bots o de historial inexistente o enlazada es un error de categoria cerrada
-(`raiz_bots_invalida`, `raiz_historial_invalida`), no un exito vacio.
+Parcial (definicion declarativa y monotona): el resultado de un bot es PARCIAL si algun
+tope, truncamiento o descarte pudo ocultar un evento. Es decir, si ocurrio cualquiera de:
+archivo `.jsonl` rechazado (enlace, varios nombres, ilegible o desaparecido), exceso del
+tope de entradas o de archivos, archivo no abierto por presupuesto o plazo, lectura cortada
+por el tope de bytes, archivo mas corto de lo que midio el listado (truncado), linea sobre
+el tope de longitud, linea con `tool_use` descartada (anidado excesivo, JSON invalido u hora
+ilegible), o busqueda de codigo sin concluir. Nunca es falso si algo se descarto. Una
+brecha con resultado parcial sale como `parcial` (no concluyente), nunca como exito limpio.
 
-Limites declarados: cubre solo el historial de Claude Code de esta maquina; los harness
-sin ese historial (Codex, Antigravity, opencode, pi, Hermes) salen `sin_historial` y se
-miden con el panel del plugin, no aqui.
+Contrato de lectura de contenido ajeno:
+  * confinamiento sin enlaces: cada ruta dada se normaliza UNA vez (absoluta, sin barra final,
+    sin `//`, `.` ni `..`), sus componentes se comprueban con `lstat` y la ruta real debe ser
+    igual a la normalizada; la carpeta de cada bot y cada archivo se comprueban con `lstat`,
+    el archivo se abre con `O_NOFOLLOW` y el `fstat` del descriptor debe ser un archivo
+    regular de un solo nombre con el mismo `dev` e `ino` que el `lstat` previo; la busqueda
+    de codigo tampoco sigue enlaces;
+  * limites ANTES de leer o parsear: presupuesto de bytes, tope de archivos y de entradas, tope
+    de longitud de linea (la linea que lo excede se descarta completa hasta su salto de linea),
+    profundidad de anidado acotada antes de `json` y un plazo total;
+  * determinismo: la enumeracion se ordena y los topes se aplican sobre el conjunto ordenado;
+    una carpeta que excede el tope de entradas sale parcial sin contar nada;
+  * errores cerrados: toda excepcion (incluidas `RecursionError` y `MemoryError`) se traduce a
+    un codigo fijo en stderr (`FAIL: <categoria>`); nunca mensaje, traceback ni ruta.
+
+Gramaticas positivas sobre la entrada completa: nombre de bot `[a-z0-9][a-z0-9-]{0,63}`;
+alias de maquina `[A-Za-z0-9._-]` de 1 a 40 caracteres, alfanumerico en ambos extremos y sin
+`..`. Una raiz de bots o de historial inexistente, enlazada o con un enlace en su ruta es un
+error de categoria cerrada (`raiz_bots_invalida`, `raiz_historial_invalida`).
+
+Limites declarados: cubre solo el historial de Claude Code de esta maquina; los harness sin
+ese historial (Codex, Antigravity, opencode, pi, Hermes) salen `sin_historial` y se miden con
+el panel del plugin, no aqui.
 
 Reglas de portabilidad: Python 3.8+, solo biblioteca estandar, sin red.
 
@@ -46,8 +61,8 @@ Uso:
                                       [--bots <ruta-de-bots>] [--historial <ruta>]
     python3 scripts/medir_uso_bots.py --test
 
-Codigos de salida: 0 sin brechas; 1 con brechas o ejecucion invalida (codigo fijo en
-stderr: `FAIL: <categoria>`); 2 parcial sin brechas concluyentes.
+Codigos de salida: 0 sin brechas; 1 con brechas concluyentes o ejecucion invalida; 2 resultado
+parcial sin brechas concluyentes.
 """
 
 import json
@@ -70,13 +85,14 @@ TOPE_LINEA = 2 * 1024 * 1024
 TOPE_PROFUNDIDAD = 32
 PLAZO_S = 60.0
 TOLERANCIA_RELOJ_S = 300
+MARGEN_MTIME_S = 7 * 24 * 3600
 BLOQUE = 1024 * 1024
 EXT_CODIGO = {".py", ".ts", ".tsx", ".js", ".jsx", ".go", ".rs", ".java", ".cs", ".rb", ".php", ".c", ".cpp", ".h", ".kt", ".swift", ".sh"}
 TOPE_ENTRADAS_CODIGO = 2000
 TOPE_PROFUNDIDAD_CODIGO = 6
 IGNORAR_CODIGO = ("node_modules", "memory", "skills")
-PATRON_BOT = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
-PATRON_MAQUINA = re.compile(r"[A-Za-z0-9._-]{1,40}")
+PATRON_BOT = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")  # CTRL-nombre_bot
+PATRON_MAQUINA = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]{0,38}[A-Za-z0-9])?")  # CTRL-alias_maquina
 PATRON_TOOL = re.compile(r"mcp__([A-Za-z0-9_-]+?)__[A-Za-z0-9_.-]+")
 CODIGOS_ERROR = (
     "argumento_invalido",
@@ -101,9 +117,9 @@ def listar_nombres(directorio: str, tope: int) -> Optional[List[str]]:
     nombres: List[str] = []
     for nombre in _entradas(directorio):
         nombres.append(nombre)
-        if len(nombres) > tope:
+        if len(nombres) > tope:  # CTRL-tope_entradas
             return None
-    return sorted(nombres)
+    return sorted(nombres)  # CTRL-orden
 
 
 def _lstat(ruta: str) -> Optional[os.stat_result]:
@@ -115,7 +131,37 @@ def _lstat(ruta: str) -> Optional[os.stat_result]:
 
 def es_directorio_real(ruta: str) -> bool:
     st = _lstat(ruta)
-    return st is not None and _stat.S_ISDIR(st.st_mode)
+    return st is not None and _stat.S_ISDIR(st.st_mode)  # CTRL-confinamiento_directorio
+
+
+def archivo_regular_unico(st: os.stat_result) -> bool:
+    """Archivo regular (no enlace simbolico) con un solo nombre."""
+    return _stat.S_ISREG(st.st_mode) and st.st_nlink == 1  # CTRL-archivo_regular_unico
+
+
+def normalizar_raiz(valor: str, codigo: str) -> str:
+    """Ruta absoluta normalizada una sola vez, sin enlaces en ningun componente, y que es un directorio."""
+    if not isinstance(valor, str) or not valor or "\x00" in valor:
+        raise ValueError("argumento_invalido")
+    norm = os.path.abspath(valor)  # absoluta, sin barra final, sin `//`, `.` ni `..`
+    parcial = os.path.abspath(os.sep)
+    componentes = [c for c in norm[len(parcial):].split(os.sep) if c]
+    for c in componentes:
+        parcial = os.path.join(parcial, c)
+        st = _lstat(parcial)
+        if st is None or _stat.S_ISLNK(st.st_mode):  # CTRL-confinamiento_componentes
+            raise ValueError(codigo)
+    if os.path.normcase(os.path.realpath(norm)) != os.path.normcase(norm):  # CTRL-confinamiento_raiz
+        raise ValueError(codigo)
+    if not es_directorio_real(norm):  # CTRL-raiz_existe
+        raise ValueError(codigo)
+    return norm
+
+
+def validar_maquina(valor: str) -> str:
+    if PATRON_MAQUINA.fullmatch(valor) is None or ".." in valor:  # CTRL-alias_maquina_validacion
+        raise ValueError("argumento_invalido")
+    return valor
 
 
 def cargar_alias(ruta_json: Path) -> Dict[str, str]:
@@ -175,23 +221,29 @@ def profundidad_aceptable(linea: bytes) -> bool:
     return True
 
 
-def contar_linea(linea: bytes, alias: Dict[str, str], desde: float, hasta: float) -> Tuple[int, Dict[str, int]]:
-    """(eventos de herramienta en ventana, conteo por MCP canonico). Descarta todo lo demas."""
-    if len(linea) > TOPE_LINEA or b"tool_use" not in linea:
-        return 0, {}
-    if not profundidad_aceptable(linea):
-        return 0, {}
+def contar_linea(linea: bytes, alias: Dict[str, str], desde: float, hasta: float) -> Tuple[int, Dict[str, int], bool]:
+    """(eventos de herramienta en ventana, conteo por MCP canonico, descartada).
+
+    `descartada` es True si la linea contenia `tool_use` y no pudo evaluarse (anidado excesivo,
+    JSON invalido u hora ilegible): pudo ocultar un evento, asi que el resultado es parcial.
+    """
+    if b"tool_use" not in linea:
+        return 0, {}, False
+    if not profundidad_aceptable(linea):  # CTRL-profundidad
+        return 0, {}, True
     try:
         obj = json.loads(linea)
         if not isinstance(obj, dict) or obj.get("type") != "assistant":
-            return 0, {}
-        t = _hora(obj.get("timestamp"))
-        if t is None or t < desde or t > hasta:
-            return 0, {}
+            return 0, {}, False
         mensaje = obj.get("message")
         contenido = mensaje.get("content") if isinstance(mensaje, dict) else None
         if not isinstance(contenido, list):
-            return 0, {}
+            return 0, {}, False
+        t = _hora(obj.get("timestamp"))
+        if t is None:
+            return 0, {}, True
+        if t < desde or t > hasta:  # CTRL-ventana
+            return 0, {}, False
         total = 0
         cuentas: Dict[str, int] = {}
         for bloque in contenido:
@@ -200,20 +252,20 @@ def contar_linea(linea: bytes, alias: Dict[str, str], desde: float, hasta: float
                 mcp = mcp_de_herramienta(bloque.get("name"), alias)
                 if mcp:
                     cuentas[mcp] = cuentas.get(mcp, 0) + 1
-        return total, cuentas
+        return total, cuentas, False
     except Exception:  # incluye RecursionError y MemoryError: la linea se descarta sin rastro
-        return 0, {}
+        return 0, {}, True  # CTRL-descarte_json
 
 
 def abrir_sin_enlaces(ruta: str, previo: os.stat_result) -> Optional[int]:
     """Abre el archivo que el listado aprobo; None si no es el mismo archivo regular de un solo nombre."""
     fd = -1
     try:
-        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)  # CTRL-sin_seguir_enlaces
         fd = os.open(ruta, flags)
         st = os.fstat(fd)
-        misma = st.st_dev == previo.st_dev and (st.st_ino == previo.st_ino or 0 in (st.st_ino, previo.st_ino))
-        if _stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and misma:
+        misma = st.st_dev == previo.st_dev and (st.st_ino == previo.st_ino or 0 in (st.st_ino, previo.st_ino))  # CTRL-identidad_archivo
+        if archivo_regular_unico(st) and misma:
             return fd
     except OSError:
         pass
@@ -244,9 +296,11 @@ def leer_archivo(ruta: str, previo: os.stat_result, alias: Dict[str, str], desde
     parcial = False
 
     def acumular(linea: bytes) -> None:
-        nonlocal total
-        n, c = contar_linea(linea, alias, desde, hasta)
+        nonlocal total, parcial
+        n, c, descartada = contar_linea(linea, alias, desde, hasta)
         total += n
+        if descartada:
+            parcial = True
         for k, v in c.items():
             cuentas[k] = cuentas.get(k, 0) + v
 
@@ -255,17 +309,20 @@ def leer_archivo(ruta: str, previo: os.stat_result, alias: Dict[str, str], desde
     fd = abrir_sin_enlaces(ruta, previo)
     if fd is None:
         return 0, {}, True
+    eof = False
     try:
         leidos = 0
         buf = b""
         descartando = False
         while True:
-            pedir = min(BLOQUE, TOPE_BYTES_ARCHIVO - leidos, estado.bytes_restantes)
+            pedir = min(BLOQUE, estado.bytes_restantes)  # CTRL-presupuesto
+            pedir = min(pedir, TOPE_BYTES_ARCHIVO - leidos)  # CTRL-tope_bytes
             if pedir <= 0 or estado.agotado():
                 parcial = True
                 break
             bloque = _leer(fd, pedir)
             if not bloque:
+                eof = True
                 break
             leidos += len(bloque)
             estado.bytes_restantes -= len(bloque)
@@ -275,7 +332,7 @@ def leer_archivo(ruta: str, previo: os.stat_result, alias: Dict[str, str], desde
                 if i < 0:
                     trozo = bloque[pos:]
                     if not descartando:
-                        if len(buf) + len(trozo) > TOPE_LINEA:
+                        if len(buf) + len(trozo) > TOPE_LINEA:  # CTRL-linea_gigante
                             descartando = True
                             buf = b""
                             parcial = True
@@ -285,18 +342,21 @@ def leer_archivo(ruta: str, previo: os.stat_result, alias: Dict[str, str], desde
                 trozo = bloque[pos:i]
                 pos = i + 1
                 if descartando:
-                    descartando = False  # termina la linea descartada: la siguiente empieza limpia
+                    descartando = False  # CTRL-fin_linea_descartada
                     buf = b""
                     continue
-                if len(buf) + len(trozo) > TOPE_LINEA:
+                if len(buf) + len(trozo) > TOPE_LINEA:  # CTRL-linea_gigante
                     parcial = True
                     buf = b""
                     continue
                 linea = buf + trozo
                 buf = b""
                 acumular(linea)
-        if buf and not descartando:
-            acumular(buf)
+        if eof:  # CTRL-final_sin_eof
+            if leidos < previo.st_size:  # CTRL-truncamiento
+                parcial = True
+            if buf and not descartando:  # CTRL-ultima_linea
+                acumular(buf)
     except OSError:
         parcial = True
     finally:
@@ -312,35 +372,47 @@ def carpeta_historial(ruta_bot: str) -> str:
     return re.sub(r"[^A-Za-z0-9-]", "-", ruta_bot)
 
 
-def tiene_codigo(carpeta: str) -> bool:
-    """True si hay un archivo regular de codigo bajo la carpeta. Sin enlaces, orden y tope deterministas."""
+def tiene_codigo(carpeta: str) -> Optional[bool]:
+    """True si hay un archivo regular de codigo; False si no; None si los topes impidieron concluir.
+
+    Sin enlaces; recorrido en anchura con nombres ordenados, de modo que es determinista.
+    """
     vistas = 0
+    incierto = False
     pendientes: List[Tuple[str, int]] = [(carpeta, 0)]
     while pendientes:
         actual, nivel = pendientes.pop(0)
         nombres = listar_nombres(actual, TOPE_ENTRADAS_CODIGO)
         if nombres is None:
-            return False
+            return None  # CTRL-codigo_incierto
         for nombre in nombres:
             vistas += 1
             if vistas > TOPE_ENTRADAS_CODIGO:
-                return False
+                return None  # CTRL-codigo_incierto
             ruta = os.path.join(actual, nombre)
             st = _lstat(ruta)
             if st is None:
                 continue
-            if _stat.S_ISDIR(st.st_mode):
-                if nombre.startswith(".") or nombre in IGNORAR_CODIGO or nivel + 1 > TOPE_PROFUNDIDAD_CODIGO:
+            if _stat.S_ISDIR(st.st_mode):  # CTRL-confinamiento_codigo_dir
+                if nombre.startswith(".") or nombre in IGNORAR_CODIGO:
+                    continue
+                if nivel + 1 > TOPE_PROFUNDIDAD_CODIGO:
+                    incierto = True
                     continue
                 pendientes.append((ruta, nivel + 1))
-            elif _stat.S_ISREG(st.st_mode) and os.path.splitext(nombre)[1].lower() in EXT_CODIGO:
+            elif _stat.S_ISREG(st.st_mode) and os.path.splitext(nombre)[1].lower() in EXT_CODIGO:  # CTRL-confinamiento_codigo_archivo
                 return True
-    return False
+    return None if incierto else False
+
+
+def es_parcial(fila: Dict[str, object]) -> bool:
+    """Parcial declarativo: lectura incompleta o busqueda de codigo sin concluir."""
+    return bool(fila["parcial"]) or fila["codigo"] is None
 
 
 def medir_bot(nombre: str, ruta_bot: str, historial: str, alias: Dict[str, str], horas: float, ahora: float, estado: Optional[Estado] = None) -> Dict[str, object]:
-    desde = ahora - horas * 3600
-    hasta = ahora + TOLERANCIA_RELOJ_S
+    desde = ahora - horas * 3600  # CTRL-ventana_horas
+    hasta = ahora + TOLERANCIA_RELOJ_S  # CTRL-futuro
     estado = estado or Estado()
     res: Dict[str, object] = {
         "bot": nombre,
@@ -350,6 +422,7 @@ def medir_bot(nombre: str, ruta_bot: str, historial: str, alias: Dict[str, str],
         "engram-local": 0,
         "codigo": tiene_codigo(ruta_bot),
         "parcial": False,
+        "omitidos_antiguos": 0,
     }
     carpeta = os.path.join(historial, carpeta_historial(ruta_bot))
     if not es_directorio_real(carpeta):
@@ -365,10 +438,16 @@ def medir_bot(nombre: str, ruta_bot: str, historial: str, alias: Dict[str, str],
             continue
         ruta = os.path.join(carpeta, n)
         st = _lstat(ruta)
-        if st is None or not _stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_size == 0 or st.st_mtime < desde:
+        if st is None or not archivo_regular_unico(st):
+            res["parcial"] = True  # un .jsonl rechazado pudo ocultar eventos
+            continue
+        if st.st_size == 0:
+            continue
+        if st.st_mtime < desde - MARGEN_MTIME_S:  # CTRL-antiguedad
+            res["omitidos_antiguos"] = int(res["omitidos_antiguos"]) + 1  # type: ignore[call-overload]
             continue
         candidatos.append((ruta, st))
-    if len(candidatos) > TOPE_ARCHIVOS:
+    if len(candidatos) > TOPE_ARCHIVOS:  # CTRL-tope_archivos
         res["parcial"] = True
         candidatos = candidatos[:TOPE_ARCHIVOS]  # sobre el conjunto ya ordenado
     for ruta, st in candidatos:
@@ -382,17 +461,17 @@ def medir_bot(nombre: str, ruta_bot: str, historial: str, alias: Dict[str, str],
 
 
 def brechas(fila: Dict[str, object]) -> List[str]:
-    """MCP con brecha para una fila medida (codebase solo si hay codigo)."""
+    """Brechas de una fila. Una ausencia con lectura parcial no es concluyente: sale `parcial`."""
     if fila["sin_historial"]:
         return ["sin_historial"]
-    faltan: List[str] = []
+    out: List[str] = []
     if int(fila["engram-local"]) == 0:  # type: ignore[call-overload]
-        faltan.append("engram")
-    if fila["codigo"] and int(fila["codebase"]) == 0:  # type: ignore[call-overload]
-        faltan.append("codebase")
-    if faltan and fila["parcial"]:
-        return ["parcial"]  # lectura incompleta: la ausencia no es concluyente
-    return faltan
+        out.append("parcial" if fila["parcial"] else "engram")
+    if int(fila["codebase"]) == 0 and fila["codigo"] is not False:  # type: ignore[call-overload]
+        etiqueta = "parcial" if es_parcial(fila) else "codebase"
+        if etiqueta not in out:
+            out.append(etiqueta)
+    return out
 
 
 def medir(bots_dir: str, historial: str, alias: Dict[str, str], horas: float, ahora: Optional[float] = None) -> List[Dict[str, object]]:
@@ -404,7 +483,7 @@ def medir(bots_dir: str, historial: str, alias: Dict[str, str], horas: float, ah
     estado = Estado()
     for nombre in nombres:
         ruta = os.path.join(bots_dir, nombre)
-        if PATRON_BOT.fullmatch(nombre) is None or not es_directorio_real(ruta):
+        if PATRON_BOT.fullmatch(nombre) is None or not es_directorio_real(ruta):  # CTRL-nombre_bot_filtro
             continue
         fila = medir_bot(nombre, ruta, historial, alias, horas, ahora, estado)
         fila["brechas"] = brechas(fila)
@@ -415,13 +494,17 @@ def medir(bots_dir: str, historial: str, alias: Dict[str, str], horas: float, ah
 def formatear(filas: List[Dict[str, object]], maquina: str, horas: float) -> str:
     lineas = [f"maquina: {maquina} · ventana: {horas:g} h · solo nombres de herramienta y conteos"]
     lineas.append("bot | eventos | engram | codebase | codigo | brechas")
+    omitidos = 0
     for f in filas:
-        cb = str(f["codebase"]) if f["codigo"] else "no aplica (sin codigo)"
+        cod = f["codigo"]
+        cb = str(f["codebase"]) if cod is not False else "no aplica (sin codigo)"
+        omitidos += int(f["omitidos_antiguos"])  # type: ignore[call-overload]
         lineas.append(
-            f"{f['bot']} | {f['eventos']} | {f['engram-local']} | {cb} | {'si' if f['codigo'] else 'no'} | "
-            f"{', '.join(f['brechas']) or 'ninguna'}{' (parcial)' if f['parcial'] else ''}"  # type: ignore[attr-defined]
+            f"{f['bot']} | {f['eventos']} | {f['engram-local']} | {cb} | {'desconocido' if cod is None else ('si' if cod else 'no')} | "
+            f"{', '.join(f['brechas']) or 'ninguna'}{' (parcial)' if es_parcial(f) else ''}"  # type: ignore[attr-defined]
         )
-    return "\n".join(lineas)
+    lineas.append(f"archivos omitidos por antiguedad: {omitidos}")
+    return "\n".join(lineas)  # CTRL-sin_rutas
 
 
 def _argumento(argv: List[str], flag: str, defecto: str) -> str:
@@ -436,20 +519,16 @@ def _argumento(argv: List[str], flag: str, defecto: str) -> str:
 def ejecutar(argv: List[str]) -> int:
     try:
         horas = float(_argumento(argv, "--horas", "48"))
-        if not (0 < horas <= 24 * 30):
-            raise ValueError("argumento_invalido")
     except ValueError:
         raise ValueError("argumento_invalido")
-    home = os.path.expanduser("~")
-    bots_dir = _argumento(argv, "--bots", os.path.join(home, ".orca", "bots"))
-    historial = _argumento(argv, "--historial", os.path.join(home, ".claude", "projects"))
-    maquina = _argumento(argv, "--maquina", "local")
-    if PATRON_MAQUINA.fullmatch(maquina) is None or "\x00" in bots_dir + historial:
+    if not (0 < horas <= 24 * 30):
         raise ValueError("argumento_invalido")
-    if not es_directorio_real(bots_dir):
-        raise ValueError("raiz_bots_invalida")
-    if not es_directorio_real(historial):
-        raise ValueError("raiz_historial_invalida")
+    home = os.path.expanduser("~")
+    bots_arg = _argumento(argv, "--bots", os.path.join(home, ".orca", "bots"))
+    historial_arg = _argumento(argv, "--historial", os.path.join(home, ".claude", "projects"))
+    maquina = validar_maquina(_argumento(argv, "--maquina", "local"))
+    bots_dir = normalizar_raiz(bots_arg, "raiz_bots_invalida")
+    historial = normalizar_raiz(historial_arg, "raiz_historial_invalida")
     alias = cargar_alias(Path(__file__).resolve().parent.parent / "plugin" / "kaizen-method" / "mcps-obligatorios.json")
     filas = medir(bots_dir, historial, alias, horas)
     if "--json" in argv:
@@ -458,280 +537,784 @@ def ejecutar(argv: List[str]) -> int:
         print(formatear(filas, maquina, horas))
     if any(f["brechas"] and f["brechas"] != ["parcial"] for f in filas):
         return 1
-    return 2 if any(f["parcial"] or f["brechas"] for f in filas) else 0
+    return 2 if any(es_parcial(f) or f["brechas"] for f in filas) else 0
 
 
-def ejecutar_pruebas(completas: bool = True) -> int:
-    """Pruebas por funcionalidad y calidad. `completas=False` omite subprocesos y la autoprueba de mutantes."""
-    import random
+# ---------------------------------------------------------------------------------------------
+# Pruebas. Una prueba de comportamiento por control, cada una con su entrada minima; un test meta
+# altera el archivo REAL en un subproceso y exige que la prueba del control falle por una asercion.
+# ---------------------------------------------------------------------------------------------
+
+ALIAS_PRUEBA = {"codebase-memory-mcp": "codebase", "codebase": "codebase", "engram": "engram-local", "plugin_engram_engram": "engram-local", "engram-bot": "engram-local"}
+SENTINELA = "SENTINELA-PRIVADA-" + "123"
+
+
+def _exige(condicion: bool, mensaje: str) -> None:
+    if not condicion:
+        raise AssertionError(mensaje)
+
+
+class _Topes:
+    """Cambia temporalmente constantes del modulo."""
+
+    def __init__(self, **cambios: object) -> None:
+        self.cambios = cambios
+        self.previo: Dict[str, object] = {}
+
+    def __enter__(self) -> "_Topes":
+        self.previo = {k: globals()[k] for k in self.cambios}
+        globals().update(self.cambios)
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        globals().update(self.previo)
+
+
+class _Taller:
+    """Arbol temporal con una carpeta de bots y un historial."""
+
+    def __init__(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.base = Path(os.path.realpath(self._tmp.name))
+        self.bots = self.base / "bots"
+        self.hist = self.base / "hist"
+        self.fuera = self.base / "fuera"
+        for d in (self.bots, self.hist, self.fuera):
+            d.mkdir()
+        self.ahora = time.time()
+
+    def cerrar(self) -> None:
+        self._tmp.cleanup()
+
+    def bot(self, nombre: str) -> str:
+        (self.bots / nombre).mkdir()
+        return str(self.bots / nombre)
+
+    def carpeta(self, nombre: str) -> Path:
+        d = self.hist / carpeta_historial(str(self.bots / nombre))
+        d.mkdir(exist_ok=True)
+        return d
+
+    def evento(self, horas_atras: float, nombre: str = "mcp__engram__mem_save", relleno: str = "") -> str:
+        t = self.ahora - horas_atras * 3600
+        hora = datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        return json.dumps({"type": "assistant", "timestamp": hora, "message": {"content": [
+            {"type": "tool_use", "name": nombre, "input": {"x": relleno}}]}}) + "\n"
+
+    def sesion(self, nombre: str, contenido: object, archivo: str = "a.jsonl") -> Path:
+        p = self.carpeta(nombre) / archivo
+        p.write_bytes(contenido if isinstance(contenido, bytes) else str(contenido).encode("utf-8"))
+        return p
+
+    def medir(self, nombre: str, horas: float = 48) -> Dict[str, object]:
+        return medir_bot(nombre, str(self.bots / nombre), str(self.hist), ALIAS_PRUEBA, horas, self.ahora)
+
+
+def _con_taller(funcion: Callable[[_Taller], None]) -> Callable[[], None]:
+    def envuelta() -> None:
+        t = _Taller()
+        try:
+            funcion(t)
+        finally:
+            t.cerrar()
+    envuelta.__name__ = funcion.__name__
+    return envuelta
+
+
+@_con_taller
+def c_ventana_por_hora_del_evento(t: _Taller) -> None:
+    t.bot("b")
+    t.sesion("b", t.evento(47.9) + t.evento(48.2) + t.evento(-1))
+    f = t.medir("b")
+    _exige(f["engram-local"] == 1, "solo cuenta el evento dentro de la ventana, no el viejo ni el futuro")
+
+
+@_con_taller
+def c_ventana_no_se_amplia_ni_se_reduce(t: _Taller) -> None:
+    t.bot("b")
+    t.sesion("b", t.evento(40) + t.evento(60))
+    _exige(t.medir("b", 48)["engram-local"] == 1, "con 48 h cuenta el de 40 h y no el de 60 h")
+    _exige(t.medir("b", 24)["engram-local"] == 0, "con 24 h no cuenta el de 40 h")
+
+
+@_con_taller
+def c_evento_futuro_no_cuenta(t: _Taller) -> None:
+    t.bot("b")
+    t.sesion("b", t.evento(-1) + t.evento(-0.001))
+    _exige(t.medir("b")["engram-local"] == 1, "un evento una hora en el futuro no cuenta; uno dentro de la tolerancia si")
+
+
+@_con_taller
+def c_ultima_linea_sin_salto_de_linea(t: _Taller) -> None:
+    t.bot("b")
+    t.sesion("b", t.evento(1).rstrip("\n"))
+    _exige(t.medir("b")["engram-local"] == 1, "la ultima linea sin salto final se cuenta al llegar al final del archivo")
+
+
+@_con_taller
+def c_linea_cortada_por_el_tope_no_se_cuenta(t: _Taller) -> None:
+    t.bot("b")
+    ev = t.evento(1).rstrip("\n").encode("utf-8")
+    t.sesion("b", ev + b"INVALID\n")
+    with _Topes(TOPE_BYTES_ARCHIVO=len(ev)):
+        f = t.medir("b")
+    _exige(f["engram-local"] == 0 and f["parcial"] is True, "un JSON que termina justo en el tope y sigue con basura no cuenta y marca parcial")
+
+
+@_con_taller
+def c_tope_de_archivos_sobre_el_conjunto_ordenado(t: _Taller) -> None:
+    t.bot("b")
+    for n in ("a", "b", "c"):
+        t.sesion("b", t.evento(1), n + ".jsonl")
+    with _Topes(TOPE_ARCHIVOS=2):
+        f = t.medir("b")
+    _exige(f["engram-local"] == 2 and f["parcial"] is True, "el tope de archivos corta sobre el orden alfabetico y marca parcial")
+
+
+@_con_taller
+def c_tope_de_bytes_por_archivo(t: _Taller) -> None:
+    t.bot("b")
+    uno = t.evento(1)
+    t.sesion("b", uno + t.evento(2))
+    with _Topes(TOPE_BYTES_ARCHIVO=len(uno.encode("utf-8"))):
+        f = t.medir("b")
+    _exige(f["engram-local"] == 1 and f["parcial"] is True, "el tope de bytes por archivo corta la lectura y marca parcial")
+
+
+@_con_taller
+def c_presupuesto_de_bytes_antes_de_leer(t: _Taller) -> None:
+    t.bot("b")
+    p = t.sesion("b", t.evento(1))
+    pedidos: List[int] = []
+    original = globals()["_leer"]
+    globals()["_leer"] = lambda fd, n: (pedidos.append(n), original(fd, n))[1]
+    try:
+        est = Estado()
+        est.bytes_restantes = 1
+        r = leer_archivo(str(p), os.lstat(str(p)), ALIAS_PRUEBA, 0, 9e18, est)
+    finally:
+        globals()["_leer"] = original
+    _exige(bool(pedidos) and max(pedidos) <= 1 and r[0] == 0 and r[2] is True, "con un byte de presupuesto no se pide un bloque entero")
+    est0 = Estado()
+    est0.bytes_restantes = 0
+    _exige(leer_archivo(str(p), os.lstat(str(p)), ALIAS_PRUEBA, 0, 9e18, est0) == (0, {}, True), "sin presupuesto no se abre el archivo")
+    _exige(leer_archivo(str(p), os.lstat(str(p)), ALIAS_PRUEBA, 0, 9e18, Estado(plazo=-1.0))[2] is True, "con el plazo vencido no se lee")
+
+
+@_con_taller
+def c_linea_sobre_el_tope_se_descarta_completa(t: _Taller) -> None:
+    t.bot("b")
+    valido_largo = t.evento(1, relleno="y" * 400)
+    t.sesion("b", valido_largo + t.evento(1))
+    with _Topes(TOPE_LINEA=300):
+        f = t.medir("b")
+    _exige(f["engram-local"] == 1 and f["parcial"] is True, "una linea valida sobre el tope se descarta, la siguiente cuenta y el resultado es parcial")
+    t.sesion("b", b"x" * 900 + t.evento(1).encode("utf-8"))
+    with _Topes(TOPE_LINEA=300):
+        g = t.medir("b")
+    _exige(g["engram-local"] == 0 and g["parcial"] is True, "un evento pegado a una linea gigante sin salto de linea no cuenta")
+
+
+@_con_taller
+def c_fin_de_linea_descartada_reanuda_la_lectura(t: _Taller) -> None:
+    t.bot("b")
+    t.sesion("b", b"x" * 900 + b"\n" + t.evento(1).encode("utf-8") + t.evento(1).encode("utf-8"))
+    with _Topes(TOPE_LINEA=300, BLOQUE=100):
+        f = t.medir("b")
+    _exige(f["engram-local"] == 2, "tras descartar una linea gigante se leen las siguientes")
+
+
+@_con_taller
+def c_anidado_excesivo_se_descarta_sin_excepcion(t: _Taller) -> None:
+    t.bot("b")
+    profundo = '{"type":"assistant","timestamp":"%s","message":{"content":[{"type":"tool_use","name":"mcp__engram__mem_save","input":%s}]}}\n' % (
+        datetime.fromtimestamp(t.ahora - 60, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z"), "[" * 40 + "]" * 40)
+    t.sesion("b", profundo)
+    f = t.medir("b")
+    _exige(f["engram-local"] == 0 and f["parcial"] is True, "un anidado por encima del tope se descarta y marca parcial")
+    for n in (1100, 1500, 5000):
+        r = contar_linea(b"[" * n + b'"tool_use"' + b"]" * n, ALIAS_PRUEBA, 0, 9e18)
+        _exige(r == (0, {}, True), "un anidado hostil no lanza excepcion")
+
+
+@_con_taller
+def c_json_invalido_con_tool_use_marca_parcial(t: _Taller) -> None:
+    t.bot("b")
+    t.sesion("b", b'{"type":"assistant","tool_use":\n')
+    _exige(t.medir("b")["parcial"] is True, "una linea con tool_use que no se puede parsear marca parcial")
+    t.sesion("b", b"esto no es json\n")
+    _exige(t.medir("b")["parcial"] is False, "una linea ajena a las herramientas no marca parcial")
+
+
+@_con_taller
+def c_archivo_truncado_tras_el_listado_marca_parcial(t: _Taller) -> None:
+    t.bot("b")
+    uno = t.evento(1).encode("utf-8")
+    p = t.sesion("b", uno + t.evento(2).encode("utf-8"))
+    previo = os.lstat(str(p))
+    p.write_bytes(uno)
+    n, c, parcial = leer_archivo(str(p), previo, ALIAS_PRUEBA, 0, 9e18, Estado())
+    _exige(n == 1 and parcial is True, "un archivo mas corto de lo que midio el listado marca parcial")
+    p.write_bytes(b"")
+    _exige(leer_archivo(str(p), previo, ALIAS_PRUEBA, 0, 9e18, Estado())[2] is True, "un archivo vaciado tras el listado marca parcial")
+    p.write_bytes(uno[:30])
+    _exige(leer_archivo(str(p), previo, ALIAS_PRUEBA, 0, 9e18, Estado())[2] is True, "un truncamiento tras unos pocos bytes marca parcial")
+
+
+@_con_taller
+def c_orden_de_enumeracion_no_cambia_el_resultado(t: _Taller) -> None:
+    t.bot("b")
+    for n in ("c", "a", "b", "d"):
+        t.sesion("b", t.evento(1), n + ".jsonl")
+    directorio = str(t.carpeta("b"))
+    original = globals()["_entradas"]
+    globals()["_entradas"] = lambda d: iter(sorted(original(d), reverse=True))
+    try:
+        _exige(listar_nombres(directorio, 10) == ["a.jsonl", "b.jsonl", "c.jsonl", "d.jsonl"], "la enumeracion sale ordenada")
+        with _Topes(TOPE_ARCHIVOS=2):
+            alreves = t.medir("b")
+    finally:
+        globals()["_entradas"] = original
+    with _Topes(TOPE_ARCHIVOS=2):
+        derecho = t.medir("b")
+    _exige(alreves == derecho and derecho["engram-local"] == 2, "el resultado no depende del orden del sistema de archivos")
+
+
+@_con_taller
+def c_tope_de_entradas_no_cuenta_nada_y_marca_parcial(t: _Taller) -> None:
+    t.bot("b")
+    for n in range(5):
+        t.sesion("b", t.evento(1), f"s{n}.jsonl")
+    with _Topes(TOPE_ENTRADAS=3):
+        _exige(listar_nombres(str(t.carpeta("b")), 3) is None, "una carpeta con mas entradas que el tope es desconocida")
+        f = t.medir("b")
+    _exige(f["parcial"] is True and f["engram-local"] == 0 and brechas(f) == ["parcial"], "sobre el tope de entradas no se cuenta nada y la brecha no es concluyente")
+
+
+@_con_taller
+def c_archivo_antiguo_se_omite_y_se_informa(t: _Taller) -> None:
+    t.bot("b")
+    p = t.sesion("b", t.evento(1))
+    cincuenta_h = time.time() - 50 * 3600
+    os.utime(str(p), (cincuenta_h, cincuenta_h))
+    _exige(t.medir("b")["engram-local"] == 1, "un mtime de 50 h no oculta un evento actual (la ventana la decide la hora del evento)")
+    treinta_d = time.time() - 30 * 86400
+    os.utime(str(p), (treinta_d, treinta_d))
+    f = t.medir("b")
+    _exige(f["omitidos_antiguos"] == 1 and f["engram-local"] == 0, "un archivo mucho mas antiguo que la ventana se omite y se informa")
+
+
+@_con_taller
+def c_carpeta_de_historial_enlazada_no_cuenta(t: _Taller) -> None:
+    t.bot("b")
+    (t.fuera / "externo.jsonl").write_text(t.evento(1), encoding="utf-8")
+    os.symlink(str(t.fuera), str(t.hist / carpeta_historial(str(t.bots / "b"))))
+    _exige(t.medir("b")["sin_historial"] is True, "una carpeta de historial enlazada no cuenta")
+
+
+@_con_taller
+def c_archivo_enlazado_o_con_enlace_duro_no_cuenta(t: _Taller) -> None:
+    externo = t.fuera / "externo.jsonl"
+    externo.write_text(t.evento(1), encoding="utf-8")
+    t.bot("enlazado")
+    os.symlink(str(externo), str(t.carpeta("enlazado") / "e.jsonl"))
+    f = t.medir("enlazado")
+    _exige(f["engram-local"] == 0 and f["parcial"] is True, "un jsonl enlazado no cuenta y marca parcial")
+    t.bot("duro")
+    os.link(str(externo), str(t.carpeta("duro") / "h.jsonl"))
+    g = t.medir("duro")
+    _exige(g["engram-local"] == 0 and g["parcial"] is True, "un jsonl con enlace duro no cuenta y marca parcial")
+    _exige(archivo_regular_unico(os.lstat(str(t.carpeta("enlazado") / "e.jsonl"))) is False, "un enlace simbolico no es un archivo regular de un solo nombre")
+    _exige(archivo_regular_unico(os.lstat(str(externo))) is False and archivo_regular_unico(os.lstat(str(t.carpeta("duro") / "h.jsonl"))) is False, "un enlace duro no es un archivo de un solo nombre")
+
+
+@_con_taller
+def c_apertura_no_sigue_enlaces(t: _Taller) -> None:
+    objetivo = t.fuera / "o.jsonl"
+    objetivo.write_text("x\n", encoding="utf-8")
+    enlace = t.fuera / "l.jsonl"
+    os.symlink(str(objetivo), str(enlace))
+    _exige(abrir_sin_enlaces(str(enlace), os.stat(str(objetivo))) is None, "abrir un enlace falla aunque su destino sea regular")
+    fd = abrir_sin_enlaces(str(objetivo), os.lstat(str(objetivo)))
+    _exige(fd is not None, "un archivo regular se abre")
+    if fd is not None:
+        os.close(fd)
+
+
+@_con_taller
+def c_apertura_exige_la_identidad_del_listado(t: _Taller) -> None:
+    a = t.fuera / "a.jsonl"
+    b = t.fuera / "b.jsonl"
+    a.write_text("a\n", encoding="utf-8")
+    b.write_text("b\n", encoding="utf-8")
+    _exige(abrir_sin_enlaces(str(a), os.lstat(str(b))) is None, "un archivo distinto del que aprobo el listado no se abre")
+
+
+@_con_taller
+def c_codigo_enlazado_no_exige_codebase(t: _Taller) -> None:
+    externo = t.fuera / "x.py"
+    externo.write_text("x=1\n", encoding="utf-8")
+    t.bot("a")
+    os.symlink(str(externo), str(t.bots / "a" / "x.py"))
+    _exige(tiene_codigo(str(t.bots / "a")) is False, "un .py enlazado no activa la exigencia de codebase")
+    t.bot("b")
+    (t.fuera / "carpeta").mkdir()
+    (t.fuera / "carpeta" / "y.py").write_text("x=1\n", encoding="utf-8")
+    os.symlink(str(t.fuera / "carpeta"), str(t.bots / "b" / "src"))
+    _exige(tiene_codigo(str(t.bots / "b")) is False, "una carpeta enlazada no se recorre")
+    t.bot("c")
+    (t.bots / "c" / "app.py").write_text("x=1\n", encoding="utf-8")
+    _exige(tiene_codigo(str(t.bots / "c")) is True, "un .py real activa la exigencia")
+    t.bot("d")
+    (t.bots / "d" / "memory").mkdir()
+    (t.bots / "d" / "memory" / "n.py").write_text("x=1\n", encoding="utf-8")
+    _exige(tiene_codigo(str(t.bots / "d")) is False, "codigo solo en memory o skills no exige codebase")
+
+
+@_con_taller
+def c_codigo_desconocido_por_tope_es_parcial_y_no_oculta_la_brecha(t: _Taller) -> None:
+    t.bot("b")
+    t.sesion("b", t.evento(1))
+    (t.bots / "b" / "z.py").write_text("x=1\n", encoding="utf-8")
+    antes = t.medir("b")
+    _exige(antes["codigo"] is True and brechas(antes) == ["codebase"], "con codigo y sin llamadas de codebase hay brecha concluyente")
+    with _Topes(TOPE_ENTRADAS_CODIGO=5):
+        for i in range(10):
+            (t.bots / "b" / f"e{i:02d}").write_bytes(b"")
+        despues = t.medir("b")
+    _exige(despues["codigo"] is None and es_parcial(despues) and brechas(despues) == ["parcial"], "si el tope impide buscar codigo el resultado es parcial y la brecha no desaparece como exito")
+
+
+@_con_taller
+def c_nombre_de_bot_con_gramatica_positiva_completa(t: _Taller) -> None:
+    t.bot("bueno")
+    t.sesion("bueno", t.evento(1))
+    for malo in ("Bueno", "bot\n", "-x", "x y", "a" * 65, "x.y"):
+        try:
+            (t.bots / malo).mkdir()
+        except OSError:
+            continue
+        t.sesion(malo, t.evento(1))
+    nombres = [str(f["bot"]) for f in medir(str(t.bots), str(t.hist), ALIAS_PRUEBA, 48, t.ahora)]
+    _exige(nombres == ["bueno"], "solo los nombres que cumplen la gramatica completa se miden")
+
+
+@_con_taller
+def c_alias_de_maquina_con_gramatica_positiva_completa(t: _Taller) -> None:
+    for bueno in ("vm-1", "a", "host.lan_2", "A" * 40):
+        _exige(validar_maquina(bueno) == bueno, f"alias valido aceptado: {len(bueno)}")
+    for malo in ("", "a\n", "..", ".x", "x.", "-x", "a..b", "A" * 41, "a b", "é", "a/b", "a\x00"):
+        try:
+            validar_maquina(malo)
+        except ValueError as exc:
+            _exige(str(exc) == "argumento_invalido", "el alias invalido da un error de categoria cerrada")
+            continue
+        raise AssertionError("un alias que no cumple la gramatica se rechaza")
+
+
+@_con_taller
+def c_raiz_normalizada_sin_enlaces_ni_barra_final(t: _Taller) -> None:
+    real = t.bots
+    os.symlink(str(real), str(t.base / "enlace"))
+    _exige(normalizar_raiz(str(real), "raiz") == str(real), "una raiz real se acepta")
+    _exige(normalizar_raiz(str(real) + "/", "raiz") == str(real), "la barra final se normaliza")
+    _exige(normalizar_raiz(str(t.base) + "//bots/./", "raiz") == str(real), "//, ./ y barra final se normalizan una sola vez")
+    _exige(normalizar_raiz(str(t.base / "fuera" / ".." / "bots"), "raiz") == str(real), "los .. se normalizan antes de comprobar")
+    for malo in (str(t.base / "enlace"), str(t.base / "enlace") + "/", str(t.base / "enlace" / "."), str(t.base / "enlace") + "//"):
+        try:
+            normalizar_raiz(malo, "raiz_x")
+        except ValueError as exc:
+            _exige(str(exc) == "raiz_x", "una raiz enlazada da el error de su categoria")
+            continue
+        raise AssertionError("una raiz enlazada se rechaza con o sin barra final")
+    (t.fuera / "dentro").mkdir()
+    os.symlink(str(t.fuera), str(t.base / "padre"))
+    try:
+        normalizar_raiz(str(t.base / "padre" / "dentro"), "raiz_x")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("una raiz con un enlace en un componente intermedio se rechaza")
+    previo = os.getcwd()
+    os.chdir(str(t.base))
+    try:
+        _exige(normalizar_raiz("bots", "raiz") == str(real), "una ruta relativa se vuelve absoluta una sola vez")
+    finally:
+        os.chdir(previo)
+
+
+@_con_taller
+def c_raiz_inexistente_es_un_error(t: _Taller) -> None:
+    try:
+        normalizar_raiz(str(t.base / "no-existe"), "raiz_x")
+    except ValueError as exc:
+        _exige(str(exc) == "raiz_x", "la raiz inexistente da su categoria")
+    else:
+        raise AssertionError("una raiz inexistente es un error, no un exito vacio")
+    (t.base / "archivo").write_text("x", encoding="utf-8")
+    try:
+        normalizar_raiz(str(t.base / "archivo"), "raiz_x")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("una raiz que no es directorio se rechaza")
+
+
+@_con_taller
+def c_la_salida_no_emite_rutas_ni_contenido(t: _Taller) -> None:
+    t.bot("b")
+    t.sesion("b", t.evento(1, relleno=SENTINELA) + t.evento(1, "Bash"))
+    filas = medir(str(t.bots), str(t.hist), ALIAS_PRUEBA, 48, t.ahora)
+    for f in filas:
+        f["brechas"] = brechas(f)
+    salida = formatear(filas, "local", 48) + json.dumps(filas)
+    home = os.path.expanduser("~")
+    _exige(str(t.base) not in salida and (len(home) < 4 or home not in salida) and "/" not in salida, "la salida no emite rutas")
+    _exige(SENTINELA not in salida and "Bash" not in salida, "la salida no contiene argumentos ni otras herramientas")
+
+
+def c_toda_excepcion_sale_como_codigo_fijo() -> None:
+    import contextlib
+    import io
+
+    original = globals()["ejecutar"]
+
+    def explota(_argv: List[str]) -> int:
+        raise RecursionError(SENTINELA + " /ruta/privada")
+
+    globals()["ejecutar"] = explota
+    err = io.StringIO()
+    try:
+        try:
+            with contextlib.redirect_stderr(err):
+                codigo = main(["--horas", "1"])
+        except BaseException:
+            raise AssertionError("main deja escapar una excepcion")
+    finally:
+        globals()["ejecutar"] = original
+    _exige(codigo == 1 and err.getvalue() == "FAIL: error_interno\n", "toda excepcion sale como codigo fijo, sin mensaje, traceback ni ruta")
+
+
+CONTROLES: Dict[str, Callable[[], None]] = {
+    "ventana_por_hora_del_evento": c_ventana_por_hora_del_evento,
+    "ventana_no_se_amplia_ni_se_reduce": c_ventana_no_se_amplia_ni_se_reduce,
+    "evento_futuro_no_cuenta": c_evento_futuro_no_cuenta,
+    "ultima_linea_sin_salto_de_linea": c_ultima_linea_sin_salto_de_linea,
+    "linea_cortada_por_el_tope_no_se_cuenta": c_linea_cortada_por_el_tope_no_se_cuenta,
+    "tope_de_archivos_sobre_el_conjunto_ordenado": c_tope_de_archivos_sobre_el_conjunto_ordenado,
+    "tope_de_bytes_por_archivo": c_tope_de_bytes_por_archivo,
+    "presupuesto_de_bytes_antes_de_leer": c_presupuesto_de_bytes_antes_de_leer,
+    "linea_sobre_el_tope_se_descarta_completa": c_linea_sobre_el_tope_se_descarta_completa,
+    "fin_de_linea_descartada_reanuda_la_lectura": c_fin_de_linea_descartada_reanuda_la_lectura,
+    "anidado_excesivo_se_descarta_sin_excepcion": c_anidado_excesivo_se_descarta_sin_excepcion,
+    "json_invalido_con_tool_use_marca_parcial": c_json_invalido_con_tool_use_marca_parcial,
+    "archivo_truncado_tras_el_listado_marca_parcial": c_archivo_truncado_tras_el_listado_marca_parcial,
+    "orden_de_enumeracion_no_cambia_el_resultado": c_orden_de_enumeracion_no_cambia_el_resultado,
+    "tope_de_entradas_no_cuenta_nada_y_marca_parcial": c_tope_de_entradas_no_cuenta_nada_y_marca_parcial,
+    "archivo_antiguo_se_omite_y_se_informa": c_archivo_antiguo_se_omite_y_se_informa,
+    "carpeta_de_historial_enlazada_no_cuenta": c_carpeta_de_historial_enlazada_no_cuenta,
+    "archivo_enlazado_o_con_enlace_duro_no_cuenta": c_archivo_enlazado_o_con_enlace_duro_no_cuenta,
+    "apertura_no_sigue_enlaces": c_apertura_no_sigue_enlaces,
+    "apertura_exige_la_identidad_del_listado": c_apertura_exige_la_identidad_del_listado,
+    "codigo_enlazado_no_exige_codebase": c_codigo_enlazado_no_exige_codebase,
+    "codigo_desconocido_por_tope_es_parcial": c_codigo_desconocido_por_tope_es_parcial_y_no_oculta_la_brecha,
+    "nombre_de_bot_con_gramatica_positiva_completa": c_nombre_de_bot_con_gramatica_positiva_completa,
+    "alias_de_maquina_con_gramatica_positiva_completa": c_alias_de_maquina_con_gramatica_positiva_completa,
+    "raiz_normalizada_sin_enlaces_ni_barra_final": c_raiz_normalizada_sin_enlaces_ni_barra_final,
+    "raiz_inexistente_es_un_error": c_raiz_inexistente_es_un_error,
+    "la_salida_no_emite_rutas_ni_contenido": c_la_salida_no_emite_rutas_ni_contenido,
+    "toda_excepcion_sale_como_codigo_fijo": c_toda_excepcion_sale_como_codigo_fijo,
+}
+
+
+def _marca(nombre: str) -> str:
+    return "# CTRL" + "-" + nombre  # la marca nunca aparece completa como literal en esta tabla
+
+
+def _mutaciones() -> List[Tuple[str, List[Tuple[str, str]]]]:
+    """(control, [(marca de linea, codigo sustituto)]): altera el archivo real para que el control deje de actuar."""
+    m = _marca
+    return [
+        ("ventana_por_hora_del_evento", [(m("ventana"), "if False:")]),
+        ("ventana_no_se_amplia_ni_se_reduce", [(m("ventana_horas"), "desde = ahora - horas * 3600 * 2")]),
+        ("ventana_no_se_amplia_ni_se_reduce", [(m("ventana_horas"), "desde = ahora - horas * 1800")]),
+        ("evento_futuro_no_cuenta", [(m("futuro"), "hasta = ahora + 10 ** 9")]),
+        ("ultima_linea_sin_salto_de_linea", [(m("ultima_linea"), "if False:")]),
+        ("linea_cortada_por_el_tope_no_se_cuenta", [(m("final_sin_eof"), "if True:")]),
+        ("tope_de_archivos_sobre_el_conjunto_ordenado", [(m("tope_archivos"), "if False:")]),
+        ("tope_de_bytes_por_archivo", [(m("tope_bytes"), "pedir = min(pedir, 10 ** 12)")]),
+        ("presupuesto_de_bytes_antes_de_leer", [(m("presupuesto"), "pedir = BLOQUE")]),
+        ("linea_sobre_el_tope_se_descarta_completa", [(m("linea_gigante"), "if False:")]),
+        ("fin_de_linea_descartada_reanuda_la_lectura", [(m("fin_linea_descartada"), "descartando = True")]),
+        ("anidado_excesivo_se_descarta_sin_excepcion", [(m("profundidad"), "if False:")]),
+        ("json_invalido_con_tool_use_marca_parcial", [(m("descarte_json"), "return 0, {}, False")]),
+        ("archivo_truncado_tras_el_listado_marca_parcial", [(m("truncamiento"), "if False:")]),
+        ("orden_de_enumeracion_no_cambia_el_resultado", [(m("orden"), "return nombres")]),
+        ("tope_de_entradas_no_cuenta_nada_y_marca_parcial", [(m("tope_entradas"), "if False:")]),
+        ("archivo_antiguo_se_omite_y_se_informa", [(m("antiguedad"), "if False:")]),
+        ("carpeta_de_historial_enlazada_no_cuenta", [(m("confinamiento_directorio"), "return os.path.isdir(ruta)")]),
+        ("archivo_enlazado_o_con_enlace_duro_no_cuenta", [(m("archivo_regular_unico"), "return True")]),
+        ("apertura_no_sigue_enlaces", [(m("sin_seguir_enlaces"), "flags = os.O_RDONLY")]),
+        ("apertura_exige_la_identidad_del_listado", [(m("identidad_archivo"), "misma = True")]),
+        ("codigo_enlazado_no_exige_codebase", [(m("confinamiento_codigo_dir"), "if os.path.isdir(ruta):")]),
+        ("codigo_enlazado_no_exige_codebase", [(m("confinamiento_codigo_archivo"), "elif os.path.splitext(nombre)[1].lower() in EXT_CODIGO:")]),
+        ("codigo_desconocido_por_tope_es_parcial", [(m("codigo_incierto"), "return False")]),
+        ("nombre_de_bot_con_gramatica_positiva_completa", [(m("nombre_bot"), "PATRON_BOT = re.compile(r\".*\")")]),
+        ("nombre_de_bot_con_gramatica_positiva_completa", [(m("nombre_bot_filtro"), "if not es_directorio_real(ruta):")]),
+        ("alias_de_maquina_con_gramatica_positiva_completa", [(m("alias_maquina"), "PATRON_MAQUINA = re.compile(r\".*\")")]),
+        ("alias_de_maquina_con_gramatica_positiva_completa", [(m("alias_maquina_validacion"), "if False:")]),
+        ("raiz_normalizada_sin_enlaces_ni_barra_final", [(m("confinamiento_raiz"), "if False:"), (m("confinamiento_componentes"), "if False:")]),
+        ("raiz_inexistente_es_un_error", [(m("raiz_existe"), "if False:")]),
+        ("la_salida_no_emite_rutas_ni_contenido", [(m("sin_rutas"), "return \"\\n\".join(lineas) + os.path.expanduser(\"~\") + os.getcwd()")]),
+        ("toda_excepcion_sale_como_codigo_fijo", [(m("errores_cerrados"), "except KeyboardInterrupt:")]),
+    ]
+
+
+def _alterar(fuente: str, cambios: List[Tuple[str, str]]) -> str:
+    """Sustituye, conservando la sangria, cada linea que lleva la marca; exige que la marca exista."""
+    lineas = fuente.split("\n")
+    for marca, nuevo in cambios:
+        tocadas = 0
+        for i, linea in enumerate(lineas):
+            if linea.rstrip().endswith(marca):
+                sangria = linea[: len(linea) - len(linea.lstrip())]
+                lineas[i] = sangria + nuevo
+                tocadas += 1
+        if tocadas == 0:
+            raise AssertionError("una marca de control no existe en el archivo")
+    return "\n".join(lineas)
+
+
+def _ejecutar_control_en_subproceso(script: str, nombre: str) -> Tuple[int, str]:
     import subprocess
 
-    checks = 0
+    r = subprocess.run([sys.executable, "-I", script, "--prueba-control", nombre], capture_output=True, timeout=120, cwd=os.path.dirname(script))
+    return r.returncode, r.stdout.decode("utf-8", "replace").strip()
 
-    def check(cond: bool, msg: str) -> None:
-        nonlocal checks
-        if not cond:
-            raise AssertionError(msg)
-        checks += 1
 
-    alias = {"codebase-memory-mcp": "codebase", "codebase": "codebase", "engram": "engram-local", "plugin_engram_engram": "engram-local", "engram-bot": "engram-local"}
-    check(mcp_de_herramienta("mcp__engram__mem_save", alias) == "engram-local", "alias exacto de engram")
-    check(mcp_de_herramienta("mcp__plugin_engram_engram__mem_search", alias) == "engram-local", "alias del plugin de engram")
-    check(mcp_de_herramienta("mcp__codebase-memory-mcp__search_graph", alias) == "codebase", "alias exacto de codebase")
-    for falso in ("mcp__engram-cloud__mem_save", "mcp__engramx__mem_save", "mcp__codebase2__x", "mcp__Engram__mem_save", "engram", "mcp__engram", "mcp__engram__mem_save\n", 7, None):
-        check(mcp_de_herramienta(falso, alias) is None, f"un nombre parecido no cuenta: {falso!r}")
-
-    ahora = time.time()
-
-    def iso(t: float) -> str:
-        return datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
-
-    def evento(t: float, nombre: str, secreto: str = "") -> str:
-        return json.dumps({"type": "assistant", "timestamp": iso(t), "message": {"content": [
-            {"type": "tool_use", "name": nombre, "input": {"x": secreto}}]}}) + "\n"
-
-    sentinela = "SENTINELA-PRIVADA-" + "123"
+def prueba_meta_cada_control_falla_si_se_altera_el_archivo() -> int:
+    """Cada prueba de control pasa sobre el archivo real y falla por una ASERCION si se altera la linea marcada."""
+    propio = Path(__file__).resolve()
+    fuente = propio.read_text(encoding="utf-8")
+    comprobaciones = 0
+    cubiertos = set()
     with tempfile.TemporaryDirectory() as tmp:
-        base = Path(tmp)
-        bots = base / "bots"
-        hist = base / "hist"
-        fuera = base / "fuera"
-        for d in (bots, hist, fuera):
-            d.mkdir()
+        for nombre in CONTROLES:
+            codigo, salida = _ejecutar_control_en_subproceso(str(propio), nombre)
+            _exige(codigo == 0 and salida == "OK", f"el control pasa sobre el archivo sin alterar: {nombre}")
+            comprobaciones += 1
+        for i, (nombre, cambios) in enumerate(_mutaciones()):
+            alterado = Path(tmp) / f"alterado_{i}.py"
+            alterado.write_text(_alterar(fuente, cambios), encoding="utf-8")
+            codigo, salida = _ejecutar_control_en_subproceso(str(alterado), nombre)
+            _exige(codigo == 3 and salida == "FALLO_ASERCION", f"el control falla por una asercion al alterar el archivo: {nombre} ({codigo}, {salida[:40]})")
+            cubiertos.add(nombre)
+            comprobaciones += 1
+    _exige(cubiertos == set(CONTROLES), "todo control tiene al menos una alteracion real")
+    return comprobaciones + 1
 
-        def crear_bot(nombre: str) -> str:
-            (bots / nombre).mkdir()
-            return str(bots / nombre)
 
-        def escribir(nombre: str, contenido: object, archivo: str = "a.jsonl") -> Path:
-            d = hist / carpeta_historial(str(bots / nombre))
-            d.mkdir(exist_ok=True)
-            p = d / archivo
-            p.write_bytes(contenido if isinstance(contenido, bytes) else str(contenido).encode("utf-8"))
-            return p
+def _propiedad_monotonia() -> int:
+    """Anadir archivos o bytes nunca vuelve no parcial un resultado parcial ni quita brechas sin marcarlo parcial."""
+    import random
 
-        for b in ("con-uso", "sin-uso", "sin-rastro", "con-codigo"):
-            crear_bot(b)
-        (bots / "con-codigo" / "app.py").write_text("x = 1\n", encoding="utf-8")
-        (bots / "sin-uso" / "memory").mkdir()
-        (bots / "sin-uso" / "memory" / "nota.py").write_text("x = 1\n", encoding="utf-8")
-        escribir("con-uso", evento(ahora - 3600, "mcp__engram__mem_save", sentinela) + evento(ahora - 60, "mcp__codebase__search_graph") + "no es json\n")
-        escribir("sin-uso", evento(ahora - 3600, "Bash") + evento(ahora - 3600, "mcp__engram__mem_save")[:-1] + "\n" + evento(ahora - 400000, "mcp__engram__mem_save"))
-        escribir("con-codigo", evento(ahora - 3600, "mcp__engram__mem_save"))
-
-        def por_bot() -> Dict[str, Dict[str, object]]:
-            return {str(f["bot"]): f for f in medir(str(bots), str(hist), alias, 48, ahora)}
-
-        filas = por_bot()
-        check(filas["con-uso"]["engram-local"] == 1 and filas["con-uso"]["codebase"] == 1, "conteo canonico: cuenta engram y codebase en la ventana")
-        check(filas["con-uso"]["brechas"] == [], "un bot con uso no tiene brechas")
-        check(filas["sin-uso"]["engram-local"] == 1, "ventana: un evento fuera de la ventana no cuenta")
-        check(filas["sin-rastro"]["sin_historial"] and filas["sin-rastro"]["brechas"] == ["sin_historial"], "sin historial no se da por sano")
-        check(filas["con-codigo"]["brechas"] == ["codebase"], "con codigo y sin llamadas de codebase hay brecha de codebase")
-        check(filas["sin-uso"]["codigo"] is False and "codebase" not in filas["sin-uso"]["brechas"], "codigo solo en memory o skills no exige codebase")
-        salida = formatear(list(filas.values()), "local", 48) + json.dumps(filas)
-        check(sentinela not in salida and "Bash" not in salida, "privacidad: la salida no contiene argumentos ni otros nombres de herramienta")
-        check(str(base) not in salida and "/" not in salida, "privacidad: la salida no emite rutas")
-
-        # --- nombre de bot: gramatica positiva sobre la entrada completa
-        for malo in ("con-uso\n", "Con-Uso", "-x", "x y", "a" * 65, "x.y"):
+    rnd = random.Random(23)
+    comprobaciones = 0
+    with _Topes(TOPE_ARCHIVOS=4, TOPE_ENTRADAS=14, TOPE_ENTRADAS_CODIGO=8, TOPE_BYTES_ARCHIVO=420, TOPE_LINEA=300):
+        for _ in range(40):
+            t = _Taller()
             try:
-                (bots / malo).mkdir()
-            except OSError:
-                continue
-            escribir_dir = hist / carpeta_historial(str(bots / malo))
-            escribir_dir.mkdir(exist_ok=True)
-            (escribir_dir / "a.jsonl").write_text(evento(ahora - 5, "mcp__engram__mem_save"), encoding="utf-8")
-        check(sorted(por_bot()) == ["con-codigo", "con-uso", "sin-rastro", "sin-uso"], "nombre de bot: solo la gramatica positiva completa, sin salto final ni mayusculas")
-        check(PATRON_MAQUINA.fullmatch("vm\n") is None and PATRON_MAQUINA.fullmatch("vm-1") is not None, "alias de maquina: sin salto final")
+                t.bot("b")
+                contador = [0]
 
-        # --- confinamiento: ningun enlace cuenta
-        externo = fuera / "externo.jsonl"
-        externo.write_text(evento(ahora - 5, "mcp__engram__mem_save"), encoding="utf-8")
-        crear_bot("enlazado")
-        os.symlink(str(fuera), str(hist / carpeta_historial(str(bots / "enlazado"))))
-        check(por_bot()["enlazado"]["sin_historial"] is True, "confinamiento: una carpeta de historial enlazada no cuenta")
-        crear_bot("archivo-enlazado")
-        d = hist / carpeta_historial(str(bots / "archivo-enlazado"))
-        d.mkdir()
-        os.symlink(str(externo), str(d / "e.jsonl"))
-        check(por_bot()["archivo-enlazado"]["engram-local"] == 0, "confinamiento: un JSONL enlazado no cuenta")
-        crear_bot("duro")
-        d = hist / carpeta_historial(str(bots / "duro"))
-        d.mkdir()
-        os.link(str(externo), str(d / "h.jsonl"))
-        check(por_bot()["duro"]["engram-local"] == 0, "confinamiento: un JSONL con enlace duro no cuenta")
-        crear_bot("codigo-enlazado")
-        os.symlink(str(externo), str(bots / "codigo-enlazado" / "x.py"))
-        check(por_bot()["codigo-enlazado"]["codigo"] is False, "confinamiento: un .py enlazado no activa la exigencia de codebase")
-        crear_bot("dir-codigo-enlazado")
-        (fuera / "carpeta").mkdir()
-        (fuera / "carpeta" / "y.py").write_text("x=1\n", encoding="utf-8")
-        os.symlink(str(fuera / "carpeta"), str(bots / "dir-codigo-enlazado" / "src"))
-        check(por_bot()["dir-codigo-enlazado"]["codigo"] is False, "confinamiento: una carpeta enlazada no se recorre para buscar codigo")
-        os.symlink(str(bots), str(base / "bots-enlace"))
-        os.symlink(str(hist), str(base / "hist-enlace"))
-        check(not es_directorio_real(str(base / "bots-enlace")) and not es_directorio_real(str(base / "hist-enlace")) and es_directorio_real(str(bots)), "confinamiento: una raiz enlazada no es directorio real")
+                def anadir(clase: str) -> None:
+                    contador[0] += 1
+                    n = contador[0]
+                    carpeta = t.carpeta("b")
+                    if clase == "vacio":
+                        (carpeta / f"v{n:03d}.jsonl").write_bytes(b"")
+                    elif clase == "ajeno":
+                        (carpeta / f"n{n:03d}.txt").write_bytes(b"x" * rnd.randint(1, 50))
+                    elif clase == "basura":
+                        (carpeta / f"j{n:03d}.jsonl").write_bytes(b"no es json\n" * rnd.randint(1, 30))
+                    elif clase == "gigante":
+                        (carpeta / f"g{n:03d}.jsonl").write_bytes(b"x" * rnd.randint(200, 900) + b"\n")
+                    elif clase == "enlace":
+                        os.symlink(str(t.fuera), str(carpeta / f"l{n:03d}.jsonl"))
+                    elif clase == "codigo_vacio":
+                        (t.bots / "b" / f"c{n:03d}").write_bytes(b"")
+                    elif clase == "codigo":
+                        (t.bots / "b" / f"k{n:03d}.py").write_bytes(b"x=1\n")
+                    elif clase == "evento":
+                        (carpeta / f"e{n:03d}.jsonl").write_bytes(t.evento(rnd.uniform(0, 40)).encode("utf-8"))
+                    elif clase == "bytes":
+                        existentes = sorted(x for x in os.listdir(str(carpeta)) if x.endswith(".jsonl") and not os.path.islink(str(carpeta / x)))
+                        destino = rnd.choice(existentes) if existentes else f"e{n:03d}.jsonl"
+                        with open(str(carpeta / destino), "ab") as fh:
+                            fh.write(b"y" * rnd.randint(1, 300))
+                    elif clase == "cortado":
+                        (carpeta / f"t{n:03d}.jsonl").write_bytes(t.evento(1).encode("utf-8")[: rnd.randint(5, 60)])
 
-        # --- robustez: corpus hostil, descartes y limites
-        d = hist / carpeta_historial(str(bots / "con-uso"))
-        hostil = {
-            "h1.jsonl": b"[" * 1500 + b'"tool_use"' + b"]" * 1500 + b"\n",
-            "h2.jsonl": b"[" * 1100 + b"tool_use" + b"\n",
-            "h3.jsonl": b'{"a":' * 5000 + b'"tool_use"' + b"}" * 5000 + b"\n",
-            "h4.jsonl": b"\xff\xfe tool_use \x00\x00\n" + b'{"type":"assistant","tool_use":' + b"9" * 400000 + b"}\n",
-            "h5.jsonl": b"x" * (TOPE_LINEA + 10) + evento(ahora - 5, "mcp__engram__mem_save").encode("utf-8"),
-            "h6.jsonl": b"x" * (TOPE_LINEA + 10) + b"\n" + evento(ahora - 5, "mcp__engram__mem_save").encode("utf-8"),
-            "h7.jsonl": evento(ahora + 99999, "mcp__engram__mem_save").encode("utf-8")
-            + json.dumps({"type": "assistant", "timestamp": "no", "message": {"content": [{"type": "tool_use", "name": "mcp__engram__mem_save"}]}}).encode("utf-8") + b"\n",
-        }
-        for nombre_h, contenido in hostil.items():
-            (d / nombre_h).write_bytes(contenido)
-        for nombre_h in ("h1.jsonl", "h2.jsonl", "h3.jsonl"):
-            check(contar_linea(hostil[nombre_h].rstrip(b"\n"), alias, 0, 9e18) == (0, {}), f"robustez: un anidado hostil se descarta sin excepcion ({nombre_h[:2]})")
-        f = medir_bot("con-uso", str(bots / "con-uso"), str(hist), alias, 48, ahora)
-        check(f["engram-local"] == 2, "robustez: una linea sobre el tope se descarta completa (incluso sin salto de linea) y la siguiente cuenta")
-        check(f["parcial"] is True, "robustez: descartar una linea marca el resultado parcial")
+                neutrales = ("vacio", "ajeno", "basura", "gigante", "enlace", "codigo_vacio", "cortado", "bytes")
+                clases = neutrales + ("codigo", "evento")
+                for _ in range(rnd.randint(0, 3)):
+                    anadir(rnd.choice(clases))
+                antes = t.medir("b")
+                for _ in range(6):
+                    clase = rnd.choice(clases)
+                    anadir(clase)
+                    despues = t.medir("b")
+                    if es_parcial(antes):
+                        _exige(es_parcial(despues), f"anadir {clase} no vuelve no parcial un resultado parcial")
+                    if not es_parcial(despues):
+                        for k in ("engram-local", "codebase"):
+                            _exige(int(despues[k]) >= int(antes[k]) or es_parcial(despues), f"anadir {clase} no reduce {k} sin marcar parcial")  # type: ignore[call-overload]
+                        if clase in neutrales and not es_parcial(antes):
+                            _exige(despues["engram-local"] == antes["engram-local"] and despues["codebase"] == antes["codebase"], f"anadir {clase} no cambia el conteo")
+                        if antes["codigo"] is True:
+                            _exige(despues["codigo"] is True, "el codigo detectado no desaparece sin marcar parcial")
+                    antes = despues
+                    comprobaciones += 1
+            finally:
+                t.cerrar()
+    return comprobaciones
 
-        # --- presupuesto y enumeracion: limites antes de leer
-        pedidos: List[int] = []
-        original = _leer
-        globals()["_leer"] = lambda fd, n: (pedidos.append(n), original(fd, n))[1]
-        try:
-            est = Estado()
-            est.bytes_restantes = 1
-            p = d / "a.jsonl"
-            n_, c_, parcial_ = leer_archivo(str(p), os.lstat(str(p)), alias, 0, 9e18, est)
-        finally:
-            globals()["_leer"] = original
-        check(pedidos and max(pedidos) <= 1 and n_ == 0 and parcial_ is True, "presupuesto: con un byte de presupuesto no se pide un bloque entero")
-        est0 = Estado()
-        est0.bytes_restantes = 0
-        check(leer_archivo(str(p), os.lstat(str(p)), alias, 0, 9e18, est0) == (0, {}, True), "presupuesto: sin presupuesto ni se abre el archivo")
-        est_t = Estado(plazo=-1.0)
-        check(leer_archivo(str(p), os.lstat(str(p)), alias, 0, 9e18, est_t)[2] is True, "plazo: vencido el plazo no se lee")
-        tope_original = globals()["TOPE_ENTRADAS"]
-        globals()["TOPE_ENTRADAS"] = 3
-        try:
-            fx = medir_bot("con-uso", str(bots / "con-uso"), str(hist), alias, 48, ahora)
-        finally:
-            globals()["TOPE_ENTRADAS"] = tope_original
-        check(fx["parcial"] is True and fx["engram-local"] == 0 and brechas(fx) == ["parcial"], "enumeracion: una carpeta que excede el tope no cuenta nada y sale parcial")
 
-        # --- determinismo: el resultado no depende del orden del sistema de archivos
-        crear_bot("muchos")
-        dm = hist / carpeta_historial(str(bots / "muchos"))
-        dm.mkdir()
-        for i in range(TOPE_ARCHIVOS + 100):
-            (dm / f"v{i:05d}.jsonl").write_bytes(b"")
-        (dm / "a-uso.jsonl").write_text(evento(ahora - 5, "mcp__engram__mem_save"), encoding="utf-8")
-        referencia = json.dumps(medir(str(bots), str(hist), alias, 48, ahora), sort_keys=True)
-        check('"bot": "muchos"' in referencia, "determinismo: prueba con muchos archivos vacios")
-        check(json.loads(referencia)[[x["bot"] for x in json.loads(referencia)].index("muchos")]["engram-local"] == 1, "determinismo: los archivos vacios no desplazan al que tiene uso")
-        entradas_original = _entradas
-        azar = random.Random(7)
-        try:
-            for variante in range(4):
-                def barajada(directorio: str) -> Iterator[str]:
-                    nombres_ = list(entradas_original(directorio))
-                    if variante == 0:
-                        nombres_.reverse()
-                    else:
-                        azar.shuffle(nombres_)
-                    return iter(nombres_)
-                globals()["_entradas"] = barajada
-                check(json.dumps(medir(str(bots), str(hist), alias, 48, ahora), sort_keys=True) == referencia, "determinismo: el resultado no depende del orden de enumeracion")
-        finally:
-            globals()["_entradas"] = entradas_original
+def _propiedad_salida_valida_y_estable() -> int:
+    """Para cualquier entrada la salida es valida y estable, sin excepcion."""
+    import random
 
-        # --- propiedad: para cualquier entrada la salida es valida y estable
+    rnd = random.Random(11)
+    comprobaciones = 0
+    t = _Taller()
+    try:
+        t.bot("p")
         fragmentos = [b"[", b"]", b"{", b"}", b'"tool_use"', b'"type":"assistant"', b"\n", b"\x00", b"\xff", b'"', b"\\", b" ", b"9" * 50,
-                      evento(ahora - 5, "mcp__engram__mem_save").encode("utf-8")]
-        crear_bot("propiedad")
-        azar = random.Random(11)
-        for i in range(150):
-            linea = b"".join(azar.choice(fragmentos) for _ in range(azar.randint(1, 60)))
-            escribir("propiedad", linea * azar.choice([1, 1, 30]), "a.jsonl")
+                      t.evento(0.1).encode("utf-8")]
+        for _ in range(120):
+            linea = b"".join(rnd.choice(fragmentos) for _ in range(rnd.randint(1, 60)))
+            t.sesion("p", linea * rnd.choice([1, 1, 30]))
             try:
-                fp = medir_bot("propiedad", str(bots / "propiedad"), str(hist), alias, 48, ahora)
-                vale = isinstance(fp["engram-local"], int) and fp["engram-local"] >= 0 and isinstance(fp["parcial"], bool)
-                fq = medir_bot("propiedad", str(bots / "propiedad"), str(hist), alias, 48, ahora)
+                a = t.medir("p")
+                b = t.medir("p")
+                valido = isinstance(a["engram-local"], int) and a["engram-local"] >= 0 and isinstance(a["parcial"], bool) and a == b
             except Exception:
-                vale = False
-                fq = {}
-            check(vale and fp == fq, "propiedad: toda entrada da una salida valida y estable, sin excepcion")
+                valido = False
+            _exige(valido, "toda entrada da una salida valida y estable, sin excepcion")
+            comprobaciones += 1
+    finally:
+        t.cerrar()
+    return comprobaciones
 
-        # --- errores de categoria cerrada y privacidad de stderr en el proceso real
-        if completas:
-            script = str(Path(__file__).resolve())
-            r = subprocess.run([sys.executable, "-I", script, "--bots", str(bots), "--historial", str(hist), "--maquina", "prueba"], capture_output=True, timeout=300)
-            texto = (r.stdout + r.stderr).decode("utf-8", "replace")
-            check(r.returncode in (0, 1, 2) and r.stderr == b"", "privacidad: con corpus hostil el proceso termina limpio y sin nada en stderr")
-            check("Traceback" not in texto and str(base) not in texto and script not in texto and sentinela not in texto, "privacidad: ni rutas, ni traceback, ni contenido en la salida")
-            for args, esperado in (
-                (["--bots", str(base / "no-existe"), "--historial", str(hist)], "FAIL: raiz_bots_invalida"),
-                (["--bots", str(bots), "--historial", str(base / "no-existe")], "FAIL: raiz_historial_invalida"),
-                (["--bots", str(base / "bots-enlace"), "--historial", str(hist)], "FAIL: raiz_bots_invalida"),
-                (["--bots", str(bots), "--historial", str(base / "hist-enlace")], "FAIL: raiz_historial_invalida"),
-                (["--bots", str(bots), "--historial", str(hist), "--maquina", "vm\n"], "FAIL: argumento_invalido"),
-                (["--bots", str(bots), "--historial", str(hist), "--horas", "nan"], "FAIL: argumento_invalido"),
-                (["--horas"], "FAIL: argumento_invalido"),
-            ):
-                r = subprocess.run([sys.executable, "-I", script] + args, capture_output=True, timeout=60)
-                check(r.returncode == 1 and r.stdout == b"" and r.stderr.decode("utf-8", "replace").strip() == esperado, f"errores cerrados: {esperado}")
-    check(not PATRON_BOT.fullmatch("../x") and PATRON_BOT.fullmatch("director-docucobro") is not None, "nombres de bot confinados")
 
-    if completas:
-        fuente_total = Path(__file__).read_text(encoding="utf-8")
-        mutantes = [
-            ('PATRON_BOT.fullmatch(nombre) is None or not es_directorio_real(ruta)', 'not es_directorio_real(ruta)'),
-            ('PATRON_BOT = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")', 'PATRON_BOT = re.compile(r".*")'),
-            ('    if not es_directorio_real(carpeta):\n        return res', '    if not os.path.isdir(carpeta):\n        return res'),
-            ('not _stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_size == 0', 'st.st_size == 0'),
-            ('elif _stat.S_ISREG(st.st_mode) and os.path.splitext', 'elif os.path.splitext'),
-            ('                if nombre.startswith(".") or nombre in IGNORAR_CODIGO', '                if os.path.islink(ruta):\n                    pass\n                if nombre.startswith(".") or nombre in IGNORAR_CODIGO'),
-            ('    if not es_directorio_real(historial):\n        raise ValueError("raiz_historial_invalida")', '    if not os.path.isdir(historial):\n        raise ValueError("raiz_historial_invalida")'),
-            ('        if len(nombres) > tope:', '        if len(nombres) > tope * 1000:'),
-            ('    if len(candidatos) > TOPE_ARCHIVOS:\n        res["parcial"] = True\n        candidatos = candidatos[:TOPE_ARCHIVOS]', '    if len(candidatos) > TOPE_ARCHIVOS:\n        res["parcial"] = True'),
-            ('pedir = min(BLOQUE, TOPE_BYTES_ARCHIVO - leidos, estado.bytes_restantes)', 'pedir = min(BLOQUE, TOPE_BYTES_ARCHIVO - leidos)'),
-            ('    return sorted(nombres)', '    return nombres'),
-            ('                    descartando = False  # termina', '                    descartando = descartando  # termina'),
-            ('    except Exception:  # incluye RecursionError', '    except ValueError:  # incluye RecursionError'),
-            ('    if not profundidad_aceptable(linea):\n        return 0, {}\n', ''),
-            ('    return "\\n".join(lineas)', '    return "\\n".join(lineas) + historial'),
-        ]
-        inicio_m = fuente_total.index("        mutantes = [")
-        fin_m = fuente_total.index("        vivos: List[str] = []")
-        fuente = fuente_total[:inicio_m] + fuente_total[fin_m:]  # los mutantes no se buscan a si mismos
-        vivos: List[str] = []
-        for viejo, nuevo in mutantes:
-            check(fuente.count(viejo) == 1, "autoprueba: cada mutante debe aplicarse una sola vez")
-            espacio: Dict[str, object] = {"__name__": "mutante", "__file__": str(Path(__file__).resolve())}
-            try:
-                exec(compile(fuente.replace(viejo, nuevo, 1), "mutante", "exec"), espacio)
-                espacio["ejecutar_pruebas"](False)  # type: ignore[operator]
-                vivos.append(viejo[:40])
-            except Exception:
-                checks += 1
-        check(not vivos, "autoprueba: todo mutante de los controles debe matar alguna prueba")
-    return checks
+def _prueba_proceso_real() -> int:
+    """Corpus hostil y errores de categoria cerrada en el proceso real, stderr incluido."""
+    import subprocess
+
+    script = str(Path(__file__).resolve())
+    comprobaciones = 0
+    t = _Taller()
+    try:
+        t.bot("uno")
+        t.bot("dos")
+        os.symlink(str(t.hist), str(t.base / "hist-enlace"))
+        os.symlink(str(t.bots), str(t.base / "bots-enlace"))
+        corpus = {
+            "corchetes_abiertos_y_cerrados.jsonl": b"[" * 1500 + b'"tool_use"' + b"]" * 1500 + b"\n",
+            "corchetes_sin_cerrar.jsonl": b"[" * 1100 + b"tool_use" + b"\n",
+            "objetos_anidados.jsonl": b'{"a":' * 5000 + b'"tool_use"' + b"}" * 5000 + b"\n",
+            "binario_y_numero_enorme.jsonl": b"\xff\xfe tool_use \x00\x00\n" + b'{"type":"assistant","tool_use":' + b"9" * 400000 + b"}\n",
+            "linea_gigante.jsonl": b"x" * (3 * 1024 * 1024) + t.evento(0.1, relleno=SENTINELA).encode("utf-8"),
+            "hora_ilegible.jsonl": json.dumps({"type": "assistant", "timestamp": SENTINELA, "message": {"content": [{"type": "tool_use", "name": "mcp__engram__mem_save"}]}}).encode("utf-8") + b"\n",
+        }
+        for nombre, contenido in corpus.items():
+            t.sesion("uno", contenido, nombre)
+        t.sesion("dos", t.evento(1))
+        r = subprocess.run([sys.executable, "-I", script, "--bots", str(t.bots), "--historial", str(t.hist), "--maquina", "prueba"], capture_output=True, timeout=300)
+        texto = (r.stdout + r.stderr).decode("utf-8", "replace")
+        _exige(r.returncode in (0, 1, 2) and r.stderr == b"", "con el corpus hostil el proceso termina limpio y sin nada en stderr")
+        _exige("Traceback" not in texto and str(t.base) not in texto and script not in texto and SENTINELA not in texto, "ni rutas ni traceback ni contenido en la salida")
+        comprobaciones += 2
+        casos = (
+            (["--bots", str(t.base / "no-existe"), "--historial", str(t.hist)], "FAIL: raiz_bots_invalida"),
+            (["--bots", str(t.bots), "--historial", str(t.base / "no-existe")], "FAIL: raiz_historial_invalida"),
+            (["--bots", str(t.base / "bots-enlace"), "--historial", str(t.hist)], "FAIL: raiz_bots_invalida"),
+            (["--bots", str(t.bots), "--historial", str(t.base / "hist-enlace")], "FAIL: raiz_historial_invalida"),
+            (["--bots", str(t.bots), "--historial", str(t.base / "hist-enlace") + "/"], "FAIL: raiz_historial_invalida"),
+            (["--bots", str(t.bots), "--historial", str(t.base / "hist-enlace") + "//."], "FAIL: raiz_historial_invalida"),
+            (["--bots", str(t.bots), "--historial", str(t.hist), "--maquina", "vm\n"], "FAIL: argumento_invalido"),
+            (["--bots", str(t.bots), "--historial", str(t.hist), "--maquina", "/otra/ruta"], "FAIL: argumento_invalido"),
+            (["--bots", str(t.bots), "--historial", str(t.hist), "--horas", "nan"], "FAIL: argumento_invalido"),
+            (["--horas"], "FAIL: argumento_invalido"),
+        )
+        for args, esperado in casos:
+            r = subprocess.run([sys.executable, "-I", script] + args, capture_output=True, timeout=60)
+            _exige(r.returncode == 1 and r.stdout == b"" and r.stderr.decode("utf-8", "replace").strip() == esperado, f"errores cerrados: {esperado}")
+            comprobaciones += 1
+        # ruta relativa: la carpeta de historial se busca con la ruta absoluta del bot
+        t.sesion("dos", t.evento(1) + t.evento(1, "mcp__codebase__search_graph"), "b.jsonl")
+        r = subprocess.run([sys.executable, "-I", script, "--bots", "bots", "--historial", "hist", "--json"], capture_output=True, timeout=60, cwd=str(t.base))
+        datos = json.loads(r.stdout.decode("utf-8")) if r.returncode in (0, 1, 2) else {}
+        dos = [b for b in datos.get("bots", []) if b["bot"] == "dos"]
+        _exige(bool(dos) and dos[0]["engram-local"] == 2 and dos[0]["sin_historial"] is False, "una ruta relativa de bots encuentra el historial del bot")
+        comprobaciones += 1
+    finally:
+        t.cerrar()
+    return comprobaciones
+
+
+def ejecutar_pruebas() -> int:
+    """Todas las pruebas; devuelve el numero de comprobaciones."""
+    comprobaciones = 0
+    _exige(mcp_de_herramienta("mcp__engram__mem_save", ALIAS_PRUEBA) == "engram-local", "alias exacto de engram")
+    _exige(mcp_de_herramienta("mcp__plugin_engram_engram__mem_search", ALIAS_PRUEBA) == "engram-local", "alias del plugin de engram")
+    _exige(mcp_de_herramienta("mcp__codebase-memory-mcp__search_graph", ALIAS_PRUEBA) == "codebase", "alias exacto de codebase")
+    for falso in ("mcp__engram-cloud__mem_save", "mcp__engramx__mem_save", "mcp__codebase2__x", "mcp__Engram__mem_save", "engram", "mcp__engram", "mcp__engram__mem_save\n", 7, None):
+        _exige(mcp_de_herramienta(falso, ALIAS_PRUEBA) is None, "un nombre parecido no cuenta")
+    comprobaciones += 12
+    for nombre, prueba in CONTROLES.items():
+        prueba()
+        comprobaciones += 1
+    comprobaciones += _propiedad_monotonia()
+    comprobaciones += _propiedad_salida_valida_y_estable()
+    comprobaciones += _prueba_proceso_real()
+    comprobaciones += prueba_meta_cada_control_falla_si_se_altera_el_archivo()
+    return comprobaciones
+
+
+def _ejecutar_control(nombre: str) -> int:
+    """Corre una sola prueba de control: 0 pasa, 3 falla por asercion, 4 falla por otra excepcion."""
+    if nombre not in CONTROLES:
+        raise ValueError("argumento_invalido")
+    try:
+        CONTROLES[nombre]()
+    except AssertionError:
+        print("FALLO_ASERCION")
+        return 3
+    except Exception:
+        print("FALLO_EXCEPCION")
+        return 4
+    print("OK")
+    return 0
 
 
 def main(argv: List[str]) -> int:
     sys.tracebacklimit = 0
     try:
+        if "--prueba-control" in argv:
+            return _ejecutar_control(_argumento(argv, "--prueba-control", ""))
         if "--test" in argv:
             try:
                 n = ejecutar_pruebas()
             except AssertionError as exc:  # mensajes fijos de las propias pruebas
                 print(f"FAIL: prueba: {exc}", file=sys.stderr)
                 return 1
-            print(f"PASS: medir_uso_bots verifico {n}/{n} comprobaciones (conteo canonico, ventana, privacidad, confinamiento, determinismo, robustez).")
+            print(f"PASS: medir_uso_bots verifico {n}/{n} comprobaciones (conteo canonico, ventana, privacidad, confinamiento, determinismo, robustez, parcial monotono).")
             return 0
         return ejecutar(argv)
     except ValueError as exc:
         codigo = str(exc) if str(exc) in CODIGOS_ERROR else "error_interno"
-    except BaseException:  # noqa: B902  (nada debe filtrar mensaje, traceback ni ruta)
+    except BaseException:  # CTRL-errores_cerrados
         codigo = "error_interno"
     try:
         print(f"FAIL: {codigo}", file=sys.stderr)

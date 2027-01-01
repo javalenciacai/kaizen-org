@@ -11,10 +11,12 @@ Plantilla de texto para el `SOUL.md` de un bot permanente al que `python3 script
 > 4. Al cerrar lo duradero, `mem_save` (decisiones con su porqué, causas raíz, restricciones reales; nada de secretos).
 > 5. Si un MCP no responde, decláralo con el motivo y repórtalo como fricción.
 
+Este primer paso **no sustituye** la obligación de un worker de consultar engram **y** codebase al empezar (con `index_repository`) ni su línea de evidencia de uso: es el mínimo de un bot permanente que no recibe un brief.
+
 ## Línea de evidencia (en el reporte o el acta)
 
 `engram: <n> consultas y <n> guardados · codebase: <n> consultas, índice del worktree <sí|no|no aplica (<motivo>)>`
 
 ## Cómo se comprueba
 
-`python3 scripts/medir_uso_bots.py --horas 48 --maquina <alias>` en cada máquina: sale con código 1 mientras algún bot tenga brecha. Solo lee nombres de herramienta y conteos del historial local de Claude Code; los bots de otros harness salen `sin_historial` y se miden con el panel MCP del plugin `kaizen-method`.
+`python3 scripts/medir_uso_bots.py --horas 48 --maquina <alias>` en cada máquina: sale con código 1 mientras algún bot tenga brecha. Solo lee nombres de herramienta y conteos del historial local de Claude Code (la ventana la decide la hora de cada evento; un resultado `parcial` indica que algún tope o descarte pudo ocultar un evento y no es una brecha concluyente; salida 2 = parcial sin brechas concluyentes); los bots de otros harness salen `sin_historial` y se miden con el panel MCP del plugin `kaizen-method`.

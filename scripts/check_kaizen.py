@@ -711,6 +711,8 @@ ELEMENTOS_USO_MCP = (
      ("**no aplica con motivo**", "`codebase`", "`engram`", "**por separado**", "`worker_done`", "acta")),
     ("FLUJO-Y-COMPUERTAS.md", SECCION_USO_MCP, "indisponibilidad", "**MCP no disponible:**",
      ("declara", "motivo", "fricci\u00f3n", "**Bloque C**")),
+    ("FLUJO-Y-COMPUERTAS.md", SECCION_USO_MCP, "bot_con_brecha", "**Bot con brecha:**",
+     ("scripts/medir_uso_bots.py", "**primer paso**", "`mem_context`", "`index_repository`", "plantillas/arranque-bot.md", "**Bloque C**")),
     ("ROLES.md", SECCION_ROLES_USO, "roles", "Usan siempre engram y codebase",
      ("`index_repository`", "`mem_context`", "`search_graph`", "`trace_path`", "antes de explorar con `grep`", "`mem_save`", "`worker_done`", "**no aplica con motivo**",
       "no est\u00e1 disponible")),
@@ -1050,6 +1052,10 @@ def run_in_memory_tests() -> int:
 
     uso_ok = _armar_uso()
     check(not check_uso_mcp(uso_ok), "In-memory test failed: uso_mcp rules rejected")
+    check(
+        any("[uso_mcp:bot_con_brecha]" in v for v in check_uso_mcp({**uso_ok, "FLUJO-Y-COMPUERTAS.md": uso_ok["FLUJO-Y-COMPUERTAS.md"].replace("**Bot con brecha:**", "**Otra cosa:**")})),
+        "In-memory test failed: la regla del bot con brecha puede desaparecer sin que el verificador lo note",
+    )
     for ruta_u, sec_u, clave_u, ancla_u, marcas_u in ELEMENTOS_USO_MCP:
         for marca_u in marcas_u:
             malo_u = dict(uso_ok)
@@ -1454,6 +1460,12 @@ def run_in_memory_tests() -> int:
     check(any("[catalog:release]" in v for v in check_plugin_catalog(man, cat(["0.2.5"]))), "In-memory test failed: missing release not detected")
     check(any("[catalog:order]" in v for v in check_plugin_catalog(man, cat(["0.2.5", "0.3.0"]))), "In-memory test failed: wrong order not detected")
     check(any("[catalog:duplicate]" in v for v in check_plugin_catalog(man, cat(["0.3.0", "0.3.0"]))), "In-memory test failed: duplicate not detected")
+
+    if str(Path(__file__).resolve().parent) not in sys.path:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import medir_uso_bots  # noqa: E402  (mismo directorio; import local por diseno)
+
+    checks += medir_uso_bots.ejecutar_pruebas()
 
     return checks
 

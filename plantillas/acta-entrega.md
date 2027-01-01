@@ -32,6 +32,7 @@ estado: LISTO_PARA_VALIDACION | PARCIAL | BLOQUEADO · item: <referencia-del-ite
 
 - **Nombres de tests del diff:** `cumplen` | `no aplica (sin tests nuevos ni modificados)` — cada nombre describe la funcionalidad o el atributo de calidad que prueba, sin número, orden, ronda ni nombre de función interna, y su título coincide con lo que el cuerpo comprueba (lista aquí cualquier excepción y su motivo).
 - **Evidencia de uso de engram y codebase:** `engram: <n> consultas y <n> guardados · codebase: <n> consultas, índice del worktree <sí|no>` (si una herramienta no aplica porque no hay código o contexto aplicable, `engram: no aplica (<motivo>)` o `codebase: no aplica (<motivo>)`, por separado; si un MCP no estuvo disponible, el motivo).
+- **Índice de grafo del worktree:** `indice de grafo: eliminado` | `indice de grafo: no aplica (<motivo>)` (eliminado con `delete_project` antes de retirar el worktree; no aplica si no indexaste un worktree efímero).
 
 ## 5. Riesgos, supuestos o pendientes
 

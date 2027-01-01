@@ -668,7 +668,8 @@ REGLAS_TEMPORALES = (
             "Ciclo de vida del \u00edndice de grafo por worktree ef\u00edmero",
             "`delete_project`",
             "**antes** de eliminar el worktree",
-            "`detect_changes`",
+            "`detect_changes` recibe un solo proyecto",
+            "**verifica con `git` en ese worktree**",
             "\u00edndices hu\u00e9rfanos",
             "**escala como propuesta a Bloque C**",
             "`indice de grafo: eliminado|no aplica`",
@@ -722,7 +723,7 @@ ELEMENTOS_USO_MCP = (
     ("plantillas/acta-entrega.md", SECCION_ACTA_CHECKS, "acta", "**Evidencia de uso de engram y codebase:**",
      ("`engram: no aplica (<motivo>)`", "`codebase: no aplica (<motivo>)`", "por separado", "no estuvo disponible")),
     ("plantillas/brief.md", SECCION_BRIEF_CIERRE, "brief_indice_grafo", "L\u00ednea `indice de grafo: eliminado|no aplica`",
-     ("`delete_project`", "**antes** de eliminar el worktree", "`detect_changes`", "`worker_done`")),
+     ("`delete_project`", "**antes** de eliminar el worktree", "`detect_changes` recibe un solo proyecto", "`git` en ese worktree", "`worker_done`")),
     ("plantillas/acta-entrega.md", SECCION_ACTA_CHECKS, "acta_indice_grafo", "**\u00cdndice de grafo del worktree:**",
      ("`indice de grafo: eliminado`", "`indice de grafo: no aplica (<motivo>)`", "`delete_project`")),
 )
@@ -1006,7 +1007,7 @@ def run_in_memory_tests() -> int:
         ],
         "indice_grafo_efimero": [
             "**Ciclo de vida del \u00edndice de grafo por worktree ef\u00edmero:** se elimina con `delete_project` **antes** de eliminar el worktree",
-            "se prefiere `detect_changes`; sobre 50 \u00edndices hu\u00e9rfanos se **escala como propuesta a Bloque C**; el cierre incluye `indice de grafo: eliminado|no aplica`",
+            "`detect_changes` recibe un solo proyecto, el diff local se **verifica con `git` en ese worktree**; sobre 50 \u00edndices hu\u00e9rfanos se **escala como propuesta a Bloque C**; el cierre incluye `indice de grafo: eliminado|no aplica`",
         ],
     }
     flujo_ok = "\n".join(l for ls in cuerpos.values() for l in ls)

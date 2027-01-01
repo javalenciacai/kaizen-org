@@ -6,7 +6,7 @@ La herramienta de grafo de código que el método exige guarda un índice por ca
 
 ## Qué cambia para quien opera el método
 
-Quien indexa un worktree efímero elimina ese índice (`delete_project` del MCP de grafo) al cerrar la tarea, antes de eliminar el worktree. Conviene indexar solo el repositorio base y consultar los cambios del worktree con `detect_changes`, en lugar de indexar cada worktree de validación.
+Quien indexa un worktree efímero elimina ese índice (`delete_project` del MCP de grafo) al cerrar la tarea, antes de eliminar el worktree. Conviene indexar solo el repositorio base para lectura y estructura, sin indexar cada worktree de validación. El diff local de un worktree objetivo se verifica con `git` en ese worktree, porque `detect_changes` recibe un solo proyecto y no ve los cambios sin commit de otro directorio.
 
 El diagnóstico diario de recursos mide el tamaño total de la caché de índices y cuántos índices no tienen worktree vivo. Si supera un umbral (por ejemplo, más de 5 GB o más de 50 huérfanos) lo escala como propuesta a Bloque C, porque la limpieza automática de índices ajenos requiere decisión del Owner.
 

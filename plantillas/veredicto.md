@@ -4,6 +4,7 @@ veredicto: GO|NO-GO · juez: <identidad/familia> · head: <sha40|sha256:64hex>
 - **Rama evaluada:** `<rama>` · **Head evaluado:** `<sha40>`
 - **Base evaluada:** `<rama-base>` (`<sha40-base>`)
 - **Temporales propios eliminados:** `sí` / `no`
+- **Config del repo base:** `config del repo base: limpia` | `config del repo base: corregida` (`git config --get core.worktree` del checkout base vacío tras tu verificación; si usaste un árbol temporal, solo con `git worktree add` o clon independiente).
 - **Línea 2:** en blanco por defecto; insertar `cierra: <referencia-veredicto-previo>` solo al levantar o cerrar un `NO-GO` anterior (§3 de [FLUJO-Y-COMPUERTAS.md](../FLUJO-Y-COMPUERTAS.md)).
 - **Entradas auditadas:** diff/`head` exacto + criterios del brief + checks deterministas reproducidos por el juez (cero conversación del autor).
 

@@ -99,10 +99,12 @@ CODIGOS_ERROR = (
     "raiz_bots_invalida",
     "raiz_historial_invalida",
     "alias_invalidos",
+    "acceso_invalido",
     "error_interno",
 )
 
 _leer = os.read  # punto de inyeccion de las pruebas (nunca se sustituye en produccion)
+_lstat_os = os.lstat  # punto de inyeccion de las pruebas (nunca se sustituye en produccion)
 
 
 def _entradas(directorio: str) -> Iterator[str]:
@@ -113,20 +115,30 @@ def _entradas(directorio: str) -> Iterator[str]:
 
 
 def listar_nombres(directorio: str, tope: int) -> Optional[List[str]]:
-    """Nombres ordenados, o None si el directorio excede el tope (conjunto desconocido)."""
+    """Nombres ordenados, o None si el directorio excede el tope o no se puede listar (conjunto desconocido)."""
     nombres: List[str] = []
-    for nombre in _entradas(directorio):
-        nombres.append(nombre)
-        if len(nombres) > tope:  # CTRL-tope_entradas
-            return None
+    try:
+        for nombre in _entradas(directorio):
+            nombres.append(nombre)
+            if len(nombres) > tope:  # CTRL-tope_entradas
+                return None
+    except OSError:
+        return None
     return sorted(nombres)  # CTRL-orden
 
 
-def _lstat(ruta: str) -> Optional[os.stat_result]:
+def _estado(ruta: str) -> Tuple[Optional[os.stat_result], bool]:
+    """(lstat, acceso_denegado): una ruta inexistente es (None, False); un error de acceso es (None, True)."""
     try:
-        return os.lstat(ruta)
+        return _lstat_os(ruta), False
+    except (FileNotFoundError, NotADirectoryError):
+        return None, False
     except OSError:
-        return None
+        return None, True
+
+
+def _lstat(ruta: str) -> Optional[os.stat_result]:
+    return _estado(ruta)[0]
 
 
 def es_directorio_real(ruta: str) -> bool:
@@ -224,10 +236,12 @@ def profundidad_aceptable(linea: bytes) -> bool:
 def contar_linea(linea: bytes, alias: Dict[str, str], desde: float, hasta: float) -> Tuple[int, Dict[str, int], bool]:
     """(eventos de herramienta en ventana, conteo por MCP canonico, descartada).
 
-    `descartada` es True si la linea contenia `tool_use` y no pudo evaluarse (anidado excesivo,
-    JSON invalido u hora ilegible): pudo ocultar un evento, asi que el resultado es parcial.
+    Se cuenta por ESTRUCTURA del JSON decodificado (un bloque `tool_use` dentro de un mensaje
+    `assistant`), nunca por subcadena literal: un JSON valido puede escribir `tool_use` con
+    escapes. `descartada` es True si la linea no pudo evaluarse (anidado excesivo, JSON invalido
+    u hora ilegible en un evento): pudo ocultar un evento, asi que el resultado es parcial.
     """
-    if b"tool_use" not in linea:
+    if not linea.strip():  # CTRL-filtro_estructural
         return 0, {}, False
     if not profundidad_aceptable(linea):  # CTRL-profundidad
         return 0, {}, True
@@ -239,20 +253,20 @@ def contar_linea(linea: bytes, alias: Dict[str, str], desde: float, hasta: float
         contenido = mensaje.get("content") if isinstance(mensaje, dict) else None
         if not isinstance(contenido, list):
             return 0, {}, False
+        bloques = [b for b in contenido if isinstance(b, dict) and b.get("type") == "tool_use"]
+        if not bloques:
+            return 0, {}, False
         t = _hora(obj.get("timestamp"))
         if t is None:
             return 0, {}, True
         if t < desde or t > hasta:  # CTRL-ventana
             return 0, {}, False
-        total = 0
         cuentas: Dict[str, int] = {}
-        for bloque in contenido:
-            if isinstance(bloque, dict) and bloque.get("type") == "tool_use":
-                total += 1
-                mcp = mcp_de_herramienta(bloque.get("name"), alias)
-                if mcp:
-                    cuentas[mcp] = cuentas.get(mcp, 0) + 1
-        return total, cuentas, False
+        for bloque in bloques:
+            mcp = mcp_de_herramienta(bloque.get("name"), alias)
+            if mcp:
+                cuentas[mcp] = cuentas.get(mcp, 0) + 1
+        return len(bloques), cuentas, False
     except Exception:  # incluye RecursionError y MemoryError: la linea se descarta sin rastro
         return 0, {}, True  # CTRL-descarte_json
 
@@ -390,7 +404,10 @@ def tiene_codigo(carpeta: str) -> Optional[bool]:
             if vistas > TOPE_ENTRADAS_CODIGO:
                 return None  # CTRL-codigo_incierto
             ruta = os.path.join(actual, nombre)
-            st = _lstat(ruta)
+            st, denegado = _estado(ruta)
+            if denegado:
+                incierto = True  # CTRL-acceso_codigo
+                continue
             if st is None:
                 continue
             if _stat.S_ISDIR(st.st_mode):  # CTRL-confinamiento_codigo_dir
@@ -425,6 +442,10 @@ def medir_bot(nombre: str, ruta_bot: str, historial: str, alias: Dict[str, str],
         "omitidos_antiguos": 0,
     }
     carpeta = os.path.join(historial, carpeta_historial(ruta_bot))
+    _st_carpeta, denegado = _estado(carpeta)
+    if denegado:
+        res["parcial"] = True  # CTRL-acceso_historial
+        return res
     if not es_directorio_real(carpeta):
         return res
     res["sin_historial"] = False
@@ -441,7 +462,7 @@ def medir_bot(nombre: str, ruta_bot: str, historial: str, alias: Dict[str, str],
         if st is None or not archivo_regular_unico(st):
             res["parcial"] = True  # un .jsonl rechazado pudo ocultar eventos
             continue
-        if st.st_size == 0:
+        if st.st_size == 0:  # CTRL-vacios
             continue
         if st.st_mtime < desde - MARGEN_MTIME_S:  # CTRL-antiguedad
             res["omitidos_antiguos"] = int(res["omitidos_antiguos"]) + 1  # type: ignore[call-overload]
@@ -482,8 +503,13 @@ def medir(bots_dir: str, historial: str, alias: Dict[str, str], horas: float, ah
         raise ValueError("raiz_bots_invalida")
     estado = Estado()
     for nombre in nombres:
+        if PATRON_BOT.fullmatch(nombre) is None:  # CTRL-nombre_bot_filtro
+            continue
         ruta = os.path.join(bots_dir, nombre)
-        if PATRON_BOT.fullmatch(nombre) is None or not es_directorio_real(ruta):  # CTRL-nombre_bot_filtro
+        _st_bot, denegado = _estado(ruta)
+        if denegado:
+            raise ValueError("acceso_invalido")  # CTRL-acceso_denegado
+        if not es_directorio_real(ruta):
             continue
         fila = medir_bot(nombre, ruta, historial, alias, horas, ahora, estado)
         fila["brechas"] = brechas(fila)
@@ -545,7 +571,7 @@ def ejecutar(argv: List[str]) -> int:
 # altera el archivo REAL en un subproceso y exige que la prueba del control falle por una asercion.
 # ---------------------------------------------------------------------------------------------
 
-ALIAS_PRUEBA = {"codebase-memory-mcp": "codebase", "codebase": "codebase", "engram": "engram-local", "plugin_engram_engram": "engram-local", "engram-bot": "engram-local"}
+ALIAS_PRUEBA = {"codebase-memory-mcp": "codebase", "codebase": "codebase", "engram": "engram-local", "plugin_engram_engram": "engram-local", "engram-bot": "engram-local"}  # CTRL-alias_engram_bot
 SENTINELA = "SENTINELA-PRIVADA-" + "123"
 
 
@@ -669,6 +695,11 @@ def c_tope_de_archivos_sobre_el_conjunto_ordenado(t: _Taller) -> None:
     with _Topes(TOPE_ARCHIVOS=2):
         f = t.medir("b")
     _exige(f["engram-local"] == 2 and f["parcial"] is True, "el tope de archivos corta sobre el orden alfabetico y marca parcial")
+    for n in ("c.jsonl",):
+        os.remove(str(t.carpeta("b") / n))
+    with _Topes(TOPE_ARCHIVOS=2):
+        g = t.medir("b")
+    _exige(g["engram-local"] == 2 and g["parcial"] is False, "con exactamente el tope de archivos no hay parcial")
 
 
 @_con_taller
@@ -738,12 +769,15 @@ def c_anidado_excesivo_se_descarta_sin_excepcion(t: _Taller) -> None:
 
 
 @_con_taller
-def c_json_invalido_con_tool_use_marca_parcial(t: _Taller) -> None:
+def c_linea_no_parseable_marca_parcial(t: _Taller) -> None:
     t.bot("b")
     t.sesion("b", b'{"type":"assistant","tool_use":\n')
     _exige(t.medir("b")["parcial"] is True, "una linea con tool_use que no se puede parsear marca parcial")
     t.sesion("b", b"esto no es json\n")
-    _exige(t.medir("b")["parcial"] is False, "una linea ajena a las herramientas no marca parcial")
+    _exige(t.medir("b")["parcial"] is True, "una linea que no es JSON pudo ser un evento danado y marca parcial")
+    t.sesion("b", b'\n  \n{"type":"user","message":{"content":"x"}}\n{"type":"assistant","message":{"content":[{"type":"text"}]}}\n')
+    f = t.medir("b")
+    _exige(f["parcial"] is False and f["engram-local"] == 0, "lineas en blanco, de usuario o sin herramientas no marcan parcial")
 
 
 @_con_taller
@@ -759,6 +793,11 @@ def c_archivo_truncado_tras_el_listado_marca_parcial(t: _Taller) -> None:
     _exige(leer_archivo(str(p), previo, ALIAS_PRUEBA, 0, 9e18, Estado())[2] is True, "un archivo vaciado tras el listado marca parcial")
     p.write_bytes(uno[:30])
     _exige(leer_archivo(str(p), previo, ALIAS_PRUEBA, 0, 9e18, Estado())[2] is True, "un truncamiento tras unos pocos bytes marca parcial")
+    completo = uno + t.evento(2).encode("utf-8")
+    p.write_bytes(completo[:-1])
+    _exige(leer_archivo(str(p), previo, ALIAS_PRUEBA, 0, 9e18, Estado())[2] is True, "un truncamiento de un solo byte marca parcial")
+    p.write_bytes(completo)
+    _exige(leer_archivo(str(p), previo, ALIAS_PRUEBA, 0, 9e18, Estado())[2] is False, "un archivo integro no marca parcial")
 
 
 @_con_taller
@@ -789,6 +828,10 @@ def c_tope_de_entradas_no_cuenta_nada_y_marca_parcial(t: _Taller) -> None:
         _exige(listar_nombres(str(t.carpeta("b")), 3) is None, "una carpeta con mas entradas que el tope es desconocida")
         f = t.medir("b")
     _exige(f["parcial"] is True and f["engram-local"] == 0 and brechas(f) == ["parcial"], "sobre el tope de entradas no se cuenta nada y la brecha no es concluyente")
+    with _Topes(TOPE_ENTRADAS=5):
+        _exige(listar_nombres(str(t.carpeta("b")), 5) == sorted(f"s{n}.jsonl" for n in range(5)), "con exactamente el tope de entradas la carpeta se lista completa")
+        g = t.medir("b")
+    _exige(g["parcial"] is False and g["engram-local"] == 5, "con exactamente el tope de entradas no hay parcial")
 
 
 @_con_taller
@@ -973,6 +1016,107 @@ def c_la_salida_no_emite_rutas_ni_contenido(t: _Taller) -> None:
     _exige(SENTINELA not in salida and "Bash" not in salida, "la salida no contiene argumentos ni otras herramientas")
 
 
+@_con_taller
+def c_ventana_incluye_ambos_extremos(t: _Taller) -> None:
+    hora = "2027-01-02T03:04:05.000Z"
+    instante = _hora(hora)
+    linea = json.dumps({"type": "assistant", "timestamp": hora, "message": {"content": [{"type": "tool_use", "name": "mcp__engram__mem_save"}]}}).encode("utf-8")
+    _exige(instante is not None, "la hora de prueba es legible")
+    inicio = contar_linea(linea, ALIAS_PRUEBA, instante, instante + 100)  # type: ignore[operator]
+    fin = contar_linea(linea, ALIAS_PRUEBA, instante - 100, instante)  # type: ignore[operator]
+    _exige(inicio[0] == 1 and fin[0] == 1, "un evento justo en el inicio o en el fin de la ventana cuenta")
+    _exige(contar_linea(linea, ALIAS_PRUEBA, instante + 0.001, instante + 100)[0] == 0, "un evento apenas antes del inicio no cuenta")  # type: ignore[operator]
+    _exige(contar_linea(linea, ALIAS_PRUEBA, instante - 100, instante - 0.001)[0] == 0, "un evento apenas despues del fin no cuenta")  # type: ignore[operator]
+
+
+@_con_taller
+def c_archivos_vacios_no_consumen_el_tope(t: _Taller) -> None:
+    t.bot("b")
+    for n in range(5):
+        t.sesion("b", b"", f"a{n}.jsonl")
+    t.sesion("b", t.evento(1), "z.jsonl")
+    with _Topes(TOPE_ARCHIVOS=2):
+        f = t.medir("b")
+    _exige(f["engram-local"] == 1 and f["parcial"] is False, "los archivos vacios no ocupan el tope de archivos ni se leen")
+
+
+@_con_taller
+def c_evento_con_escape_unicode_se_cuenta_por_estructura(t: _Taller) -> None:
+    t.bot("b")
+    hora = datetime.fromtimestamp(t.ahora - 60, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    escapado = ('{"type":"assistant","timestamp":"%s","message":{"content":[{"type":"tool\\u005fuse","name":"mcp__engram__x"}]}}\n' % hora).encode("utf-8")
+    _exige(b"tool_use" not in escapado, "la linea de prueba no contiene la subcadena literal")
+    t.sesion("b", escapado)
+    f = t.medir("b")
+    _exige(f["engram-local"] == 1 and f["parcial"] is False, "un tool_use escrito con escapes unicode se cuenta por estructura")
+
+
+@_con_taller
+def c_acceso_denegado_no_es_exito(t: _Taller) -> None:
+    t.bot("b")
+    t.sesion("b", t.evento(1))
+    original = globals()["_lstat_os"]
+    objetivo = str(t.bots / "b")
+
+    def sin_permiso(ruta: str) -> os.stat_result:
+        if str(ruta) == objetivo:
+            raise PermissionError(13, "sin permiso")
+        return original(ruta)
+
+    globals()["_lstat_os"] = sin_permiso
+    try:
+        try:
+            medir(str(t.bots), str(t.hist), ALIAS_PRUEBA, 48, t.ahora)
+        except ValueError as exc:
+            _exige(str(exc) == "acceso_invalido", "un error de acceso al listar bots es un error de categoria cerrada")
+        else:
+            raise AssertionError("un error de acceso a la carpeta de un bot no puede dar exito con cero filas")
+    finally:
+        globals()["_lstat_os"] = original
+    if hasattr(os, "geteuid") and os.geteuid() != 0:
+        os.chmod(str(t.bots), 0o444)
+        try:
+            try:
+                medir(str(t.bots), str(t.hist), ALIAS_PRUEBA, 48, t.ahora)
+            except ValueError as exc:
+                _exige(str(exc) == "acceso_invalido", "una raiz de bots sin permiso de busqueda es un error de categoria cerrada")
+            else:
+                raise AssertionError("una raiz de bots sin permiso de busqueda no puede dar exito con cero filas")
+        finally:
+            os.chmod(str(t.bots), 0o755)
+
+
+@_con_taller
+def c_acceso_denegado_al_historial_o_al_codigo_marca_parcial(t: _Taller) -> None:
+    t.bot("b")
+    t.sesion("b", t.evento(1))
+    (t.bots / "b" / "sub").mkdir()
+    original = globals()["_lstat_os"]
+    carpeta = str(t.carpeta("b"))
+    sub = str(t.bots / "b" / "sub")
+
+    def sin_permiso(ruta: str) -> os.stat_result:
+        if str(ruta) in (carpeta, sub):
+            raise PermissionError(13, "sin permiso")
+        return original(ruta)
+
+    globals()["_lstat_os"] = sin_permiso
+    try:
+        f = t.medir("b")
+        g = tiene_codigo(str(t.bots / "b"))
+    finally:
+        globals()["_lstat_os"] = original
+    _exige(f["parcial"] is True and f["engram-local"] == 0, "un historial sin permiso marca parcial y no cuenta nada")
+    _exige(g is None, "una carpeta de codigo sin permiso deja el codigo desconocido")
+
+
+def c_alias_del_manifiesto_reconoce_cada_servidor() -> None:
+    real = cargar_alias(Path(__file__).resolve().parent.parent / "plugin" / "kaizen-method" / "mcps-obligatorios.json")
+    _exige(real == ALIAS_PRUEBA, "los alias de prueba son exactamente los del manifiesto de MCP obligatorios")
+    for servidor, canonico in (("engram-bot", "engram-local"), ("plugin_engram_engram", "engram-local"), ("engram", "engram-local"), ("codebase", "codebase"), ("codebase-memory-mcp", "codebase")):
+        _exige(mcp_de_herramienta(f"mcp__{servidor}__x", real) == canonico, f"el servidor {servidor} se reconoce")
+
+
 def c_toda_excepcion_sale_como_codigo_fijo() -> None:
     import contextlib
     import io
@@ -1007,7 +1151,7 @@ CONTROLES: Dict[str, Callable[[], None]] = {
     "linea_sobre_el_tope_se_descarta_completa": c_linea_sobre_el_tope_se_descarta_completa,
     "fin_de_linea_descartada_reanuda_la_lectura": c_fin_de_linea_descartada_reanuda_la_lectura,
     "anidado_excesivo_se_descarta_sin_excepcion": c_anidado_excesivo_se_descarta_sin_excepcion,
-    "json_invalido_con_tool_use_marca_parcial": c_json_invalido_con_tool_use_marca_parcial,
+    "linea_no_parseable_marca_parcial": c_linea_no_parseable_marca_parcial,
     "archivo_truncado_tras_el_listado_marca_parcial": c_archivo_truncado_tras_el_listado_marca_parcial,
     "orden_de_enumeracion_no_cambia_el_resultado": c_orden_de_enumeracion_no_cambia_el_resultado,
     "tope_de_entradas_no_cuenta_nada_y_marca_parcial": c_tope_de_entradas_no_cuenta_nada_y_marca_parcial,
@@ -1023,6 +1167,12 @@ CONTROLES: Dict[str, Callable[[], None]] = {
     "raiz_normalizada_sin_enlaces_ni_barra_final": c_raiz_normalizada_sin_enlaces_ni_barra_final,
     "raiz_inexistente_es_un_error": c_raiz_inexistente_es_un_error,
     "la_salida_no_emite_rutas_ni_contenido": c_la_salida_no_emite_rutas_ni_contenido,
+    "ventana_incluye_ambos_extremos": c_ventana_incluye_ambos_extremos,
+    "archivos_vacios_no_consumen_el_tope": c_archivos_vacios_no_consumen_el_tope,
+    "evento_con_escape_unicode_se_cuenta_por_estructura": c_evento_con_escape_unicode_se_cuenta_por_estructura,
+    "acceso_denegado_no_es_exito": c_acceso_denegado_no_es_exito,
+    "acceso_denegado_al_historial_o_al_codigo_marca_parcial": c_acceso_denegado_al_historial_o_al_codigo_marca_parcial,
+    "alias_del_manifiesto_reconoce_cada_servidor": c_alias_del_manifiesto_reconoce_cada_servidor,
     "toda_excepcion_sale_como_codigo_fijo": c_toda_excepcion_sale_como_codigo_fijo,
 }
 
@@ -1039,6 +1189,17 @@ def _mutaciones() -> List[Tuple[str, List[Tuple[str, str]]]]:
         ("ventana_no_se_amplia_ni_se_reduce", [(m("ventana_horas"), "desde = ahora - horas * 3600 * 2")]),
         ("ventana_no_se_amplia_ni_se_reduce", [(m("ventana_horas"), "desde = ahora - horas * 1800")]),
         ("evento_futuro_no_cuenta", [(m("futuro"), "hasta = ahora + 10 ** 9")]),
+        ("ventana_incluye_ambos_extremos", [(m("ventana"), "if t <= desde or t > hasta:")]),
+        ("ventana_incluye_ambos_extremos", [(m("ventana"), "if t < desde or t >= hasta:")]),
+        ("archivos_vacios_no_consumen_el_tope", [(m("vacios"), "if False:")]),
+        ("evento_con_escape_unicode_se_cuenta_por_estructura", [(m("filtro_estructural"), "if b\"tool_use\" not in linea:")]),
+        ("acceso_denegado_no_es_exito", [(m("acceso_denegado"), "pass")]),
+        ("acceso_denegado_al_historial_o_al_codigo_marca_parcial", [(m("acceso_historial"), "pass")]),
+        ("acceso_denegado_al_historial_o_al_codigo_marca_parcial", [(m("acceso_codigo"), "pass")]),
+        ("alias_del_manifiesto_reconoce_cada_servidor", [(m("alias_engram_bot"), "ALIAS_PRUEBA = {\"codebase-memory-mcp\": \"codebase\", \"codebase\": \"codebase\", \"engram\": \"engram-local\", \"plugin_engram_engram\": \"engram-local\"}")]),
+        ("tope_de_archivos_sobre_el_conjunto_ordenado", [(m("tope_archivos"), "if len(candidatos) >= TOPE_ARCHIVOS:")]),
+        ("tope_de_entradas_no_cuenta_nada_y_marca_parcial", [(m("tope_entradas"), "if len(nombres) >= tope:")]),
+        ("archivo_truncado_tras_el_listado_marca_parcial", [(m("truncamiento"), "if leidos + 1 < previo.st_size:")]),
         ("ultima_linea_sin_salto_de_linea", [(m("ultima_linea"), "if False:")]),
         ("linea_cortada_por_el_tope_no_se_cuenta", [(m("final_sin_eof"), "if True:")]),
         ("tope_de_archivos_sobre_el_conjunto_ordenado", [(m("tope_archivos"), "if False:")]),
@@ -1047,7 +1208,7 @@ def _mutaciones() -> List[Tuple[str, List[Tuple[str, str]]]]:
         ("linea_sobre_el_tope_se_descarta_completa", [(m("linea_gigante"), "if False:")]),
         ("fin_de_linea_descartada_reanuda_la_lectura", [(m("fin_linea_descartada"), "descartando = True")]),
         ("anidado_excesivo_se_descarta_sin_excepcion", [(m("profundidad"), "if False:")]),
-        ("json_invalido_con_tool_use_marca_parcial", [(m("descarte_json"), "return 0, {}, False")]),
+        ("linea_no_parseable_marca_parcial", [(m("descarte_json"), "return 0, {}, False")]),
         ("archivo_truncado_tras_el_listado_marca_parcial", [(m("truncamiento"), "if False:")]),
         ("orden_de_enumeracion_no_cambia_el_resultado", [(m("orden"), "return nombres")]),
         ("tope_de_entradas_no_cuenta_nada_y_marca_parcial", [(m("tope_entradas"), "if False:")]),
@@ -1060,7 +1221,7 @@ def _mutaciones() -> List[Tuple[str, List[Tuple[str, str]]]]:
         ("codigo_enlazado_no_exige_codebase", [(m("confinamiento_codigo_archivo"), "elif os.path.splitext(nombre)[1].lower() in EXT_CODIGO:")]),
         ("codigo_desconocido_por_tope_es_parcial", [(m("codigo_incierto"), "return False")]),
         ("nombre_de_bot_con_gramatica_positiva_completa", [(m("nombre_bot"), "PATRON_BOT = re.compile(r\".*\")")]),
-        ("nombre_de_bot_con_gramatica_positiva_completa", [(m("nombre_bot_filtro"), "if not es_directorio_real(ruta):")]),
+        ("nombre_de_bot_con_gramatica_positiva_completa", [(m("nombre_bot_filtro"), "if False:")]),
         ("alias_de_maquina_con_gramatica_positiva_completa", [(m("alias_maquina"), "PATRON_MAQUINA = re.compile(r\".*\")")]),
         ("alias_de_maquina_con_gramatica_positiva_completa", [(m("alias_maquina_validacion"), "if False:")]),
         ("raiz_normalizada_sin_enlaces_ni_barra_final", [(m("confinamiento_raiz"), "if False:"), (m("confinamiento_componentes"), "if False:")]),
@@ -1098,13 +1259,17 @@ def prueba_meta_cada_control_falla_si_se_altera_el_archivo() -> int:
     fuente = propio.read_text(encoding="utf-8")
     comprobaciones = 0
     cubiertos = set()
+    manifiesto = propio.parent.parent / "plugin" / "kaizen-method" / "mcps-obligatorios.json"
     with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "scripts").mkdir()
+        (Path(tmp) / "plugin" / "kaizen-method").mkdir(parents=True)
+        (Path(tmp) / "plugin" / "kaizen-method" / "mcps-obligatorios.json").write_bytes(manifiesto.read_bytes())
         for nombre in CONTROLES:
             codigo, salida = _ejecutar_control_en_subproceso(str(propio), nombre)
             _exige(codigo == 0 and salida == "OK", f"el control pasa sobre el archivo sin alterar: {nombre}")
             comprobaciones += 1
         for i, (nombre, cambios) in enumerate(_mutaciones()):
-            alterado = Path(tmp) / f"alterado_{i}.py"
+            alterado = Path(tmp) / "scripts" / f"alterado_{i}.py"
             alterado.write_text(_alterar(fuente, cambios), encoding="utf-8")
             codigo, salida = _ejecutar_control_en_subproceso(str(alterado), nombre)
             _exige(codigo == 3 and salida == "FALLO_ASERCION", f"el control falla por una asercion al alterar el archivo: {nombre} ({codigo}, {salida[:40]})")

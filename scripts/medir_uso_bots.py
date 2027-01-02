@@ -393,25 +393,33 @@ def carpeta_historial(ruta_bot: str) -> str:
     return re.sub(r"[^A-Za-z0-9-]", "-", ruta_bot)
 
 
-def tiene_codigo(carpeta: str) -> Optional[bool]:
-    """True si hay un archivo regular de codigo; False si no; None si los topes impidieron concluir.
+def recorrer_codigo(carpeta: str) -> Tuple[Optional[bool], bool]:
+    """(codigo, truncado): recorre SIEMPRE todo el arbol del bot, sin retorno temprano.
 
-    Sin enlaces; recorrido en anchura con nombres ordenados, de modo que es determinista. Un
-    acceso denegado en cualquier carpeta o entrada del arbol del bot (tambien en las carpetas
-    que no se recorren) es el error cerrado `acceso_invalido`, nunca un codigo desconocido.
+    `codigo` es True si hay un archivo regular de codigo; False si no; None si un tope impidio
+    concluir y no se encontro ninguno. `truncado` es True solo si un tope explicito (entradas de
+    una carpeta, entradas vistas o profundidad) corto el recorrido: el resultado es parcial.
+    Sin enlaces; anchura con nombres ordenados (determinista). Como el recorrido no se corta al
+    encontrar el primer archivo de codigo, un acceso denegado en CUALQUIER carpeta o entrada del
+    arbol (tambien en las carpetas que no se recorren) es el error cerrado `acceso_invalido`.
     """
     vistas = 0
-    incierto = False
+    encontrado = False
+    truncado = False
     pendientes: List[Tuple[str, int]] = [(carpeta, 0)]
     while pendientes:
         actual, nivel = pendientes.pop(0)
         nombres = listar_nombres(actual, TOPE_ENTRADAS_CODIGO, True)
         if nombres is None:
-            return None  # CTRL-codigo_incierto
+            truncado = True  # CTRL-codigo_incierto
+            continue
+        agotado = False
         for nombre in nombres:
             vistas += 1
             if vistas > TOPE_ENTRADAS_CODIGO:
-                return None  # CTRL-codigo_incierto
+                truncado = True  # CTRL-codigo_incierto
+                agotado = True
+                break
             ruta = os.path.join(actual, nombre)
             st, denegado = _estado(ruta)
             if denegado:
@@ -423,12 +431,19 @@ def tiene_codigo(carpeta: str) -> Optional[bool]:
                     listar_nombres(ruta, TOPE_ENTRADAS_CODIGO, True)  # CTRL-acceso_ignoradas
                     continue
                 if nivel + 1 > TOPE_PROFUNDIDAD_CODIGO:
-                    incierto = True
+                    truncado = True
                     continue
                 pendientes.append((ruta, nivel + 1))
             elif _stat.S_ISREG(st.st_mode) and os.path.splitext(nombre)[1].lower() in EXT_CODIGO:  # CTRL-confinamiento_codigo_archivo
-                return True
-    return None if incierto else False
+                encontrado = True  # CTRL-recorrido_completo
+        if agotado:
+            break
+    return (True if encontrado else (None if truncado else False)), truncado
+
+
+def tiene_codigo(carpeta: str) -> Optional[bool]:
+    """True si hay codigo indexable; False si no; None si los topes impidieron concluir."""
+    return recorrer_codigo(carpeta)[0]
 
 
 def es_parcial(fila: Dict[str, object]) -> bool:
@@ -446,10 +461,13 @@ def medir_bot(nombre: str, ruta_bot: str, historial: str, alias: Dict[str, str],
         "eventos": 0,
         "codebase": 0,
         "engram-local": 0,
-        "codigo": tiene_codigo(ruta_bot),
+        "codigo": None,
         "parcial": False,
         "omitidos_antiguos": 0,
     }
+    res["codigo"], truncado_codigo = recorrer_codigo(ruta_bot)
+    if truncado_codigo:
+        res["parcial"] = True
     carpeta = os.path.join(historial, carpeta_historial(ruta_bot))
     _st_carpeta, denegado = _estado(carpeta)
     if denegado:
@@ -1176,6 +1194,149 @@ def c_acceso_denegado_en_cualquier_nivel_del_arbol_de_bots(t: _Taller) -> None:
     _exige(len(medir(str(t.bots), str(t.hist), ALIAS_PRUEBA, 48, t.ahora)) == 1, "con los permisos restaurados se mide el bot")
 
 
+def _referencia_codigo(raiz: str) -> bool:
+    """Recorrido de referencia independiente: hay algun archivo de codigo bajo la raiz."""
+    for _dir, _dirs, archivos in os.walk(raiz, followlinks=False):
+        for a in archivos:
+            if os.path.splitext(a)[1].lower() in EXT_CODIGO:
+                return True
+    return False
+
+
+def _arboles_completos(profundidad: int, nombres: Tuple[str, ...]) -> Iterator[Dict[str, object]]:
+    """Tabla completa de arboles: cada nombre puede faltar, ser un archivo de codigo, un archivo de texto o una carpeta con un arbol menor."""
+    import itertools
+
+    if profundidad <= 0:
+        yield {}
+        return
+    hijos = list(_arboles_completos(profundidad - 1, nombres)) if profundidad > 1 else [{}]
+    opciones: List[object] = [None, "c", "t"] + hijos
+    for combo in itertools.product(range(len(opciones)), repeat=len(nombres)):
+        yield {n: opciones[i] for n, i in zip(nombres, combo) if opciones[i] is not None}
+
+
+def _arbol_aleatorio(rnd: "random.Random", profundidad: int, nombres: Tuple[str, ...]) -> Dict[str, object]:
+    arbol: Dict[str, object] = {}
+    for n in nombres:
+        e = rnd.randint(0, 4 if profundidad > 1 else 3)
+        if e == 1:
+            arbol[n] = "c"
+        elif e == 2:
+            arbol[n] = "t"
+        elif e == 3:
+            arbol[n] = {}
+        elif e == 4:
+            arbol[n] = _arbol_aleatorio(rnd, profundidad - 1, nombres)
+    return arbol
+
+
+def _crear_arbol(raiz: Path, spec: Dict[str, object]) -> List[Tuple[Path, int]]:
+    """Crea el arbol; devuelve (carpeta, numero de entradas) de cada carpeta, raiz incluida."""
+    carpetas: List[Tuple[Path, int]] = []
+
+    def rec(ruta: Path, s: Dict[str, object]) -> None:
+        ruta.mkdir(exist_ok=True)
+        for nombre, v in s.items():
+            if v == "c":
+                (ruta / (nombre + ".py")).write_text("x = 1\n", encoding="utf-8")
+            elif v == "t":
+                (ruta / (nombre + ".txt")).write_text("x\n", encoding="utf-8")
+            else:
+                rec(ruta / nombre, v)  # type: ignore[arg-type]
+        carpetas.append((ruta, len(os.listdir(str(ruta)))))
+
+    rec(raiz, spec)
+    return carpetas
+
+
+def _medir_arbol(t: _Taller) -> List[Dict[str, object]]:
+    return medir(str(t.bots), str(t.hist), ALIAS_PRUEBA, 48, t.ahora)
+
+
+def _resultado_o_error(t: _Taller) -> object:
+    try:
+        return _medir_arbol(t)
+    except ValueError as exc:
+        return str(exc)
+
+
+def _con_denegado_inyectado(t: _Taller, carpeta: Path, modo: int) -> object:
+    """Mide con un fallo de acceso inyectado como lo daria el sistema: 0o000 niega el listado y 0o444 niega las entradas."""
+    original_lstat = globals()["_lstat_os"]
+    original_entradas = globals()["_entradas"]
+    objetivo = str(carpeta)
+
+    def lstat_denegado(r: str) -> os.stat_result:
+        if os.path.dirname(str(r)) == objetivo:
+            raise PermissionError(13, "sin permiso")
+        return original_lstat(r)
+
+    def entradas_denegadas(d: str) -> Iterator[str]:
+        if str(d) == objetivo:
+            raise PermissionError(13, "sin permiso")
+        return original_entradas(d)
+
+    if modo == 0o000:
+        globals()["_entradas"] = entradas_denegadas
+    else:
+        globals()["_lstat_os"] = lstat_denegado
+    try:
+        return _resultado_o_error(t)
+    finally:
+        globals()["_lstat_os"] = original_lstat
+        globals()["_entradas"] = original_entradas
+
+
+def _con_denegado_real(t: _Taller, carpeta: Path, modo: int) -> object:
+    os.chmod(str(carpeta), modo)
+    try:
+        return _resultado_o_error(t)
+    finally:
+        os.chmod(str(carpeta), 0o755)
+
+
+def c_recorrido_completo_detecta_el_acceso_denegado_en_cualquier_posicion() -> None:
+    """Tabla completa de arboles pequenos y arboles aleatorios con semilla fija: un directorio denegado
+    (0000 y 0444) en cada posicion posible, antes o despues del primer archivo de codigo, da siempre
+    `acceso_invalido`; sin denegado el resultado iguala a un recorrido de referencia independiente.
+    Con permisos reales solo sin privilegios (como root el sistema no niega el acceso): se omiten de forma explicita."""
+    import random
+    import shutil
+
+    es_root = hasattr(os, "geteuid") and os.geteuid() == 0
+    rnd = random.Random(2027)
+    arboles: List[Dict[str, object]] = list(_arboles_completos(2, ("a", "z")))
+    arboles += [_arbol_aleatorio(rnd, 3, ("a", "m", "z")) for _ in range(120)]
+    t = _Taller()
+    try:
+        for spec in arboles:
+            raiz = t.bots / "b"
+            carpetas = _crear_arbol(raiz, spec)
+            try:
+                esperado = _referencia_codigo(str(raiz))
+                limpio = _medir_arbol(t)
+                _exige(len(limpio) == 1 and limpio[0]["codigo"] is esperado and tiene_codigo(str(raiz)) is esperado, "sin denegado el resultado iguala al recorrido de referencia")
+                for carpeta, entradas in carpetas:
+                    for modo in (0o000, 0o444):
+                        detectable = modo == 0o000 or entradas > 0
+                        r = _con_denegado_inyectado(t, carpeta, modo)
+                        if detectable:
+                            _exige(r == "acceso_invalido", "un acceso denegado en cualquier carpeta del arbol da acceso_invalido, aunque haya codigo antes o despues")
+                        else:
+                            _exige(r == limpio, "una carpeta vacia sin permiso de busqueda no tiene nada que negar")
+                        if not es_root and rnd.random() < 0.08:
+                            r = _con_denegado_real(t, carpeta, modo)
+                            if detectable:
+                                _exige(r == "acceso_invalido", "con permisos reales un acceso denegado en cualquier carpeta da acceso_invalido")
+                            else:
+                                _exige(r == limpio, "con permisos reales una carpeta vacia sin busqueda no cambia el resultado")
+            finally:
+                shutil.rmtree(str(raiz), ignore_errors=True)
+    finally:
+        t.cerrar()
+
+
 def c_alias_del_manifiesto_reconoce_cada_servidor() -> None:
     real = cargar_alias(Path(__file__).resolve().parent.parent / "plugin" / "kaizen-method" / "mcps-obligatorios.json")
     _exige(real == ALIAS_PRUEBA, "los alias de prueba son exactamente los del manifiesto de MCP obligatorios")
@@ -1239,6 +1400,7 @@ CONTROLES: Dict[str, Callable[[], None]] = {
     "acceso_denegado_no_es_exito": c_acceso_denegado_no_es_exito,
     "acceso_denegado_al_historial_marca_parcial": c_acceso_denegado_al_historial_marca_parcial,
     "acceso_denegado_en_cualquier_nivel_del_arbol_de_bots": c_acceso_denegado_en_cualquier_nivel_del_arbol_de_bots,
+    "recorrido_completo_detecta_el_acceso_denegado_en_cualquier_posicion": c_recorrido_completo_detecta_el_acceso_denegado_en_cualquier_posicion,
     "alias_del_manifiesto_reconoce_cada_servidor": c_alias_del_manifiesto_reconoce_cada_servidor,
     "toda_excepcion_sale_como_codigo_fijo": c_toda_excepcion_sale_como_codigo_fijo,
 }
@@ -1265,6 +1427,9 @@ def _mutaciones() -> List[Tuple[str, List[Tuple[str, str]]]]:
         ("acceso_denegado_en_cualquier_nivel_del_arbol_de_bots", [(m("acceso_listado"), "return None")]),
         ("acceso_denegado_en_cualquier_nivel_del_arbol_de_bots", [(m("acceso_codigo"), "continue")]),
         ("acceso_denegado_en_cualquier_nivel_del_arbol_de_bots", [(m("acceso_ignoradas"), "pass")]),
+        ("recorrido_completo_detecta_el_acceso_denegado_en_cualquier_posicion", [(m("recorrido_completo"), "return True, False")]),
+        ("recorrido_completo_detecta_el_acceso_denegado_en_cualquier_posicion", [(m("acceso_codigo"), "continue")]),
+        ("recorrido_completo_detecta_el_acceso_denegado_en_cualquier_posicion", [(m("acceso_listado"), "return None")]),
         ("alias_del_manifiesto_reconoce_cada_servidor", [(m("alias_engram_bot"), "ALIAS_PRUEBA = {\"codebase-memory-mcp\": \"codebase\", \"codebase\": \"codebase\", \"engram\": \"engram-local\", \"plugin_engram_engram\": \"engram-local\"}")]),
         ("tope_de_archivos_sobre_el_conjunto_ordenado", [(m("tope_archivos"), "if len(candidatos) >= TOPE_ARCHIVOS:")]),
         ("tope_de_entradas_no_cuenta_nada_y_marca_parcial", [(m("tope_entradas"), "if len(nombres) >= tope:")]),
@@ -1288,7 +1453,7 @@ def _mutaciones() -> List[Tuple[str, List[Tuple[str, str]]]]:
         ("apertura_exige_la_identidad_del_listado", [(m("identidad_archivo"), "misma = True")]),
         ("codigo_enlazado_no_exige_codebase", [(m("confinamiento_codigo_dir"), "if os.path.isdir(ruta):")]),
         ("codigo_enlazado_no_exige_codebase", [(m("confinamiento_codigo_archivo"), "elif os.path.splitext(nombre)[1].lower() in EXT_CODIGO:")]),
-        ("codigo_desconocido_por_tope_es_parcial", [(m("codigo_incierto"), "return False")]),
+        ("codigo_desconocido_por_tope_es_parcial", [(m("codigo_incierto"), "truncado = False")]),
         ("nombre_de_bot_con_gramatica_positiva_completa", [(m("nombre_bot"), "PATRON_BOT = re.compile(r\".*\")")]),
         ("nombre_de_bot_con_gramatica_positiva_completa", [(m("nombre_bot_filtro"), "if False:")]),
         ("alias_de_maquina_con_gramatica_positiva_completa", [(m("alias_maquina"), "PATRON_MAQUINA = re.compile(r\".*\")")]),
@@ -1496,6 +1661,20 @@ def _prueba_proceso_real() -> int:
                 finally:
                     os.chmod(str(destino), 0o755)
                 _exige(r.returncode == 1 and r.stdout == b"" and r.stderr.decode("utf-8", "replace").strip() == "FAIL: acceso_invalido", f"por linea de comandos un acceso denegado ({modo:o}) es el error cerrado y no da filas")
+                comprobaciones += 1
+        if not (hasattr(os, "geteuid") and os.geteuid() == 0):
+            hondo = t.base / "robots2" / "b" / "sub" / "hondo"
+            hondo.mkdir(parents=True)
+            (t.base / "robots2" / "b" / "a.py").write_text("x=1\n", encoding="utf-8")
+            (hondo / "z.py").write_text("x=1\n", encoding="utf-8")
+            (t.base / "log2").mkdir()
+            for destino, modo in ((t.base / "robots2" / "b" / "sub", 0o000), (hondo, 0o444), (hondo, 0o000)):
+                os.chmod(str(destino), modo)
+                try:
+                    r = subprocess.run([sys.executable, "-I", script, "--bots", str(t.base / "robots2"), "--historial", str(t.base / "log2"), "--json"], capture_output=True, timeout=60)
+                finally:
+                    os.chmod(str(destino), 0o755)
+                _exige(r.returncode == 1 and r.stdout == b"" and r.stderr.decode("utf-8", "replace").strip() == "FAIL: acceso_invalido", f"por linea de comandos un acceso denegado ({modo:o}) posterior al primer archivo de codigo es el error cerrado")
                 comprobaciones += 1
         # ruta relativa: la carpeta de historial se busca con la ruta absoluta del bot
         t.sesion("dos", t.evento(1) + t.evento(1, "mcp__codebase__search_graph"), "b.jsonl")

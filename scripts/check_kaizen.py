@@ -20,6 +20,8 @@ Optional flags keep default semantics unchanged when omitted:
   - `--check-workflow <ruta>`: preflight of a CI workflow file (UTF-8/LF/no BOM, root
     trigger `on:`, root `jobs:` with at least one job and `runs-on:` or `uses:` in each job)
     to catch silent truncations that leave a repository without a CI gate.
+  - `--check-repo-config <ruta>`: falla si el `core.worktree` del checkout base apunta a una ruta
+    inexistente o dentro de un directorio temporal (FLUJO-Y-COMPUERTAS.md, higiene de temporales).
   - `--check-wip <abiertos> [--excepcion]`: un solo PR abierto por repositorio
     (FLUJO-Y-COMPUERTAS.md §6): exit 0 solo con 0 abiertos o con `--excepcion` declarada;
     las cifras las aporta quien ejecuta y repetir el argumento falla.
@@ -27,14 +29,16 @@ Optional flags keep default semantics unchanged when omitted:
 
 from __future__ import annotations
 
+import inspect
 import json
+import os
 import re
 import subprocess
 import sys
 import tempfile
 import unicodedata
 from pathlib import Path
-from typing import Dict, List, Optional, Pattern, Tuple
+from typing import Dict, List, Optional, Pattern, Tuple, Union
 from urllib.parse import unquote
 
 CANONICAL_VERDICT_LINE = (
@@ -711,6 +715,8 @@ ELEMENTOS_USO_MCP = (
      ("**no aplica con motivo**", "`codebase`", "`engram`", "**por separado**", "`worker_done`", "acta")),
     ("FLUJO-Y-COMPUERTAS.md", SECCION_USO_MCP, "indisponibilidad", "**MCP no disponible:**",
      ("declara", "motivo", "fricci\u00f3n", "**Bloque C**")),
+    ("FLUJO-Y-COMPUERTAS.md", SECCION_USO_MCP, "bot_con_brecha", "**Bot con brecha:**",
+     ("scripts/medir_uso_bots.py", "**primer paso**", "`mem_context`", "`index_repository`", "plantillas/arranque-bot.md", "**no sustituye**", "**Bloque C**")),
     ("ROLES.md", SECCION_ROLES_USO, "roles", "Usan siempre engram y codebase",
      ("`index_repository`", "`mem_context`", "`search_graph`", "`trace_path`", "antes de explorar con `grep`", "`mem_save`", "`worker_done`", "**no aplica con motivo**",
       "no est\u00e1 disponible")),
@@ -812,6 +818,213 @@ def check_uso_mcp(files: Dict[str, str]) -> List[str]:
             faltan = [m for m in marcas if not any(m in l for l in candidatas)] or list(marcas)
             out.append(f"[uso_mcp:{clave}] el elemento {ancla!r} de {ruta} pierde: {', '.join(faltan)}")
     return out
+
+
+# Linea de checklist `config del repo base` en las plantillas de cierre. Cada tupla:
+# (archivo, clave, ancla de la linea, marcas que deben estar en esa misma linea).
+ELEMENTOS_CONFIG_BASE = (
+    ("plantillas/acta-entrega.md", "acta_config_base", "**Config del repo base:**",
+     ("`config del repo base: limpia`", "`config del repo base: corregida`", "`git config --get core.worktree`", "`git worktree add`")),
+    ("plantillas/veredicto.md", "veredicto_config_base", "**Config del repo base:**",
+     ("`config del repo base: limpia`", "`config del repo base: corregida`", "`git config --get core.worktree`", "`git worktree add`")),
+    ("plantillas/brief.md", "brief_config_base", "L\u00ednea `config del repo base: limpia|corregida`",
+     ("`git config --get core.worktree`", "`git worktree add`", "`GIT_WORK_TREE`", "`--work-tree`", "`worker_done`")),
+)
+
+
+def check_config_base_plantillas(files: Dict[str, str]) -> List[str]:
+    """Acta, veredicto y brief deben conservar, en texto visible, la linea de checklist de la config del repo base."""
+    out: List[str] = []
+    for ruta, clave, ancla, marcas in ELEMENTOS_CONFIG_BASE:
+        texto = files.get(ruta)
+        if texto is None:
+            out.append(f"[config_base:{clave}] falta el archivo {ruta}")
+            continue
+        candidatas = [l for l in _texto_visible(texto).split("\n") if ancla in l]
+        if not candidatas:
+            out.append(f"[config_base:{clave}] {ruta} no tiene la linea {ancla!r} en texto visible")
+            continue
+        if not any(all(m in l for m in marcas) for l in candidatas):
+            faltan = [m for m in marcas if not any(m in l for l in candidatas)] or list(marcas)
+            out.append(f"[config_base:{clave}] la linea {ancla!r} de {ruta} pierde: {', '.join(faltan)}")
+    return out
+
+
+# Regla de FLUJO-Y-COMPUERTAS.md sobre la configuracion del repo base: un bloque visible e integro. Cada linea es
+# EXACTAMENTE su ancla mas sus clausulas; cualquier texto ajeno (negacion, relajacion, excepcion) la hace fallar.
+ELEMENTOS_REGLA_CONFIG_BASE = (
+    ("regla_config_base", "**Configuraci\u00f3n del repo base sin contaminar por \u00e1rboles temporales:**",
+     ("Un `core.worktree` que apunt\u00f3 a un temporal ya borrado rompi\u00f3 todo `git` y `gh` del base; la regla tiene cuatro cl\u00e1usulas:",)),
+    ("prohibicion_fijar_arbol", "**Prohibici\u00f3n:**",
+     ("Los \u00e1rboles temporales se obtienen solo con `git worktree add` o con un clon independiente; nunca se fija `core.worktree`, `GIT_WORK_TREE` ni `--work-tree` en el repo base.",)),
+    ("precheck_postcheck_vacio", "**Precheck y postcheck:**",
+     ("Antes de crear el \u00e1rbol temporal y antes de `worker_done`, el coordinador y cada worker ejecutan `git -C <ruta-del-base> config --get core.worktree` (un solo comando simple, sin sustituciones ni encadenados) y la salida debe ser vac\u00eda; si no, se quita la clave con `git -C <ruta-del-base> config --unset core.worktree` y se registra como fricci\u00f3n con su causa ra\u00edz.",)),
+    ("comprobacion_por_presencia", "**Comprobaci\u00f3n:**",
+     ("`python3 scripts/check_kaizen.py --check-repo-config <ruta-del-base>` falla ante la mera presencia de la clave `core.worktree` en `.git/config`, en `.git/config.worktree` o en la configuraci\u00f3n del repo com\u00fan, sea cual sea su valor.",)),
+    ("inclusiones_no_evaluadas", "**Alcance:**",
+     ("Las inclusiones (`include.path`, `includeIf`) no se eval\u00faan y se reportan como advertencia; el acta y el veredicto llevan la l\u00ednea `config del repo base: limpia|corregida`.",)),
+)
+
+
+def bloque_regla_config_base() -> List[str]:
+    """Lineas exactas del bloque de la regla, en orden (la primera es un elemento de lista; el resto, subelementos)."""
+    return [("- " if n == 0 else "  - ") + " ".join((a,) + tuple(c)) for n, (_k, a, c) in enumerate(ELEMENTOS_REGLA_CONFIG_BASE)]
+
+
+def _texto_visible(texto: str) -> str:
+    """Quita lo que no se ve: comentarios HTML (tambien multilinea) y bloques de codigo vallados."""
+    sin_comentarios = re.sub(r"<!--.*?(?:-->|\Z)", "", texto, flags=re.DOTALL)
+    salida: List[str] = []
+    vallado = False
+    for linea in sin_comentarios.split("\n"):
+        if FENCE_RE.match(linea):
+            vallado = not vallado
+            continue
+        if not vallado:
+            salida.append(linea)
+    return "\n".join(salida)
+
+
+def check_regla_config_base(flujo_text: str) -> List[str]:
+    """FLUJO-Y-COMPUERTAS.md debe tener, en texto visible, el bloque exacto de la regla del repo base, contiguo, y la
+    primera linea no vacia posterior debe ser un encabezado, un separador o el fin del archivo: cualquier otra cosa
+    (continuacion, parrafo, elemento) es una posible excepcion, separada o no por lineas en blanco."""
+    esperado = bloque_regla_config_base()
+    lineas = [l.rstrip() for l in _texto_visible(flujo_text).split("\n")]
+    for inicio in range(len(lineas) - len(esperado) + 1):
+        if lineas[inicio:inicio + len(esperado)] != esperado:
+            continue
+        posteriores = [l for l in lineas[inicio + len(esperado):] if l.strip()]
+        if posteriores and not (posteriores[0].startswith("#") or re.match(r"^-{3,}\s*$", posteriores[0])):
+            break
+        return []
+    return ["[config_base_regla:bloque] FLUJO-Y-COMPUERTAS.md no tiene el bloque visible e integro de la regla del repo base (comentado, recortado, con texto ajeno o seguido de algo que no sea un encabezado, un separador o el fin del archivo)"]
+
+
+def _entradas_de_plantillas(oculta: bool) -> Dict[str, str]:
+    base = {r: a + " " + " ".join(m) for r, _c, a, m in ELEMENTOS_CONFIG_BASE}
+    return {r: (f"<!--\n{l}\n-->\n" if oculta else l + "\n") for r, l in base.items()}
+
+
+# Todo verificador de regla o checklist de texto debe leer solo texto visible (`_texto_visible`). Cada elemento:
+# (verificador, entrada valida, entrada con la regla oculta en un comentario HTML). Un verificador nuevo se registra aqui.
+VERIFICADORES_DE_REGLA_TEXTO = (
+    (check_regla_config_base, lambda: "\n".join(bloque_regla_config_base()) + "\n", lambda: "<!--\n" + "\n".join(bloque_regla_config_base()) + "\n-->\n"),
+    (check_config_base_plantillas, lambda: _entradas_de_plantillas(False), lambda: _entradas_de_plantillas(True)),
+)
+
+
+def verificadores_sin_texto_visible(registro=VERIFICADORES_DE_REGLA_TEXTO) -> List[str]:
+    """Falla por cada verificador registrado que no pasa por `_texto_visible` (fuente) o que aprueba su regla oculta
+    en un comentario (comportamiento)."""
+    out: List[str] = []
+    for verificador, valida, oculta in registro:
+        nombre = verificador.__name__
+        if "_texto_visible(" not in inspect.getsource(verificador):
+            out.append(f"[texto_visible:{nombre}] el verificador lee el texto sin pasar por _texto_visible")
+        if verificador(valida()):
+            out.append(f"[texto_visible:{nombre}] el verificador rechaza su propia entrada valida")
+        if not verificador(oculta()):
+            out.append(f"[texto_visible:{nombre}] el verificador aprueba la regla oculta en un comentario")
+    return out
+
+
+_VARIABLES_GIT_HEREDADAS_PREFIJO = "GIT_"
+
+
+def entorno_git_aislado(neutro: str) -> Dict[str, str]:
+    """Entorno controlado para invocar git sin leer la config del repo base, del usuario ni del sistema: conserva solo
+    lo necesario para ejecutar, descarta toda GIT_* heredada y fija las de aislamiento."""
+    env = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "USERPROFILE", "SYSTEMROOT", "COMSPEC", "PATHEXT")}
+    env.update({
+        "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_SYSTEM": os.devnull, "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CEILING_DIRECTORIES": str(Path(neutro).parent), "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C",
+    })
+    return env
+
+
+class _EntornoGitAislado:
+    """Contexto de pruebas: directorio propio vacio y `os.environ` sin GIT_* heredada; al salir restaura y borra."""
+
+    def __enter__(self) -> Path:
+        self._tmp = tempfile.TemporaryDirectory(prefix="kaizen-aislado-")
+        self._previo = dict(os.environ)
+        for nombre in list(os.environ):
+            if nombre.startswith(_VARIABLES_GIT_HEREDADAS_PREFIJO):
+                del os.environ[nombre]
+        os.environ.update(entorno_git_aislado(self._tmp.name))
+        os.environ["HOME"] = os.environ["USERPROFILE"] = self._tmp.name
+        return Path(self._tmp.name)
+
+    def __exit__(self, *exc: object) -> None:
+        os.environ.clear()
+        os.environ.update(self._previo)
+        self._tmp.cleanup()
+
+
+def claves_de_config(archivo: Path, neutro: str, ejecutar=subprocess.run) -> Tuple[List[str], List[str]]:
+    """Nombres de clave de UN archivo, normalizados por git (`config --file --no-includes -z --name-only --list`, cwd
+    neutro, entorno aislado). Devuelve (claves, errores); todo fallo de lectura es un error, nunca una lista vacia."""
+    if not archivo.is_file() or not os.access(archivo, os.R_OK):
+        return [], [f"[repo_config:ilegible] no se puede leer {archivo.name}; no se puede verificar"]
+    try:
+        proc = ejecutar(["git", "config", "--file", str(archivo), "--no-includes", "-z", "--name-only", "--list"],
+                        cwd=neutro, env=entorno_git_aislado(neutro), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                        check=False, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return [], ["[repo_config:git_no_disponible] no se puede ejecutar `git`; la comprobacion no aprueba sin leer la configuracion"]
+    if proc.returncode != 0:
+        return [], [f"[repo_config:git_config_falla] `git config` fallo leyendo {archivo.name} (sintaxis invalida o ilegible); no se puede verificar"]
+    if proc.stdout and not proc.stdout.endswith(b"\0"):
+        return [], [f"[repo_config:salida_truncada] la salida de git para {archivo.name} no termina en su separador; no se puede verificar"]
+    try:
+        return [n.decode("utf-8") for n in proc.stdout.split(b"\0") if n], []
+    except UnicodeDecodeError:
+        return [], [f"[repo_config:git_config_falla] git devolvio un nombre que no es UTF-8 en {archivo.name}; no se puede verificar"]
+
+
+def _archivos_de_config(repo: Path) -> Tuple[List[Path], List[str]]:
+    """Archivos de configuracion propios: `.git/config` y `config.worktree`; si `.git` es un archivo, los del gitdir
+    y los del directorio comun que declara su `commondir`."""
+    punto_git = repo / ".git"
+    if punto_git.is_dir():
+        carpetas = [punto_git]
+    elif punto_git.is_file():
+        destino = next((l.split(":", 1)[1].strip() for l in punto_git.read_text(encoding="utf-8", errors="replace").splitlines() if l.startswith("gitdir:")), "")
+        if not destino:
+            return [], [f"[repo_config:git] {punto_git.name} no apunta a un gitdir"]
+        gitdir = Path(destino) if os.path.isabs(destino) else repo / destino
+        carpetas = [gitdir]
+        if (gitdir / "commondir").is_file():
+            comun = (gitdir / "commondir").read_text(encoding="utf-8", errors="replace").strip()
+            carpetas.append(Path(comun) if os.path.isabs(comun) else gitdir / comun)
+    else:
+        return [], [f"[repo_config:git] {repo} no es un checkout de git (sin .git)"]
+    archivos = [c / n for c in carpetas for n in ("config", "config.worktree") if (c / n).exists()]
+    if not any(a.name == "config" for a in archivos):
+        return [], [f"[repo_config:git] {repo} no es un checkout de git legible (sin config)"]
+    return archivos, []
+
+
+def check_repo_config(repo: Path, ejecutar=subprocess.run) -> Tuple[List[str], List[str]]:
+    """Contrato unico: falla si la clave `core.worktree` esta presente en cualquier config propia del repo base,
+    sea cual sea su valor. No interpreta rutas ni sigue inclusiones. Devuelve (violaciones, advertencias)."""
+    if not repo.is_dir():
+        return [f"[repo_config:ruta] {repo} no es un directorio"], []
+    archivos, errores = _archivos_de_config(repo)
+    if errores:
+        return errores, []
+    violaciones: List[str] = []
+    advertencias: List[str] = []
+    with tempfile.TemporaryDirectory(prefix="kaizen-cfg-") as neutro:
+        for archivo in archivos:
+            claves, fallos = claves_de_config(archivo, neutro, ejecutar)
+            violaciones.extend(fallos)
+            if "core.worktree" in claves:
+                violaciones.append(f"[repo_config:core_worktree_presente] `core.worktree` esta presente en {archivo.name}; quita la clave con `git config --unset core.worktree` y registra la friccion con su causa raiz")
+            if any(c == "include.path" or (c.startswith("includeif.") and c.endswith(".path")) for c in claves):
+                advertencias.append(f"[repo_config:inclusiones_no_evaluadas] {archivo.name} tiene `include.path` o `includeIf`: inclusiones no evaluadas, revisalas a mano")
+    return sorted(set(violaciones)), sorted(set(advertencias))
 
 
 def run_in_memory_tests() -> int:
@@ -1050,6 +1263,10 @@ def run_in_memory_tests() -> int:
 
     uso_ok = _armar_uso()
     check(not check_uso_mcp(uso_ok), "In-memory test failed: uso_mcp rules rejected")
+    check(
+        any("[uso_mcp:bot_con_brecha]" in v for v in check_uso_mcp({**uso_ok, "FLUJO-Y-COMPUERTAS.md": uso_ok["FLUJO-Y-COMPUERTAS.md"].replace("**Bot con brecha:**", "**Otra cosa:**")})),
+        "In-memory test failed: la regla del bot con brecha puede desaparecer sin que el verificador lo note",
+    )
     for ruta_u, sec_u, clave_u, ancla_u, marcas_u in ELEMENTOS_USO_MCP:
         for marca_u in marcas_u:
             malo_u = dict(uso_ok)
@@ -1330,10 +1547,12 @@ def run_in_memory_tests() -> int:
             validar_modos(valida) is None,
             f"In-memory test failed: valid mode combination rejected: {valida}",
         )
-    with tempfile.TemporaryDirectory() as tmp:
-        run_git(Path(tmp), ["init", "-q"])
+    with _EntornoGitAislado() as aislado_r:
+        tmp_r = aislado_r / "repo-resuelto"
+        tmp_r.mkdir()
+        run_git(tmp_r, ["init", "-q"])
         check(
-            get_repo_root(tmp) == Path(tmp).resolve(),
+            get_repo_root(str(tmp_r)) == tmp_r.resolve(),
             "In-memory test failed: --repo did not resolve to the target repository",
         )
 
@@ -1455,6 +1674,178 @@ def run_in_memory_tests() -> int:
     check(any("[catalog:order]" in v for v in check_plugin_catalog(man, cat(["0.2.5", "0.3.0"]))), "In-memory test failed: wrong order not detected")
     check(any("[catalog:duplicate]" in v for v in check_plugin_catalog(man, cat(["0.3.0", "0.3.0"]))), "In-memory test failed: duplicate not detected")
 
+    if str(Path(__file__).resolve().parent) not in sys.path:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import medir_uso_bots  # noqa: E402  (mismo directorio; import local por diseno)
+
+    checks += medir_uso_bots.ejecutar_pruebas()
+
+    # Plantillas: la linea de config del repo base no puede desaparecer ni perder sus marcas.
+    plantillas_ok = {
+        r: ancla + " " + " ".join(marcas) for r, _c, ancla, marcas in ELEMENTOS_CONFIG_BASE
+    }
+    check(not check_config_base_plantillas(plantillas_ok), "In-memory test failed: config_base template lines rejected")
+    for ruta_c, clave_c, ancla_c, marcas_c in ELEMENTOS_CONFIG_BASE:
+        check(
+            any(f"[config_base:{clave_c}]" in v for v in check_config_base_plantillas({**plantillas_ok, ruta_c: "sin linea"})),
+            f"In-memory test failed: config_base line {clave_c} can disappear unnoticed",
+        )
+        check(
+            any(f"[config_base:{clave_c}]" in v for v in check_config_base_plantillas({k: v for k, v in plantillas_ok.items() if k != ruta_c})),
+            f"In-memory test failed: config_base file {clave_c} can disappear unnoticed",
+        )
+        for marca_c in marcas_c:
+            check(
+                any(f"[config_base:{clave_c}]" in v for v in check_config_base_plantillas({**plantillas_ok, ruta_c: plantillas_ok[ruta_c].replace(marca_c, "")})),
+                f"In-memory test failed: config_base line {clave_c} accepted without {marca_c}",
+            )
+
+    # Checklist de plantillas: solo cuenta la linea visible; un comentario HTML o una valla de codigo no la dan.
+    plantillas_vis = _entradas_de_plantillas(False)
+    check(check_config_base_plantillas(plantillas_vis) == [], "In-memory test failed: a visible checklist line rejected")
+    for ruta_p, clave_p, ancla_p, marcas_p in ELEMENTOS_CONFIG_BASE:
+        linea_p = ancla_p + " " + " ".join(marcas_p)
+        check(any(f"[config_base:{clave_p}]" in v for v in check_config_base_plantillas({**plantillas_vis, ruta_p: f"<!-- {linea_p} -->\n"})), f"In-memory test failed: the checklist line of {clave_p} hidden in an inline HTML comment passed")
+        check(any(f"[config_base:{clave_p}]" in v for v in check_config_base_plantillas({**plantillas_vis, ruta_p: f"<!--\n{linea_p}\n-->\n"})), f"In-memory test failed: the checklist line of {clave_p} hidden in a multi-line HTML comment passed")
+        check(any(f"[config_base:{clave_p}]" in v for v in check_config_base_plantillas({**plantillas_vis, ruta_p: f"```\n{linea_p}\n```\n"})), f"In-memory test failed: the checklist line of {clave_p} inside a code fence passed")
+        check(check_config_base_plantillas({**plantillas_vis, ruta_p: f"<!-- nota -->\n{linea_p}\n"}) == [], f"In-memory test failed: an unrelated comment hid the visible checklist line of {clave_p}")
+    # Todo verificador de regla de texto pasa por el texto visible.
+    check(verificadores_sin_texto_visible() == [], "In-memory test failed: a rule verifier reads text without the visible-text function")
+
+    def _verificador_que_lee_crudo(texto: str) -> List[str]:
+        return [] if "**Prohibici\u00f3n:**" in texto else ["falta"]
+
+    check(
+        any("texto_visible" in v for v in verificadores_sin_texto_visible(((_verificador_que_lee_crudo, lambda: "**Prohibici\u00f3n:**", lambda: "<!-- **Prohibici\u00f3n:** -->"),))),
+        "In-memory test failed: a verifier that reads raw text was not detected",
+    )
+    # Comprobacion del repo base por presencia de la clave; cada prueba crea sus repos en su directorio aislado.
+    with _EntornoGitAislado() as aislado:
+        base_t = Path(os.path.realpath(aislado)) / "pruebas-config"
+        base_t.mkdir()
+        contador = [0]
+
+        def _repo(config: Optional[Union[str, bytes]], extra: Optional[Dict[str, Union[str, bytes]]] = None) -> Path:
+            contador[0] += 1
+            repo_b = base_t / f"repo-{contador[0]}"
+            (repo_b / ".git").mkdir(parents=True)
+            for nombre, datos in [("config", config), *(extra or {}).items()]:
+                if datos is not None:
+                    (repo_b / ".git" / nombre).write_bytes(datos if isinstance(datos, bytes) else datos.encode("utf-8"))
+            return repo_b
+
+        def _viol(repo_v: Path, ejecutar=subprocess.run) -> str:
+            return " ".join(check_repo_config(repo_v, ejecutar)[0])
+
+        check(entorno_git_aislado(str(base_t))["GIT_CONFIG_GLOBAL"] == os.devnull and not any(k.startswith("GIT_") and k not in entorno_git_aislado(str(base_t)) for k in os.environ), "In-memory test failed: the isolated git environment leaks config or GIT_* variables")
+        check(check_repo_config(_repo("[core]\n\tbare = false\n")) == ([], []), "In-memory test failed: a healthy base config rejected")
+        check(check_repo_config(_repo("")) == ([], []), "In-memory test failed: an empty config rejected")
+        # Toda presencia de la clave es violacion, sea cual sea el valor.
+        existente = base_t / "arbol-existente"
+        existente.mkdir()
+        valores = {"inexistente": str(base_t / "no-existe"), "vacio": "", "relativo": "../arbol", "existente": str(existente), "con-espacios": "\"/usr \""}
+        for nombre_v, valor_v in valores.items():
+            check("core_worktree_presente" in _viol(_repo(f"[core]\n\tworktree = {valor_v}\n")), f"In-memory test failed: core.worktree with a {nombre_v} value not flagged")
+        # Lo que git normaliza: mayusculas, comentario con barra inversa, BOM, comillas, misma linea, sin valor.
+        variantes = {
+            "mayusculas": "[CORE]\n\tWorkTree = /x\n",
+            "comentario-con-barra-inversa": "[core]\n# comentario \\\nworktree=/x\n",
+            "bom-inicial": b"\xef\xbb\xbf[core]\n\tworktree = /x\n",
+            "comillas": "[core]\n\tworktree = \"/x\"\n",
+            "seccion-en-la-misma-linea": "[core] worktree = /x\n",
+            "sin-valor": "[core]\n\tworktree\n",
+            "valor-repetido": "[core]\n\tworktree = /x\n\tworktree = \n",
+        }
+        for nombre_v, contenido_v in variantes.items():
+            check("core_worktree_presente" in _viol(_repo(contenido_v)), f"In-memory test failed: the variant {nombre_v} that git reads is not flagged")
+        check("core_worktree_presente" in _viol(_repo("[core]\n\tbare = false\n", {"config.worktree": "[core]\n\tworktree = /x\n"})), "In-memory test failed: core.worktree in config.worktree not flagged")
+        check(_viol(_repo("[core]\n\tbare = false\n", {"config.worktree": "[user]\n\tname = x\n"})) == "", "In-memory test failed: a healthy config.worktree rejected")
+        # .git como archivo: gitdir, commondir y la config del repo comun.
+        comun = base_t / "comun"
+        (comun / "worktrees" / "e").mkdir(parents=True)
+        (comun / "config").write_text("[core]\n\tworktree = /x\n", encoding="utf-8")
+        (comun / "worktrees" / "e" / "commondir").write_text("../..\n", encoding="utf-8")
+        enlazado = base_t / "enlazado"
+        enlazado.mkdir()
+        (enlazado / ".git").write_text(f"gitdir: {comun / 'worktrees' / 'e'}\n", encoding="utf-8")
+        check("core_worktree_presente" in _viol(enlazado), "In-memory test failed: core.worktree in the common repo config of a linked worktree not flagged")
+        (comun / "config").write_text("[core]\n\tbare = false\n", encoding="utf-8")
+        check(_viol(enlazado) == "", "In-memory test failed: a healthy linked worktree rejected")
+        (comun / "worktrees" / "e" / "config.worktree").write_text("[core]\n\tworktree = /x\n", encoding="utf-8")
+        check("core_worktree_presente" in _viol(enlazado), "In-memory test failed: core.worktree in the per-worktree config of a linked worktree not flagged")
+        # Fallos explicitos, nunca PASS.
+        check("repo_config:ruta" in _viol(base_t / "no-existe"), "In-memory test failed: a missing path passed")
+        check("repo_config:git" in _viol(existente), "In-memory test failed: a non-git directory passed")
+        check("repo_config:git" in _viol(_repo(None)), "In-memory test failed: a repository without config passed")
+        (base_t / "git-sin-gitdir").mkdir()
+        (base_t / "git-sin-gitdir" / ".git").write_text("basura\n", encoding="utf-8")
+        check("repo_config:git" in _viol(base_t / "git-sin-gitdir"), "In-memory test failed: a .git file without gitdir passed")
+        check("git_config_falla" in _viol(_repo("[core\nbasura")), "In-memory test failed: an invalid config syntax passed silently")
+        check("git_config_falla" in _viol(_repo(b"\xff\xfe\x00\x80")), "In-memory test failed: an unreadable config passed silently")
+
+        class _Falso:
+            def __init__(self, rc: int, salida: bytes) -> None:
+                self.returncode, self.stdout, self.stderr = rc, salida, b""
+
+        def _git_falso(rc: int, salida: bytes):
+            return lambda *a, **k: _Falso(rc, salida)
+
+        check("repo_config:git_config_falla" in _viol(_repo("[core]\n"), _git_falso(1, b"")), "In-memory test failed: a non-zero git exit code passed")
+        check("salida_truncada" in _viol(_repo("[core]\n"), _git_falso(0, b"core.bare")), "In-memory test failed: output not ending in the separator passed")
+        check("core_worktree_presente" in _viol(_repo("[core]\n"), _git_falso(0, b"core.bare\0core.worktree\0")), "In-memory test failed: a key reported by git is not flagged")
+
+        def _sin_git(*a, **k):
+            raise FileNotFoundError("git")
+
+        check("git_no_disponible" in _viol(_repo("[core]\n"), _sin_git), "In-memory test failed: a missing git binary passed silently")
+        previo_path = os.environ.get("PATH", "")
+        os.environ["PATH"] = str(base_t / "sin-binarios")
+        try:
+            check("git_no_disponible" in _viol(_repo("[core]\n\tbare = false\n")), "In-memory test failed: an emptied PATH did not make git unavailable")
+        finally:
+            os.environ["PATH"] = previo_path
+        # Inclusiones: no se evaluan, pero se advierten (con o sin clave) y quedan escritas.
+        viol_i, adv_i = check_repo_config(_repo("[include]\n\tpath = otro.cfg\n[includeIf \"gitdir:/x/\"]\n\tpath = y.cfg\n"))
+        check(viol_i == [] and any("inclusiones_no_evaluadas" in a for a in adv_i), "In-memory test failed: a present include gave neither a warning nor a clean pass")
+        check(check_repo_config(_repo("[core]\n\tbare = false\n"))[1] == [], "In-memory test failed: a config without includes gave a warning")
+        viol_i2, adv_i2 = check_repo_config(_repo("[include]\n\tpath = otro.cfg\n[core]\n\tworktree = /x\n"))
+        check(bool(viol_i2) and bool(adv_i2), "In-memory test failed: a key next to an include lost the violation or the warning")
+        # El directorio neutro propio se borra al terminar.
+        antes_n = set(os.listdir(tempfile.gettempdir()))
+        check_repo_config(_repo("[core]\n\tbare = false\n"))
+        check(not [n for n in set(os.listdir(tempfile.gettempdir())) - antes_n if n.startswith("kaizen-cfg-")], "In-memory test failed: the neutral working directory was left behind")
+
+    # Regla de FLUJO: bloque visible e integro, sin comentario, sin valla de codigo ni excepcion.
+    bloque_ok = "\n".join(bloque_regla_config_base())
+    flujo_regla = "## Seccion\n\n" + bloque_ok + "\n\n### Otra seccion\n\ntexto ajeno al repo base.\n"
+    check(check_regla_config_base(flujo_regla) == [], "In-memory test failed: the base config rule block rejected")
+    check(check_regla_config_base(bloque_ok) == [], "In-memory test failed: the rule block at the end of the file rejected")
+    check(bool(check_regla_config_base("")), "In-memory test failed: a missing base config rule passed")
+    check(bool(check_regla_config_base(f"<!--\n{bloque_ok}\n-->\n")), "In-memory test failed: a rule block hidden in an HTML comment passed")
+    check(bool(check_regla_config_base(f"<!-- nota -->\n```\n{bloque_ok}\n```\n")), "In-memory test failed: a rule block inside a code fence passed")
+    check(check_regla_config_base(f"<!-- nota oculta -->\n{bloque_ok}\n") == [], "In-memory test failed: an unrelated HTML comment broke the rule block")
+    check(bool(check_regla_config_base(bloque_ok + "\n  - Excepcion: no aplica a los checkouts de integracion.\n")), "In-memory test failed: a rule block followed by an exception sub-item passed")
+    check(bool(check_regla_config_base(bloque_ok + "\nSalvo en integraciones, no se exige.\n")), "In-memory test failed: a rule block followed by a relaxing paragraph passed")
+    check(bool(check_regla_config_base(bloque_ok + "\n\n- **Excepcion:** `core.worktree` se admite en integraciones.\n")), "In-memory test failed: a rule block followed by an exception item about the key passed")
+    for exc_sep in ("\n\n  - Excepcion: no aplica a integraciones.\n", "\n\n\n\n- **Excepcion:** no aplica a integraciones.\n", "\n\nSalvo en integraciones, no se exige.\n", "\n \n\t\n  continuacion tras lineas en blanco\n"):
+        check(bool(check_regla_config_base(bloque_ok + exc_sep)), f"In-memory test failed: an exception separated by blank lines passed: {exc_sep!r}")
+    check(check_regla_config_base(bloque_ok + "\n\n\n---\n\n## Otra seccion\n") == [], "In-memory test failed: a block followed by a separator and a heading rejected")
+    check(check_regla_config_base(bloque_ok + "\n\n\n### Otra seccion\n\n- excepcion posterior a un encabezado\n") == [], "In-memory test failed: text after a new heading was treated as an exception")
+    linea_ajena = bloque_regla_config_base()
+    for n_l in range(len(linea_ajena)):
+        for relaj_l in ("y no falla si", "no se exige", "puede", "es opcional", "si se desea"):
+            for variante_l in (f"{relaj_l} {linea_ajena[n_l]}", f"{linea_ajena[n_l]} {relaj_l}"):
+                mutado = linea_ajena[:n_l] + [variante_l] + linea_ajena[n_l + 1:]
+                check(bool(check_regla_config_base("\n".join(mutado))), f"In-memory test failed: rule line {n_l} accepted the relaxation {relaj_l!r}")
+        check(bool(check_regla_config_base("\n".join(linea_ajena[:n_l] + linea_ajena[n_l + 1:]))), f"In-memory test failed: the rule block accepted the loss of line {n_l}")
+    check(bool(check_regla_config_base("\n".join(linea_ajena).replace("nunca se fija", "se fija"))), "In-memory test failed: inverting the prohibition passed")
+    check(bool(check_regla_config_base("\n".join(linea_ajena).replace("falla ante la mera presencia", "falla ante la presencia con valor"))), "In-memory test failed: weakening the presence contract passed")
+    check(
+        validar_modos(["--check-repo-config", "x", "--test"]) is not None and validar_modos(["--check-repo-config", "x"]) is None,
+        "In-memory test failed: --check-repo-config mode exclusivity",
+    )
+    check(ruta_repo_config_desde_argv(["--check-repo-config", "r"]) == "r" and ruta_repo_config_desde_argv([]) is None, "In-memory test failed: --check-repo-config not parsed from argv")
+
     return checks
 
 
@@ -1498,6 +1889,16 @@ def ruta_workflow_desde_argv(argv: List[str]) -> Optional[str]:
     return None
 
 
+def ruta_repo_config_desde_argv(argv: List[str]) -> Optional[str]:
+    """Extrae la ruta de `--check-repo-config <ruta>` si el flag esta presente."""
+    for indice, arg in enumerate(argv):
+        if arg == "--check-repo-config":
+            if indice + 1 >= len(argv):
+                raise ValueError("--check-repo-config requiere la ruta del checkout base")
+            return argv[indice + 1]
+    return None
+
+
 def refs_ff_desde_argv(argv: List[str]) -> Optional[Tuple[str, str]]:
     """Extrae `<base> <head>` de `--check-ff <base> <head>` si esta presente."""
     for indice, arg in enumerate(argv):
@@ -1534,7 +1935,7 @@ def repo_desde_argv(argv: List[str]) -> Optional[str]:
     return None
 
 
-MODOS_EXCLUSIVOS = ("--test", "--check-refs", "--check-ff", "--check-text", "--check-workflow", "--check-wip")
+MODOS_EXCLUSIVOS = ("--test", "--check-refs", "--check-ff", "--check-text", "--check-workflow", "--check-wip", "--check-repo-config")
 
 
 def validar_modos(argv: List[str]) -> Optional[str]:
@@ -1556,6 +1957,7 @@ def main() -> int:
         ruta_evidencia = ruta_evidencia_desde_argv(sys.argv)
         ruta_texto = ruta_texto_desde_argv(sys.argv)
         ruta_workflow = ruta_workflow_desde_argv(sys.argv)
+        ruta_repo_config = ruta_repo_config_desde_argv(sys.argv)
         refs_ff = refs_ff_desde_argv(sys.argv)
         wip = wip_desde_argv(sys.argv)
     except ValueError as exc:
@@ -1592,6 +1994,17 @@ def main() -> int:
                     print(f"  - {item}")
                 return 1
             print(f"PASS: check_kaizen --check-text verified {ruta_texto} (UTF-8/LF/no BOM, 0 boundary violations, 0 non-Latin letters).")
+            return 0
+        if ruta_repo_config is not None:
+            config_violations, config_advertencias = check_repo_config(Path(ruta_repo_config))
+            for aviso in config_advertencias:
+                print(f"WARN: {aviso}")
+            if config_violations:
+                print(f"FAIL: check_kaizen --check-repo-config found {len(config_violations)} violation(s):")
+                for item in config_violations:
+                    print(f"  - {item}")
+                return 1
+            print("PASS: check_kaizen --check-repo-config verified the base checkout (no `core.worktree` key in its own config files).")
             return 0
         if ruta_workflow is not None:
             workflow_violations = check_workflow_file(Path(ruta_workflow))
@@ -1693,6 +2106,9 @@ def main() -> int:
 
     if "FLUJO-Y-COMPUERTAS.md" in decoded_files:
         violations.extend(check_uso_mcp(decoded_files))
+        violations.extend(check_config_base_plantillas(decoded_files))
+        violations.extend(check_regla_config_base(decoded_files["FLUJO-Y-COMPUERTAS.md"]))
+        violations.extend(verificadores_sin_texto_visible())
 
     git_log_raw = run_git(repo_root, ["log", "--format=%H%n%an <%ae>%n%cn <%ce>%n%B"])
     try:

@@ -29,6 +29,7 @@ Optional flags keep default semantics unchanged when omitted:
 
 from __future__ import annotations
 
+import inspect
 import json
 import os
 import re
@@ -832,16 +833,16 @@ ELEMENTOS_CONFIG_BASE = (
 
 
 def check_config_base_plantillas(files: Dict[str, str]) -> List[str]:
-    """Acta, veredicto y brief deben conservar la linea de checklist de la config del repo base."""
+    """Acta, veredicto y brief deben conservar, en texto visible, la linea de checklist de la config del repo base."""
     out: List[str] = []
     for ruta, clave, ancla, marcas in ELEMENTOS_CONFIG_BASE:
         texto = files.get(ruta)
         if texto is None:
             out.append(f"[config_base:{clave}] falta el archivo {ruta}")
             continue
-        candidatas = [l for l in texto.split("\n") if ancla in l]
+        candidatas = [l for l in _texto_visible(texto).split("\n") if ancla in l]
         if not candidatas:
-            out.append(f"[config_base:{clave}] {ruta} no tiene la linea {ancla!r}")
+            out.append(f"[config_base:{clave}] {ruta} no tiene la linea {ancla!r} en texto visible")
             continue
         if not any(all(m in l for m in marcas) for l in candidatas):
             faltan = [m for m in marcas if not any(m in l for l in candidatas)] or list(marcas)
@@ -885,21 +886,47 @@ def _texto_visible(texto: str) -> str:
 
 
 def check_regla_config_base(flujo_text: str) -> List[str]:
-    """FLUJO-Y-COMPUERTAS.md debe tener, en texto visible, el bloque exacto de la regla del repo base, contiguo y
-    sin una excepcion inmediata (linea de continuacion, parrafo o elemento que vuelva a hablar de la clave)."""
+    """FLUJO-Y-COMPUERTAS.md debe tener, en texto visible, el bloque exacto de la regla del repo base, contiguo, y la
+    primera linea no vacia posterior debe ser un encabezado, un separador o el fin del archivo: cualquier otra cosa
+    (continuacion, parrafo, elemento) es una posible excepcion, separada o no por lineas en blanco."""
     esperado = bloque_regla_config_base()
     lineas = [l.rstrip() for l in _texto_visible(flujo_text).split("\n")]
     for inicio in range(len(lineas) - len(esperado) + 1):
         if lineas[inicio:inicio + len(esperado)] != esperado:
             continue
-        siguientes = [l for l in lineas[inicio + len(esperado):] if l.strip()][:1]
-        posterior = lineas[inicio + len(esperado)] if inicio + len(esperado) < len(lineas) else ""
-        if posterior.strip() and not posterior.startswith(("- ", "#", "---")):
-            break
-        if any("core.worktree" in l or "--check-repo-config" in l for l in siguientes):
+        posteriores = [l for l in lineas[inicio + len(esperado):] if l.strip()]
+        if posteriores and not (posteriores[0].startswith("#") or re.match(r"^-{3,}\s*$", posteriores[0])):
             break
         return []
-    return ["[config_base_regla:bloque] FLUJO-Y-COMPUERTAS.md no tiene el bloque visible e integro de la regla del repo base (comentado, recortado, con texto ajeno o seguido de una excepcion)"]
+    return ["[config_base_regla:bloque] FLUJO-Y-COMPUERTAS.md no tiene el bloque visible e integro de la regla del repo base (comentado, recortado, con texto ajeno o seguido de algo que no sea un encabezado, un separador o el fin del archivo)"]
+
+
+def _entradas_de_plantillas(oculta: bool) -> Dict[str, str]:
+    base = {r: a + " " + " ".join(m) for r, _c, a, m in ELEMENTOS_CONFIG_BASE}
+    return {r: (f"<!--\n{l}\n-->\n" if oculta else l + "\n") for r, l in base.items()}
+
+
+# Todo verificador de regla o checklist de texto debe leer solo texto visible (`_texto_visible`). Cada elemento:
+# (verificador, entrada valida, entrada con la regla oculta en un comentario HTML). Un verificador nuevo se registra aqui.
+VERIFICADORES_DE_REGLA_TEXTO = (
+    (check_regla_config_base, lambda: "\n".join(bloque_regla_config_base()) + "\n", lambda: "<!--\n" + "\n".join(bloque_regla_config_base()) + "\n-->\n"),
+    (check_config_base_plantillas, lambda: _entradas_de_plantillas(False), lambda: _entradas_de_plantillas(True)),
+)
+
+
+def verificadores_sin_texto_visible(registro=VERIFICADORES_DE_REGLA_TEXTO) -> List[str]:
+    """Falla por cada verificador registrado que no pasa por `_texto_visible` (fuente) o que aprueba su regla oculta
+    en un comentario (comportamiento)."""
+    out: List[str] = []
+    for verificador, valida, oculta in registro:
+        nombre = verificador.__name__
+        if "_texto_visible(" not in inspect.getsource(verificador):
+            out.append(f"[texto_visible:{nombre}] el verificador lee el texto sin pasar por _texto_visible")
+        if verificador(valida()):
+            out.append(f"[texto_visible:{nombre}] el verificador rechaza su propia entrada valida")
+        if not verificador(oculta()):
+            out.append(f"[texto_visible:{nombre}] el verificador aprueba la regla oculta en un comentario")
+    return out
 
 
 _VARIABLES_GIT_HEREDADAS_PREFIJO = "GIT_"
@@ -1673,6 +1700,25 @@ def run_in_memory_tests() -> int:
                 f"In-memory test failed: config_base line {clave_c} accepted without {marca_c}",
             )
 
+    # Checklist de plantillas: solo cuenta la linea visible; un comentario HTML o una valla de codigo no la dan.
+    plantillas_vis = _entradas_de_plantillas(False)
+    check(check_config_base_plantillas(plantillas_vis) == [], "In-memory test failed: a visible checklist line rejected")
+    for ruta_p, clave_p, ancla_p, marcas_p in ELEMENTOS_CONFIG_BASE:
+        linea_p = ancla_p + " " + " ".join(marcas_p)
+        check(any(f"[config_base:{clave_p}]" in v for v in check_config_base_plantillas({**plantillas_vis, ruta_p: f"<!-- {linea_p} -->\n"})), f"In-memory test failed: the checklist line of {clave_p} hidden in an inline HTML comment passed")
+        check(any(f"[config_base:{clave_p}]" in v for v in check_config_base_plantillas({**plantillas_vis, ruta_p: f"<!--\n{linea_p}\n-->\n"})), f"In-memory test failed: the checklist line of {clave_p} hidden in a multi-line HTML comment passed")
+        check(any(f"[config_base:{clave_p}]" in v for v in check_config_base_plantillas({**plantillas_vis, ruta_p: f"```\n{linea_p}\n```\n"})), f"In-memory test failed: the checklist line of {clave_p} inside a code fence passed")
+        check(check_config_base_plantillas({**plantillas_vis, ruta_p: f"<!-- nota -->\n{linea_p}\n"}) == [], f"In-memory test failed: an unrelated comment hid the visible checklist line of {clave_p}")
+    # Todo verificador de regla de texto pasa por el texto visible.
+    check(verificadores_sin_texto_visible() == [], "In-memory test failed: a rule verifier reads text without the visible-text function")
+
+    def _verificador_que_lee_crudo(texto: str) -> List[str]:
+        return [] if "**Prohibici\u00f3n:**" in texto else ["falta"]
+
+    check(
+        any("texto_visible" in v for v in verificadores_sin_texto_visible(((_verificador_que_lee_crudo, lambda: "**Prohibici\u00f3n:**", lambda: "<!-- **Prohibici\u00f3n:** -->"),))),
+        "In-memory test failed: a verifier that reads raw text was not detected",
+    )
     # Comprobacion del repo base por presencia de la clave; cada prueba crea sus repos en su directorio aislado.
     with _EntornoGitAislado() as aislado:
         base_t = Path(os.path.realpath(aislado)) / "pruebas-config"
@@ -1771,7 +1817,7 @@ def run_in_memory_tests() -> int:
 
     # Regla de FLUJO: bloque visible e integro, sin comentario, sin valla de codigo ni excepcion.
     bloque_ok = "\n".join(bloque_regla_config_base())
-    flujo_regla = "## Seccion\n\n" + bloque_ok + "\n\n- **Otra regla:** texto ajeno al repo base.\n"
+    flujo_regla = "## Seccion\n\n" + bloque_ok + "\n\n### Otra seccion\n\ntexto ajeno al repo base.\n"
     check(check_regla_config_base(flujo_regla) == [], "In-memory test failed: the base config rule block rejected")
     check(check_regla_config_base(bloque_ok) == [], "In-memory test failed: the rule block at the end of the file rejected")
     check(bool(check_regla_config_base("")), "In-memory test failed: a missing base config rule passed")
@@ -1781,6 +1827,10 @@ def run_in_memory_tests() -> int:
     check(bool(check_regla_config_base(bloque_ok + "\n  - Excepcion: no aplica a los checkouts de integracion.\n")), "In-memory test failed: a rule block followed by an exception sub-item passed")
     check(bool(check_regla_config_base(bloque_ok + "\nSalvo en integraciones, no se exige.\n")), "In-memory test failed: a rule block followed by a relaxing paragraph passed")
     check(bool(check_regla_config_base(bloque_ok + "\n\n- **Excepcion:** `core.worktree` se admite en integraciones.\n")), "In-memory test failed: a rule block followed by an exception item about the key passed")
+    for exc_sep in ("\n\n  - Excepcion: no aplica a integraciones.\n", "\n\n\n\n- **Excepcion:** no aplica a integraciones.\n", "\n\nSalvo en integraciones, no se exige.\n", "\n \n\t\n  continuacion tras lineas en blanco\n"):
+        check(bool(check_regla_config_base(bloque_ok + exc_sep)), f"In-memory test failed: an exception separated by blank lines passed: {exc_sep!r}")
+    check(check_regla_config_base(bloque_ok + "\n\n\n---\n\n## Otra seccion\n") == [], "In-memory test failed: a block followed by a separator and a heading rejected")
+    check(check_regla_config_base(bloque_ok + "\n\n\n### Otra seccion\n\n- excepcion posterior a un encabezado\n") == [], "In-memory test failed: text after a new heading was treated as an exception")
     linea_ajena = bloque_regla_config_base()
     for n_l in range(len(linea_ajena)):
         for relaj_l in ("y no falla si", "no se exige", "puede", "es opcional", "si se desea"):
@@ -2058,6 +2108,7 @@ def main() -> int:
         violations.extend(check_uso_mcp(decoded_files))
         violations.extend(check_config_base_plantillas(decoded_files))
         violations.extend(check_regla_config_base(decoded_files["FLUJO-Y-COMPUERTAS.md"]))
+        violations.extend(verificadores_sin_texto_visible())
 
     git_log_raw = run_git(repo_root, ["log", "--format=%H%n%an <%ae>%n%cn <%ce>%n%B"])
     try:
